@@ -53,15 +53,61 @@
 // that: on 2026-11-26, run to move a git pin, it also moved 21 unrelated
 // Cargo.lock edges back to older versions. Moving the pin's commit by hand is
 // therefore tried first, since then nothing else in the lock can change, and
-// a `cargo update` result is compared with the lock it replaces: one that
-// moves any dependency backwards is restored, and the pin stays where it was.
+// a `cargo update` result is compared with the lock it replaces. An edge it
+// moved back is pointed at its old version again when that version is still
+// in the lock (`restoreCargoEdges`) and `cargo metadata --locked` accepts the
+// result: that is how the tauri plugins moved past a `windows 0.58` that made
+// cargo resolve `iana-time-zone` onto `windows-core` 0.58 instead of 0.62.
+// A result that still moves something backwards is restored, the pin stays
+// where it was, and that remote commit is remembered (`target/`), so the next
+// build does not repeat the same two `cargo update` runs: it says it in one
+// line until the remote moves again.
+//
+// cargo's own output (every `Removing`/`Updating` line) is captured and only
+// shown when it fails; the summary says what moved.
 
-import { readFileSync, writeFileSync } from "fs";
-import { resolve, join } from "path";
-import { cargoLockDowngrades, formatDowngrades } from "./lib/lock-downgrades";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { resolve, join, dirname } from "path";
+import {
+  cargoLockDowngrades,
+  formatDowngrades,
+  restoreCargoEdges,
+} from "./lib/lock-downgrades";
 
 const root = resolve(import.meta.dirname, "..");
 const cargoLockPath = join(root, "src-tauri", "Cargo.lock");
+/** Remote commits a pin could not move to without a downgrade, per dependency. */
+const refusedPath = join(
+  root,
+  "src-tauri",
+  "target",
+  "check-transcribe-deps-refused.json",
+);
+
+function readRefused(): Record<string, string> {
+  try {
+    return existsSync(refusedPath)
+      ? (JSON.parse(readFileSync(refusedPath, "utf-8")) as Record<
+          string,
+          string
+        >)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberRefused(dep: string, commit: string | null): void {
+  const refused = readRefused();
+  if (commit === null) delete refused[dep];
+  else refused[dep] = commit;
+  try {
+    mkdirSync(dirname(refusedPath), { recursive: true });
+    writeFileSync(refusedPath, JSON.stringify(refused, null, 2));
+  } catch {
+    // Only an optimisation: the next build tries again.
+  }
+}
 
 const TAG = "[check-transcribe-deps]";
 
@@ -176,11 +222,20 @@ export function lockedGitCommit(lock: string, dep: GitDep): string | null {
   return commit;
 }
 
+/** Run `cargo update`, keeping its output unless it fails. */
 function runCargoUpdate(args: string[]): boolean {
   const result = Bun.spawnSync(args, {
     cwd: join(root, "src-tauri"),
-    stdio: ["inherit", "inherit", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  if (result.exitCode !== 0) {
+    const tail = `${result.stdout}\n${result.stderr}`
+      .trim()
+      .split(/\r?\n/)
+      .slice(-15)
+      .join("\n");
+    console.warn(`${TAG} '${args.join(" ")}' failed:\n${tail}`);
+  }
   return result.exitCode === 0;
 }
 
@@ -257,7 +312,17 @@ function checkSingleDep(dep: GitDep): CheckOutcome {
     console.log(
       `${TAG} ${dep.name}: Up to date (commit ${localCommit.slice(0, 12)}). No update needed.`,
     );
+    rememberRefused(dep.name, null);
     return "up-to-date";
+  }
+
+  if (readRefused()[dep.name] === remoteCommit) {
+    console.log(
+      `${TAG} ${dep.name}: stays at ${localCommit.slice(0, 12)}; remote ` +
+        `${remoteCommit.slice(0, 12)} could not be taken without moving a ` +
+        "dependency backwards (tried before; tried again when the remote moves).",
+    );
+    return "skipped";
   }
 
   console.log(
@@ -298,10 +363,7 @@ function checkSingleDep(dep: GitDep): CheckOutcome {
 
   let refusedDowngrade = false;
   for (const args of attempts) {
-    if (!runCargoUpdate(args)) {
-      console.warn(`${TAG} '${args.join(" ")}' failed.`);
-      continue;
-    }
+    if (!runCargoUpdate(args)) continue;
     let updated = "";
     try {
       updated = readFileSync(cargoLockPath, "utf-8");
@@ -311,6 +373,25 @@ function checkSingleDep(dep: GitDep): CheckOutcome {
     const pinned = lockedGitCommit(updated, dep);
     const backwards = cargoLockDowngrades(lockContent, updated);
     if (pinned === remoteCommit && backwards.length > 0) {
+      // Point each moved-back edge at its old version, which is still in
+      // the lock, and let cargo confirm every range admits it.
+      const repaired = restoreCargoEdges(updated, backwards);
+      if (repaired !== null) {
+        writeFileSync(cargoLockPath, repaired);
+        if (
+          lockResolvesAsWritten() &&
+          cargoLockDowngrades(lockContent, repaired).length === 0
+        ) {
+          console.log(
+            `${TAG} ${dep.name}: Cargo.lock now pins ${remoteCommit.slice(0, 12)} ` +
+              `(${args.slice(2).join(" ")}), with ${backwards.length} ` +
+              `${backwards.length === 1 ? "edge" : "edges"} cargo moved back kept ` +
+              "at their versions. The build will compile the new commit.",
+          );
+          rememberRefused(dep.name, null);
+          return "updated";
+        }
+      }
       console.warn(
         `${TAG} '${args.join(" ")}' pinned ${dep.name} but moved ` +
           `${backwards.length} other ${backwards.length === 1 ? "dependency" : "dependencies"} ` +
@@ -336,6 +417,7 @@ function checkSingleDep(dep: GitDep): CheckOutcome {
 
   writeFileSync(cargoLockPath, lockContent);
   if (refusedDowngrade) {
+    rememberRefused(dep.name, remoteCommit);
     console.warn(
       `${TAG} ${dep.name}: the pin stays at ${localCommit.slice(0, 12)}, because ` +
         "every way cargo found to move it also moved other dependencies " +

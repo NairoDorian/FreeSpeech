@@ -8,11 +8,18 @@
 // also moved 21 Cargo.lock edges back (`windows-sys` 0.61.2 → 0.59 / 0.60 on
 // crates whose range admits several, `iana-time-zone`'s `windows-core` 0.62.2
 // → 0.58.0) while every package's own version stayed where it was. A
-// Cargo.lock is therefore checked at two levels:
+// Cargo.lock is therefore checked edge by edge: a package present in both
+// files (same name, version and source; a workspace package by name alone, so
+// a release's version bump does not hide its edges) whose dependency on a
+// crate now resolves to a lower version.
 //
-// - a crate whose newest locked version is lower than before, and
-// - a package present in both files (same name, version and source) whose
-//   dependency on a crate now resolves to a lower version.
+// The newest locked version per crate name is not compared. A lock often holds
+// two versions of one crate, and when the only packages using the newer one
+// leave the graph, the newer one goes with them: dropping `hf-hub` removed
+// `wasi` 0.14 and the tauri plugins' update removed `windows-sys` 0.60 with its
+// `windows-targets` 0.53, and a newest-per-name rule called both a downgrade
+// although nothing that stayed moved back. Anything that stayed and did move
+// back is an edge, and the edge check reports it.
 //
 // A bun.lock is checked at the first level, the newest version of each
 // package. Versions that are not semver (a git commit, a workspace) are not
@@ -20,13 +27,17 @@
 //
 // Used by the pre-commit gate (`scripts/check-no-downgrade.ts`: HEAD against
 // the working tree) and by `scripts/check-transcribe-deps.ts` (the lock before
-// and after it moves a git pin).
+// and after it moves a git pin, which also uses `restoreCargoEdges`).
 
 export interface Downgrade {
   /** The package, or `parent version → dependency` for a dependency edge. */
   what: string;
   from: string;
   to: string;
+  /** For a Cargo.lock dependency edge: the package whose dependency moved. */
+  parent?: { name: string; version: string };
+  /** For a Cargo.lock dependency edge: the crate it depends on. */
+  dependency?: string;
 }
 
 const SEMVER = /^\d+\.\d+\.\d+/;
@@ -113,10 +124,7 @@ export function cargoLockDowngrades(
 ): Downgrade[] {
   const old = cargoPackages(before);
   const now = cargoPackages(after);
-  const found = lowered(
-    newestByName(old.map((p) => [p.name, p.version] as const)),
-    newestByName(now.map((p) => [p.name, p.version] as const)),
-  );
+  const found: Downgrade[] = [];
   const versionsOf = (packages: CargoPackage[]): Map<string, string[]> => {
     const versions = new Map<string, string[]>();
     for (const p of packages)
@@ -125,20 +133,65 @@ export function cargoLockDowngrades(
   };
   const oldVersions = versionsOf(old);
   const nowVersions = versionsOf(now);
-  const key = (p: CargoPackage): string => `${p.name} ${p.version} ${p.source}`;
+  // A workspace or path package has no source; it is the same package across
+  // a version bump.
+  const key = (p: CargoPackage): string =>
+    p.source === "" ? p.name : `${p.name} ${p.version} ${p.source}`;
   const nowByKey = new Map(now.map((p) => [key(p), p]));
   for (const p of old) {
     const same = nowByKey.get(key(p));
     if (same === undefined) continue;
-    found.push(
-      ...lowered(
-        dependencyVersions(p, oldVersions),
-        dependencyVersions(same, nowVersions),
-        (dep) => `${p.name} ${p.version} → ${dep}`,
-      ),
-    );
+    for (const d of lowered(
+      dependencyVersions(p, oldVersions),
+      dependencyVersions(same, nowVersions),
+      (dep) => `${p.name} ${p.version} → ${dep}`,
+    )) {
+      found.push({
+        ...d,
+        parent: { name: p.name, version: p.version },
+        dependency: d.what.slice(d.what.lastIndexOf(" → ") + 3),
+      });
+    }
   }
   return found;
+}
+
+const escapeRegExp = (s: string): string =>
+  s.replace(/[.*+?^${}()|[\]\\]/g, (char) => `\\${char}`);
+
+/**
+ * Point every moved-back dependency edge in `lock` at the version it had
+ * before, when that version is still in the lock, and return the result (or
+ * `null` when an edge has no older version left to point at). The caller must
+ * still check the result with `cargo metadata --locked`: this only rewrites
+ * the edges, and cargo decides whether each range admits the version.
+ */
+export function restoreCargoEdges(
+  lock: string,
+  edges: readonly Downgrade[],
+): string | null {
+  const packages = cargoPackages(lock);
+  let out = lock;
+  for (const edge of edges) {
+    if (!edge.parent || !edge.dependency) return null;
+    const { name, version } = edge.parent;
+    const dep = edge.dependency;
+    if (!packages.some((p) => p.name === dep && p.version === edge.from)) {
+      return null;
+    }
+    // The parent's block, then the dependency entry inside its list: `"dep"`
+    // or `"dep <to>"`, with a ` (source)` qualifier kept when cargo wrote one.
+    const block = new RegExp(
+      `(\\[\\[package\\]\\]\\r?\\nname = "${escapeRegExp(name)}"\\r?\\nversion = "${escapeRegExp(version)}"[\\s\\S]*?dependencies = \\[[^\\]]*?)"${escapeRegExp(dep)}(?: ${escapeRegExp(edge.to)})?((?: \\([^)]*\\))?)"`,
+    );
+    if (!block.test(out)) return null;
+    out = out.replace(
+      block,
+      (_match, head: string, qualifier: string) =>
+        `${head}"${dep} ${edge.from}${qualifier}"`,
+    );
+  }
+  return out;
 }
 
 /** bun.lock is JSON with trailing commas; its packages map name → [spec, …]. */
