@@ -782,7 +782,7 @@ fn adopt_hf_cache_models_from(cache_dir: &Path, models_dir: &Path) -> usize {
                 let Some(dest) = local_model_path(models_dir, &model_id) else {
                     continue;
                 };
-                match adopt_cached_file(&pointer, &dest) {
+                match adopt_cached_file(&pointer, &dest, cache_dir) {
                     Ok(true) => {
                         moved += 1;
                         info!(
@@ -857,7 +857,7 @@ fn tidy_top_level_catalog_files(models_dir: &Path) -> usize {
 
 /// Move one cached file to `dest`. `Ok(true)` when it moved, `Ok(false)` when
 /// `dest` already held the same file and the cache copy was only removed.
-fn adopt_cached_file(pointer: &Path, dest: &Path) -> std::io::Result<bool> {
+fn adopt_cached_file(pointer: &Path, dest: &Path, cache_dir: &Path) -> std::io::Result<bool> {
     if dest.is_file() {
         // Moved before, or downloaded again since: the cache copy is spare.
         if fs::metadata(pointer)?.len() != fs::metadata(dest)?.len() {
@@ -866,32 +866,119 @@ fn adopt_cached_file(pointer: &Path, dest: &Path) -> std::io::Result<bool> {
                 dest.display()
             )));
         }
-        let only_this: HashSet<PathBuf> = HashSet::from([pointer.to_path_buf()]);
-        if let Some(blob) = unshared_blob(pointer, &only_this)? {
-            remove_file_if_present(&blob)?;
+        if let Some((data, links)) = cached_data_of(pointer, cache_dir)? {
+            remove_file_if_present(&data)?;
+            remove_links(&links, &data);
         }
         remove_file_if_present(pointer)?;
         return Ok(false);
     }
-    let is_link = fs::symlink_metadata(pointer)?.file_type().is_symlink();
-    let data = if is_link {
-        let only_this: HashSet<PathBuf> = HashSet::from([pointer.to_path_buf()]);
-        unshared_blob(pointer, &only_this)?.ok_or_else(|| {
-            std::io::Error::other("its blob is shared with another file in the cache")
-        })?
-    } else {
-        // On Windows without symlinks the snapshot file is the data itself.
-        pointer.to_path_buf()
-    };
+    let (data, links) = cached_data_of(pointer, cache_dir)?.ok_or_else(|| {
+        std::io::Error::other("its blob is shared with another file in the cache")
+    })?;
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
     fs::rename(&data, dest)?;
-    if is_link {
-        // Now dangling.
-        let _ = fs::remove_file(pointer);
-    }
+    remove_links(&links, &data);
     Ok(true)
+}
+
+/// The data file behind a cached file that nothing else in the cache uses,
+/// and the links that lead to it (dangling once it moves). `None` when another
+/// file shares the data.
+///
+/// Three shapes are found in the wild: the snapshot file is the data itself
+/// (Windows without symlinks); a snapshot link to the repo's own blob (the
+/// standard layout); and a snapshot link to a repo blob that is itself a link
+/// into a deduplicated store at the cache root (`hub/blobs/<xx>/<hash>`, left
+/// by another tool). The last is taken only when the data is inside the cache
+/// and no other link anywhere in the cache reaches it.
+fn cached_data_of(
+    pointer: &Path,
+    cache_dir: &Path,
+) -> std::io::Result<Option<(PathBuf, Vec<PathBuf>)>> {
+    if !fs::symlink_metadata(pointer)?.file_type().is_symlink() {
+        return Ok(Some((pointer.to_path_buf(), Vec::new())));
+    }
+    let only_this: HashSet<PathBuf> = HashSet::from([pointer.to_path_buf()]);
+    if let Some(blob) = unshared_blob(pointer, &only_this)? {
+        return Ok(Some((blob, vec![pointer.to_path_buf()])));
+    }
+    // Follow the chain one link at a time.
+    let mut links = Vec::new();
+    let mut at = pointer.to_path_buf();
+    while fs::symlink_metadata(&at)?.file_type().is_symlink() {
+        if links.len() == 8 {
+            return Ok(None);
+        }
+        let target = fs::read_link(&at)?;
+        let next = match at.parent() {
+            Some(parent) if target.is_relative() => parent.join(target),
+            _ => target,
+        };
+        links.push(at);
+        at = next;
+    }
+    let data = fs::canonicalize(&at)?;
+    if links.len() < 2 || !data.is_file() || !data.starts_with(fs::canonicalize(cache_dir)?) {
+        return Ok(None);
+    }
+    let ours: HashSet<PathBuf> = links.iter().filter_map(|l| link_key(l)).collect();
+    if reached_by_another_link(cache_dir, &data, &ours)? {
+        return Ok(None);
+    }
+    Ok(Some((data, links)))
+}
+
+/// A link's path with its folder canonicalised, so the same link spelled with
+/// `..` steps or a different prefix compares equal.
+fn link_key(link: &Path) -> Option<PathBuf> {
+    Some(
+        fs::canonicalize(link.parent()?)
+            .ok()?
+            .join(link.file_name()?),
+    )
+}
+
+/// Whether a link under `dir`, other than `ours`, resolves to `data`. Folders
+/// are walked without following links; a listing error is returned rather
+/// than guessing that nothing else uses the data.
+fn reached_by_another_link(
+    dir: &Path,
+    data: &Path,
+    ours: &HashSet<PathBuf>,
+) -> std::io::Result<bool> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            if reached_by_another_link(&path, data, ours)? {
+                return Ok(true);
+            }
+        } else if kind.is_symlink()
+            && !link_key(&path).is_some_and(|key| ours.contains(&key))
+            && fs::canonicalize(&path).is_ok_and(|target| target == data)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Remove the links that led to moved or deleted data, and the data's folder
+/// when that leaves it empty (a dedup store's `blobs/<xx>/`).
+fn remove_links(links: &[PathBuf], data: &Path) {
+    for link in links {
+        let _ = fs::remove_file(link);
+    }
+    if links.len() > 1
+        && let Some(folder) = data.parent()
+    {
+        // Only succeeds on an empty folder.
+        let _ = fs::remove_dir(folder);
+    }
 }
 
 /// Remove a cache repo folder (and its lock folder) once its snapshots hold no
@@ -1241,13 +1328,16 @@ impl ModelManager {
 
         // Models earlier versions left in the shared HF cache move into this
         // app's own folder first, so the scans below find them there.
-        let adopted =
-            adopt_hf_cache_models(&models_dir) + tidy_top_level_catalog_files(&models_dir);
-        if adopted > 0 {
+        let from_cache = adopt_hf_cache_models(&models_dir);
+        let from_top = tidy_top_level_catalog_files(&models_dir);
+        if from_cache + from_top > 0 {
             info!(
-                "Moved {} model file(s) from the Hugging Face cache into {}",
-                adopted,
-                models_dir.display()
+                "Moved {} model file(s) into their place in {}: {} from the Hugging Face \
+                 cache, {} from the top of the folder",
+                from_cache + from_top,
+                models_dir.display(),
+                from_cache,
+                from_top
             );
         }
 
@@ -3349,6 +3439,71 @@ mod tests {
             "{id} discovered in the models folder"
         );
         assert!(found.values().all(|m| !m.is_custom));
+    }
+
+    /// A symlink in a test, or `false` where the OS does not let this user
+    /// make one (Windows without Developer Mode).
+    fn try_symlink(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(target, link);
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(target, link);
+        made.is_ok()
+    }
+
+    /// A snapshot link to a repo blob that is itself a link into a dedup store
+    /// at the cache root: the data moves once nothing else reaches it, and the
+    /// links and the emptied store folder go with it.
+    #[test]
+    fn test_adopt_follows_a_blob_link_into_a_dedup_store_unless_shared() {
+        let temp = TempDir::new().unwrap();
+        let cache = temp.path().join("hub");
+        let models = temp.path().join("models");
+        let (desc, file, repo_id) = own_repo_catalog_file();
+        let repo = cache.join(hf_repo_folder(&repo_id));
+        let store = cache.join("blobs").join("02");
+        fs::create_dir_all(&store).unwrap();
+        let data = store.join("02data");
+        fs::write(&data, b"model").unwrap();
+        fs::create_dir_all(repo.join("blobs")).unwrap();
+        let snapshot = repo.join("snapshots").join("rev1");
+        fs::create_dir_all(&snapshot).unwrap();
+        // Relative targets with the OS separator, as the Hugging Face client
+        // writes them (a `/` in a relative target does not resolve on Windows).
+        let up_two = |rest: &[&str]| {
+            rest.iter()
+                .fold(PathBuf::from("..").join(".."), |p, s| p.join(s))
+        };
+        if !try_symlink(
+            &up_two(&["blobs", "02", "02data"]),
+            &repo.join("blobs").join("7f"),
+        ) {
+            eprintln!("skipped: this user cannot create symlinks");
+            return;
+        }
+        assert!(try_symlink(
+            &up_two(&["blobs", "7f"]),
+            &snapshot.join(&file.filename)
+        ));
+        // Another tool's file reaching the same data.
+        let other = cache
+            .join("models--someone--else")
+            .join("snapshots")
+            .join("r");
+        fs::create_dir_all(&other).unwrap();
+        assert!(try_symlink(&data, &other.join("shared.bin")));
+
+        assert_eq!(adopt_hf_cache_models_from(&cache, &models), 0);
+        assert!(data.is_file(), "shared data stays in the cache");
+
+        fs::remove_file(other.join("shared.bin")).unwrap();
+        assert_eq!(adopt_hf_cache_models_from(&cache, &models), 1);
+        let id = desc.to_model_info_for_file(file, &DiskStatus::default()).id;
+        let dest = local_model_path(&models, &id).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"model");
+        assert!(!data.exists());
+        assert!(!store.exists(), "the emptied store folder is removed");
+        assert!(!repo.exists(), "the emptied repo folder is removed");
     }
 
     #[test]

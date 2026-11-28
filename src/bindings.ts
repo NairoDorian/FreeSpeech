@@ -3381,8 +3381,9 @@ export type ModelSource_Deserialize =
 	sha256?: string | null,
 } }) & { HuggingFace?: never } | 
 /**
- *  A file inside a Hugging Face Hub repo, fetched via hf-hub into the shared
- *  HF cache (so other tools reuse it). The file within the repo is
+ *  A file inside a Hugging Face Hub repo, downloaded straight into the app's
+ *  own models folder under its real name (`models/<model id>`, see
+ *  [`local_model_path`]). The file within the repo is
  *  [`ModelInfo::filename`].
  */
 ({ HuggingFace: {
@@ -3390,8 +3391,8 @@ export type ModelSource_Deserialize =
 	revision: string,
 } }) & { Url?: never } | 
 /**
- *  Already present on disk — a user-provided custom model, or one discovered
- *  in a shared cache. Nothing to download.
+ *  Already present on disk — a user-provided custom model. Nothing to
+ *  download.
  */
 "Local";
 
@@ -3407,8 +3408,9 @@ export type ModelSource_Serialize =
 	sha256: string | null,
 } }) & { HuggingFace?: never } | 
 /**
- *  A file inside a Hugging Face Hub repo, fetched via hf-hub into the shared
- *  HF cache (so other tools reuse it). The file within the repo is
+ *  A file inside a Hugging Face Hub repo, downloaded straight into the app's
+ *  own models folder under its real name (`models/<model id>`, see
+ *  [`local_model_path`]). The file within the repo is
  *  [`ModelInfo::filename`].
  */
 ({ HuggingFace: {
@@ -3416,8 +3418,8 @@ export type ModelSource_Serialize =
 	revision: string,
 } }) & { Url?: never } | 
 /**
- *  Already present on disk — a user-provided custom model, or one discovered
- *  in a shared cache. Nothing to download.
+ *  Already present on disk — a user-provided custom model. Nothing to
+ *  download.
  */
 "Local";
 

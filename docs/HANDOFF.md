@@ -71,8 +71,15 @@ are unreleased (CHANGELOG `[Unreleased]`).
 
 ### Verified, and how
 
-- `managers::model` tests, 43, including adoption from a fake HF cache, a
-  spare cache copy, the top-level tidy (wrong size and taken place are left
+- **On the real profile and cache** (headless `--list-models` of a CPU-lane
+  debug build): 17 model files moved into `models/<publisher>/<repo>/`, 16
+  from the cache, one of them through a dedup-store link chain, and one from
+  the top of the folder. Five cache repos were removed, every model lists as
+  installed, and no GGUF is left in the cache. TTS, OCR and embedding repos
+  and a few README/LICENSE files fetched by other tools stay.
+- `managers::model` tests, 44, including adoption from a fake HF cache, a
+  spare cache copy, a link chain into a dedup store (shared data stays), the
+  top-level tidy (wrong size and taken place are left
   alone) and delete leaving no empty folder.
 - Recall tests (15) with an old-format vault.
 - `bun run precommit` green; CPU-lane clippy `--all-targets` clean; the full
