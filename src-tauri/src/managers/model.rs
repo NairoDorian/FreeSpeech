@@ -3,8 +3,6 @@ use super::model_capabilities::{
 };
 use crate::settings::{get_settings, write_settings};
 use anyhow::Result;
-use hf_hub::HFClient;
-use hf_hub::progress::{DownloadEvent, Progress, ProgressEvent, ProgressHandler};
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -13,14 +11,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_specta::Event;
 use tokio_util::sync::CancellationToken;
 
 mod download;
 
-use download::{DOWNLOAD_STALL_TIMEOUT, HttpDownloadOutcome};
+use download::HttpDownloadOutcome;
 
 /// Where a model comes from and how the app obtains it — the routing discriminant
 /// for downloading and on-disk resolution.
@@ -32,12 +30,13 @@ pub enum ModelSource {
         /// Expected SHA-256 for integrity verification; `None` skips it.
         sha256: Option<String>,
     },
-    /// A file inside a Hugging Face Hub repo, fetched via hf-hub into the shared
-    /// HF cache (so other tools reuse it). The file within the repo is
+    /// A file inside a Hugging Face Hub repo, downloaded straight into the app's
+    /// own models folder under its real name (`models/<model id>`, see
+    /// [`local_model_path`]). The file within the repo is
     /// [`ModelInfo::filename`].
     HuggingFace { repo_id: String, revision: String },
-    /// Already present on disk — a user-provided custom model, or one discovered
-    /// in a shared cache. Nothing to download.
+    /// Already present on disk — a user-provided custom model. Nothing to
+    /// download.
     Local,
 }
 
@@ -468,8 +467,10 @@ pub struct DownloadProgress {
 }
 
 /// Root of the shared Hugging Face cache (`HF_HUB_CACHE`, else `HF_HOME/hub`,
-/// else `~/.cache/huggingface/hub`) — hf-hub's stock location, so downloads are
-/// shared with other tools.
+/// else `~/.cache/huggingface/hub`). Nothing is downloaded there any more:
+/// the app only reads it to move the speech models earlier versions left there
+/// into its own folder ([`adopt_hf_cache_models`]), and to use one that could
+/// not be moved yet.
 pub fn hf_cache_dir() -> PathBuf {
     if let Ok(cache) = std::env::var("HF_HUB_CACHE") {
         PathBuf::from(cache)
@@ -683,6 +684,262 @@ fn remove_file_if_present(path: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// Where the app keeps a Hugging Face model: `<models dir>/<model id>`, that is
+/// `models/<publisher>/<repo>/<file>` — the real filename, under folders that
+/// say where it came from (a catalog quant hosted in another repo still sits
+/// under its model's repo, like its id). `None` for an id that is not a plain
+/// relative path (`..`, a drive, a root), which must never escape the folder.
+pub(crate) fn local_model_path(models_dir: &Path, model_id: &str) -> Option<PathBuf> {
+    let relative = Path::new(model_id);
+    let plain = relative.components().count() >= 2
+        && relative
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+    plain.then(|| models_dir.join(relative))
+}
+
+/// The resumable download beside `path`: `<file>.partial`.
+fn partial_path_of(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".partial");
+    path.with_file_name(name)
+}
+
+/// The complete local copy of a Hugging Face model: its own place
+/// (`models/<id>`), else a file of the same name at the top of the models
+/// folder (a mirror download from before that layout, or a manual drop-in).
+fn local_hf_copy(models_dir: &Path, model_id: &str, filename: &str) -> Option<PathBuf> {
+    local_model_path(models_dir, model_id)
+        .filter(|path| path.is_file())
+        .or_else(|| Some(models_dir.join(filename)).filter(|path| path.is_file()))
+}
+
+/// Move the speech models earlier versions downloaded into the shared Hugging
+/// Face cache — hash-named blobs behind snapshot links — into the app's own
+/// folder under their real names ([`local_model_path`]). Runs at startup
+/// before the folder is scanned. Only a catalog file, or a GGUF that
+/// transcribe-cpp recognises, is taken: the cache is shared with other tools
+/// (LLMs, TTS, datasets), and everything else in it is left alone. A repo
+/// folder is removed once no file is left in its snapshots.
+///
+/// A move is a rename, so it is instant on the same drive. A file that cannot
+/// be renamed — on another drive, open in another program, or sharing its blob
+/// with another file — stays where it is and keeps working from the cache;
+/// the next start tries again. Returns how many files were moved.
+fn adopt_hf_cache_models(models_dir: &Path) -> usize {
+    hf_cache_dirs()
+        .iter()
+        .map(|cache_dir| adopt_hf_cache_models_from(cache_dir, models_dir))
+        .sum()
+}
+
+fn adopt_hf_cache_models_from(cache_dir: &Path, models_dir: &Path) -> usize {
+    let Ok(repos) = fs::read_dir(cache_dir) else {
+        return 0;
+    };
+    let mut moved = 0;
+    for repo in repos.flatten() {
+        let folder = repo.file_name().to_string_lossy().to_string();
+        let Some(rest) = folder.strip_prefix("models--") else {
+            continue;
+        };
+        let repo_id = rest.replace("--", "/");
+        let repo_path = repo.path();
+        let mut touched = false;
+        for snapshot in hf_snapshots_newest_first(&repo_path) {
+            let Ok(files) = fs::read_dir(&snapshot) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let fname = file.file_name().to_string_lossy().to_string();
+                if !fname.ends_with(".gguf") {
+                    continue;
+                }
+                let pointer = file.path();
+                let data_present = pointer.exists();
+                let model_id = if let Some((desc, quant)) =
+                    crate::catalog::file_in_catalog(&fname, Some(&repo_id))
+                {
+                    desc.to_model_info_for_file(quant, &DiskStatus::default())
+                        .id
+                } else if data_present
+                    && GgufHeaderProber.probe_file(&pointer).verdict == Compatibility::Compatible
+                {
+                    format!("{repo_id}/{fname}")
+                } else {
+                    // Not a speech model this app runs (an LLM, a TTS model):
+                    // another tool's file.
+                    continue;
+                };
+                touched = true;
+                if !data_present {
+                    // A link whose blob is gone: nothing to move.
+                    if fs::remove_file(&pointer).is_ok() {
+                        info!("Removed a broken HF cache link: {}", pointer.display());
+                    }
+                    continue;
+                }
+                let Some(dest) = local_model_path(models_dir, &model_id) else {
+                    continue;
+                };
+                match adopt_cached_file(&pointer, &dest) {
+                    Ok(true) => {
+                        moved += 1;
+                        info!(
+                            "Moved {} out of the HF cache into {}",
+                            model_id,
+                            dest.display()
+                        );
+                    }
+                    Ok(false) => {}
+                    Err(e) => warn!(
+                        "Left {} in the HF cache ({}); it stays usable from there",
+                        model_id, e
+                    ),
+                }
+            }
+        }
+        if touched {
+            remove_repo_if_empty(cache_dir, &repo_path);
+        }
+    }
+    moved
+}
+
+/// Move a catalog file lying at the top of the models folder (a mirror
+/// download from before the per-repo layout, or a manual drop-in) into its own
+/// place, `models/<publisher>/<repo>/<file>`. Its id does not change: a
+/// top-level catalog file already registers under its catalog id
+/// ([`local_hf_copy`] finds it in either place). Only a file whose size is the
+/// catalog's is taken, so a custom model that happens to share a catalog file
+/// name stays where the user put it, and nothing is moved over an existing
+/// file. Returns how many files were moved.
+fn tidy_top_level_catalog_files(models_dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(models_dir) else {
+        return 0;
+    };
+    let mut moved = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let fname = entry.file_name().to_string_lossy().to_string();
+        if !fname.ends_with(".gguf") || !path.is_file() {
+            continue;
+        }
+        let Some((desc, quant)) = crate::catalog::file_in_catalog(&fname, None) else {
+            continue;
+        };
+        if fs::metadata(&path).map(|m| m.len()).ok() != Some(quant.size_bytes) {
+            continue;
+        }
+        let model_id = desc
+            .to_model_info_for_file(quant, &DiskStatus::default())
+            .id;
+        let Some(dest) = local_model_path(models_dir, &model_id) else {
+            continue;
+        };
+        if dest.exists() {
+            continue;
+        }
+        let renamed = dest
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::rename(&path, &dest));
+        match renamed {
+            Ok(()) => {
+                moved += 1;
+                info!("Moved {} into {}", fname, dest.display());
+            }
+            Err(e) => warn!("Left {} at the top of the models folder ({})", fname, e),
+        }
+    }
+    moved
+}
+
+/// Move one cached file to `dest`. `Ok(true)` when it moved, `Ok(false)` when
+/// `dest` already held the same file and the cache copy was only removed.
+fn adopt_cached_file(pointer: &Path, dest: &Path) -> std::io::Result<bool> {
+    if dest.is_file() {
+        // Moved before, or downloaded again since: the cache copy is spare.
+        if fs::metadata(pointer)?.len() != fs::metadata(dest)?.len() {
+            return Err(std::io::Error::other(format!(
+                "{} already exists with another size",
+                dest.display()
+            )));
+        }
+        let only_this: HashSet<PathBuf> = HashSet::from([pointer.to_path_buf()]);
+        if let Some(blob) = unshared_blob(pointer, &only_this)? {
+            remove_file_if_present(&blob)?;
+        }
+        remove_file_if_present(pointer)?;
+        return Ok(false);
+    }
+    let is_link = fs::symlink_metadata(pointer)?.file_type().is_symlink();
+    let data = if is_link {
+        let only_this: HashSet<PathBuf> = HashSet::from([pointer.to_path_buf()]);
+        unshared_blob(pointer, &only_this)?.ok_or_else(|| {
+            std::io::Error::other("its blob is shared with another file in the cache")
+        })?
+    } else {
+        // On Windows without symlinks the snapshot file is the data itself.
+        pointer.to_path_buf()
+    };
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(&data, dest)?;
+    if is_link {
+        // Now dangling.
+        let _ = fs::remove_file(pointer);
+    }
+    Ok(true)
+}
+
+/// Remove a cache repo folder (and its lock folder) once its snapshots hold no
+/// file: what is left then is only refs and orphaned blobs.
+fn remove_repo_if_empty(cache_dir: &Path, repo_path: &Path) {
+    fn holds_a_file(dir: &Path) -> bool {
+        fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                let path = entry.path();
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => holds_a_file(&path),
+                    Ok(_) => true,
+                    Err(_) => true,
+                }
+            })
+    }
+    if holds_a_file(&repo_path.join("snapshots")) {
+        return;
+    }
+    match fs::remove_dir_all(repo_path) {
+        Ok(()) => {
+            info!(
+                "Removed the emptied HF cache folder {}",
+                repo_path.display()
+            );
+            if let Some(name) = repo_path.file_name() {
+                let _ = fs::remove_dir_all(cache_dir.join(".locks").join(name));
+            }
+        }
+        Err(e) => warn!("Could not remove {}: {}", repo_path.display(), e),
+    }
+}
+
+/// Remove `path`'s parent folders up to (not including) `root` while they are
+/// empty, so a deleted model leaves no empty publisher/repo folders behind.
+fn remove_empty_parents(path: &Path, root: &Path) {
+    let mut dir = path.parent();
+    while let Some(current) = dir {
+        if current == root || !current.starts_with(root) || fs::remove_dir(current).is_err() {
+            break;
+        }
+        dir = current.parent();
+    }
+}
+
 /// A cache repo folder's snapshot directories, newest first.
 ///
 /// A snapshot is named by its commit id, and a hash says nothing about age, so
@@ -738,134 +995,6 @@ fn local_caps(probe: &CapabilityProbe) -> LocalCaps {
         supports_language_selection: languages.len() > 1,
         supports_language_detection: probe.supports_language_detect.unwrap_or(false),
         supported_languages: languages,
-    }
-}
-
-/// Bridges hf-hub's async download progress to the app's `model-download-progress`
-/// event. hf-hub clones the reporter, so shared state lives behind an `Arc`.
-#[derive(Clone)]
-struct HfDownloadProgress {
-    app_handle: AppHandle,
-    model_id: String,
-    state: Arc<Mutex<HfProgressState>>,
-}
-
-struct HfProgressState {
-    total: u64,
-    downloaded: u64,
-    last_emit: Instant,
-    /// Every callback (even throttled-out ones) bumps this; the stall watchdog
-    /// reads it. Starts at construction so a hang before the first byte —
-    /// e.g. a wedged metadata/resolve request — also counts as a stall.
-    last_activity: Instant,
-}
-
-impl HfDownloadProgress {
-    fn new(app_handle: AppHandle, model_id: String) -> Self {
-        Self {
-            app_handle,
-            model_id,
-            state: Arc::new(Mutex::new(HfProgressState {
-                total: 0,
-                downloaded: 0,
-                last_emit: Instant::now(),
-                last_activity: Instant::now(),
-            })),
-        }
-    }
-
-    /// Instant of the most recent sign of life from the transfer.
-    fn last_activity(&self) -> Instant {
-        self.state.lock().unwrap().last_activity
-    }
-
-    fn emit(&self, downloaded: u64, total: u64) {
-        let percentage = if total > 0 {
-            (downloaded as f64 / total as f64) * 100.0
-        } else {
-            0.0
-        };
-        let _ = self.app_handle.emit(
-            DownloadProgress::NAME,
-            &DownloadProgress {
-                model_id: self.model_id.clone(),
-                downloaded,
-                total,
-                percentage,
-            },
-        );
-    }
-}
-
-impl ProgressHandler for HfDownloadProgress {
-    fn on_progress(&self, event: &ProgressEvent) {
-        if let ProgressEvent::Download(event) = event {
-            match event {
-                DownloadEvent::Start { total_bytes, .. } => {
-                    {
-                        let mut st = self.state.lock().unwrap();
-                        st.total = *total_bytes;
-                        st.downloaded = 0;
-                        st.last_emit = Instant::now();
-                        st.last_activity = Instant::now();
-                    }
-                    self.emit(0, *total_bytes);
-                }
-                DownloadEvent::Progress { files } => {
-                    let now = Instant::now();
-                    let (downloaded, total, emit) = {
-                        let mut st = self.state.lock().unwrap();
-                        st.last_activity = now;
-                        for f in files {
-                            st.downloaded = f.bytes_completed;
-                            if f.total_bytes > 0 {
-                                st.total = f.total_bytes;
-                            }
-                        }
-                        let emit = now.duration_since(st.last_emit) >= Duration::from_millis(100)
-                            || (st.total > 0 && st.downloaded >= st.total);
-                        if emit {
-                            st.last_emit = now;
-                        }
-                        (st.downloaded, st.total, emit)
-                    };
-                    if emit {
-                        self.emit(downloaded, total);
-                    }
-                }
-                DownloadEvent::AggregateProgress {
-                    bytes_completed,
-                    total_bytes,
-                    ..
-                } => {
-                    let now = Instant::now();
-                    let (downloaded, total, emit) = {
-                        let mut st = self.state.lock().unwrap();
-                        st.downloaded = *bytes_completed;
-                        if *total_bytes > 0 {
-                            st.total = *total_bytes;
-                        }
-                        st.last_activity = now;
-                        let emit = now.duration_since(st.last_emit) >= Duration::from_millis(100)
-                            || (st.total > 0 && st.downloaded >= st.total);
-                        if emit {
-                            st.last_emit = now;
-                        }
-                        (st.downloaded, st.total, emit)
-                    };
-                    if emit {
-                        self.emit(downloaded, total);
-                    }
-                }
-                DownloadEvent::Complete => {
-                    let total = {
-                        let st = self.state.lock().unwrap();
-                        st.total.max(st.downloaded)
-                    };
-                    self.emit(total, total);
-                }
-            }
-        }
     }
 }
 
@@ -1105,10 +1234,25 @@ impl ModelManager {
         );
 
         // Seed the bundled offline catalog before the on-disk scans, so a model
-        // already in the HF cache dedups onto its richer catalog entry (the scans
-        // only insert ids not already present) instead of showing as a bare cache
-        // find. Additive — see `seed_catalog_models`.
+        // already on disk dedups onto its richer catalog entry (the scans only
+        // insert ids not already present) instead of showing as a bare find.
+        // Additive — see `seed_catalog_models`.
         Self::seed_catalog_models(&mut available_models);
+
+        // Models earlier versions left in the shared HF cache move into this
+        // app's own folder first, so the scans below find them there.
+        let adopted =
+            adopt_hf_cache_models(&models_dir) + tidy_top_level_catalog_files(&models_dir);
+        if adopted > 0 {
+            info!(
+                "Moved {} model file(s) from the Hugging Face cache into {}",
+                adopted,
+                models_dir.display()
+            );
+        }
+
+        // Hugging Face models in their own place, models/<publisher>/<repo>/<file>.
+        Self::discover_local_hf_models(&models_dir, &mut available_models);
 
         // Auto-discover custom transcribe-cpp models (.bin / .gguf) in the models directory
         if let Err(e) = Self::discover_custom_transcribe_models(&models_dir, &mut available_models)
@@ -1116,7 +1260,8 @@ impl ModelManager {
             warn!("Failed to discover custom models: {}", e);
         }
 
-        // Auto-discover transcribe-cpp GGUF models already in the shared HF cache.
+        // Whatever could not be moved out of the HF cache (another drive, a
+        // file in use) stays usable from there until the next start moves it.
         Self::discover_hf_cache_models(&mut available_models);
 
         let manager = Self {
@@ -1217,6 +1362,7 @@ impl ModelManager {
         // The discover_* helpers are purely additive (they skip ids already in
         // the map), so the snapshot ends up as {current} ∪ {newly-found}.
         let mut snapshot = self.available_models.lock().unwrap().clone();
+        Self::discover_local_hf_models(&self.models_dir, &mut snapshot);
         if let Err(e) = Self::discover_custom_transcribe_models(&self.models_dir, &mut snapshot) {
             warn!("Rescan: failed to discover custom models: {}", e);
         }
@@ -1384,12 +1530,14 @@ impl ModelManager {
 
         for model in models.values_mut() {
             if let ModelSource::HuggingFace { repo_id, revision } = &model.source {
-                // A models-dir copy counts too: mirror-fallback downloads land
-                // there, and it makes manual drop-ins of catalog files work.
-                let local_path = self.models_dir.join(&model.filename);
-                let partial_path = self.models_dir.join(format!("{}.partial", model.filename));
-                model.is_downloaded = hf_cached_path(repo_id, revision, &model.filename).is_some()
-                    || local_path.exists();
+                // Its own place in the models folder (or a top-level drop-in);
+                // a copy still in the HF cache counts until it can be moved.
+                let partial_path = local_model_path(&self.models_dir, &model.id)
+                    .map(|path| partial_path_of(&path))
+                    .unwrap_or_else(|| self.models_dir.join(format!("{}.partial", model.filename)));
+                model.is_downloaded = local_hf_copy(&self.models_dir, &model.id, &model.filename)
+                    .is_some()
+                    || hf_cached_path(repo_id, revision, &model.filename).is_some();
                 model.is_downloading = false;
                 model.partial_size = partial_path.metadata().map(|m| m.len()).unwrap_or(0);
                 // Alternate-quant entries exist only because their file was
@@ -1791,79 +1939,142 @@ impl ModelManager {
                 if known_hf.contains(&(repo_id.clone(), fname.clone())) {
                     continue;
                 }
-                let model_id = format!("{}/{}", repo_id, fname);
-                if available_models.contains_key(&model_id) {
-                    continue;
-                }
-
-                // Catalog-listed quants (same repo) surface with full catalog
-                // metadata — quant-suffixed name for non-defaults — and skip
-                // the header probe (the catalog is authoritative for its own
-                // models). Everything else keeps the generic probed path.
-                if let Some((desc, quant_file)) =
-                    crate::catalog::file_in_catalog(&fname, Some(&repo_id))
-                {
-                    let info = desc.to_model_info_for_file(
-                        quant_file,
-                        &DiskStatus {
-                            is_downloaded: true,
-                            ..Default::default()
-                        },
-                    );
-                    debug!(
-                        "Discovered catalog quant in HF cache: {} ({})",
-                        info.id, repo_id
-                    );
-                    available_models.insert(info.id.clone(), info);
-                    continue;
-                }
-
-                let path = snapshot.join(&fname);
-                let probe = prober.probe_file(&path);
-                // Only surface models transcribe-cpp recognises.
-                if probe.verdict != Compatibility::Compatible {
-                    continue;
-                }
-                let caps = local_caps(&probe);
-
-                let size_mb = path
-                    .metadata()
-                    .map(|m| (m.len() / (1024 * 1024)) as u32)
-                    .unwrap_or(0);
-                let display = probed_display_name(&probe)
-                    .unwrap_or_else(|| fname.trim_end_matches(".gguf").to_string());
-
-                debug!("Discovered HF cache model: {} ({})", model_id, repo_id);
-                let latency_kind = native_streaming_latency_kind(&model_id);
-                available_models.insert(
-                    model_id.clone(),
-                    ModelInfo {
-                        id: model_id,
-                        name: display,
-                        description: format!("From Hugging Face cache: {}", repo_id),
-                        filename: fname,
-                        source: ModelSource::HuggingFace {
-                            repo_id: repo_id.clone(),
-                            revision: revision.clone(),
-                        },
-                        size_mb,
-                        is_downloaded: true,
-                        is_downloading: false,
-                        partial_size: 0,
-                        accuracy_score: 0.0,
-                        speed_score: 0.0,
-                        supports_translation: caps.supports_translation,
-                        is_recommended: false,
-                        supported_languages: caps.supported_languages,
-                        supports_language_selection: caps.supports_language_selection,
-                        is_custom: false,
-                        supports_streaming: caps.supports_streaming,
-                        supports_language_detection: caps.supports_language_detection,
-                        native_streaming_latency_kind: latency_kind,
-                    },
+                Self::register_found_gguf(
+                    available_models,
+                    &prober,
+                    &repo_id,
+                    &revision,
+                    &snapshot.join(&fname),
+                    "HF cache",
                 );
             }
         }
+    }
+
+    /// Scan the app's own layout, `models/<publisher>/<repo>/<file>.gguf`
+    /// (see [`local_model_path`]): every file there is a Hugging Face model
+    /// whose id is its path under the folder.
+    fn discover_local_hf_models(
+        models_dir: &Path,
+        available_models: &mut HashMap<String, ModelInfo>,
+    ) {
+        let subdirs = |dir: &Path| -> Vec<PathBuf> {
+            fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.is_dir())
+                .collect()
+        };
+        let prober = GgufHeaderProber;
+        for publisher in subdirs(models_dir) {
+            for repo in subdirs(&publisher) {
+                let (Some(owner), Some(name)) = (
+                    publisher.file_name().and_then(|n| n.to_str()),
+                    repo.file_name().and_then(|n| n.to_str()),
+                ) else {
+                    continue;
+                };
+                let repo_id = format!("{owner}/{name}");
+                for file in fs::read_dir(&repo).into_iter().flatten().flatten() {
+                    let path = file.path();
+                    if path.is_file()
+                        && path
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
+                    {
+                        Self::register_found_gguf(
+                            available_models,
+                            &prober,
+                            &repo_id,
+                            "main",
+                            &path,
+                            "models folder",
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Register one GGUF found on disk under `repo_id`. A catalog quant surfaces
+    /// with full catalog metadata — quant-suffixed name for non-defaults — and
+    /// skips the header probe (the catalog is authoritative for its own
+    /// models); any other file only when transcribe-cpp recognises its
+    /// architecture, so an LLM or TTS GGUF never shows up as a speech model.
+    fn register_found_gguf(
+        available_models: &mut HashMap<String, ModelInfo>,
+        prober: &GgufHeaderProber,
+        repo_id: &str,
+        revision: &str,
+        path: &Path,
+        place: &str,
+    ) {
+        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+            return;
+        };
+        let model_id = format!("{}/{}", repo_id, fname);
+        if available_models.contains_key(&model_id) {
+            return;
+        }
+
+        if let Some((desc, quant_file)) = crate::catalog::file_in_catalog(fname, Some(repo_id)) {
+            let info = desc.to_model_info_for_file(
+                quant_file,
+                &DiskStatus {
+                    is_downloaded: true,
+                    ..Default::default()
+                },
+            );
+            if !available_models.contains_key(&info.id) {
+                debug!("Discovered catalog quant in {}: {}", place, info.id);
+                available_models.insert(info.id.clone(), info);
+            }
+            return;
+        }
+
+        let probe = prober.probe_file(path);
+        if probe.verdict != Compatibility::Compatible {
+            return;
+        }
+        let caps = local_caps(&probe);
+        let size_mb = path
+            .metadata()
+            .map(|m| (m.len() / (1024 * 1024)) as u32)
+            .unwrap_or(0);
+        let display = probed_display_name(&probe)
+            .unwrap_or_else(|| fname.trim_end_matches(".gguf").to_string());
+
+        debug!("Discovered model in {}: {}", place, model_id);
+        let latency_kind = native_streaming_latency_kind(&model_id);
+        available_models.insert(
+            model_id.clone(),
+            ModelInfo {
+                id: model_id,
+                name: display,
+                description: format!("From Hugging Face: {}", repo_id),
+                filename: fname.to_string(),
+                source: ModelSource::HuggingFace {
+                    repo_id: repo_id.to_string(),
+                    revision: revision.to_string(),
+                },
+                size_mb,
+                is_downloaded: true,
+                is_downloading: false,
+                partial_size: 0,
+                accuracy_score: 0.0,
+                speed_score: 0.0,
+                supports_translation: caps.supports_translation,
+                is_recommended: false,
+                supported_languages: caps.supported_languages,
+                supports_language_selection: caps.supports_language_selection,
+                is_custom: false,
+                supports_streaming: caps.supports_streaming,
+                supports_language_detection: caps.supports_language_detection,
+                native_streaming_latency_kind: latency_kind,
+            },
+        );
     }
 
     /// Pick a cache ref to resolve a snapshot from, preferring `main`.
@@ -1910,10 +2121,13 @@ impl ModelManager {
         Some((snapshot, revision))
     }
 
-    /// Download a Hugging Face-sourced model into the shared HF cache via
-    /// hf-hub, reporting progress through the same `model-download-progress`
-    /// event the URL path uses. Uses hf-hub's stock cache, but deliberately
-    /// disables authentication because every catalog repository is public.
+    /// Download a Hugging Face-sourced model straight into the app's own models
+    /// folder, under its real name (`models/<publisher>/<repo>/<file>`, see
+    /// [`local_model_path`]), never into the shared HF cache. The file comes
+    /// from `resolve/<revision>` — the catalog's pinned commit — through the
+    /// same resumable downloader the mirrors use, checked against the catalog's
+    /// size and SHA-256 when it lists the file. Progress is the usual
+    /// `model-download-progress` event.
     async fn download_hf_model(
         &self,
         model_info: &ModelInfo,
@@ -1922,11 +2136,13 @@ impl ModelManager {
     ) -> Result<()> {
         let model_id = model_info.id.clone();
         let filename = model_info.filename.clone();
+        let dest = local_model_path(&self.models_dir, &model_id)
+            .ok_or_else(|| anyhow::anyhow!("Not a valid model id: {}", model_id))?;
 
-        // Already in the shared cache (possibly from another tool), or dropped
-        // into the models dir (mirror fallback / manual install)? Done.
-        if hf_cached_path(&repo_id, &revision, &filename).is_some()
-            || self.models_dir.join(&filename).exists()
+        // Already in the models folder, or still in the HF cache (the next
+        // start moves it)? Done.
+        if local_hf_copy(&self.models_dir, &model_id, &filename).is_some()
+            || hf_cached_path(&repo_id, &revision, &filename).is_some()
         {
             self.update_download_status()?;
             let _ = self.app_handle.emit(ModelDownloadComplete::NAME, &model_id);
@@ -1956,146 +2172,62 @@ impl ModelManager {
             disarmed: false,
         };
 
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let partial = partial_path_of(&dest);
+        let catalog_file =
+            crate::catalog::file_in_catalog(&filename, Some(&repo_id)).map(|(_, f)| f);
+        let expected_size = catalog_file.map(|f| f.size_bytes);
+        let expected_sha256 = catalog_file.and_then(|f| f.sha256.clone());
+        let url = format!("https://huggingface.co/{repo_id}/resolve/{revision}/{filename}");
         info!(
-            "Downloading HF model {} from {}@{} ({})",
-            model_id, repo_id, revision, filename
+            "Downloading {} from {} into {}",
+            model_id,
+            url,
+            dest.display()
         );
 
-        // hf-hub has no working internal retry (its retry knobs are hardcoded
-        // to zero), so a single transient fault — dropped connection, a 429
-        // from the resolve endpoint, a CDN blip — would otherwise fail the
-        // whole download. Each attempt resumes from the `.sync.part`
-        // committed-offset marker, so a retry only re-fetches what the failed
-        // attempt hadn't finished.
-        // Start moderately parallel for normal-network throughput, then stay
-        // sequential after the first failure. Eight simultaneous connections
-        // were all reset on an affected network in #1579, while one stream
-        // succeeded; four is a less aggressive fast path, and every retry uses
-        // the known-compatible request pattern.
-        const ATTEMPT_STREAMS: [usize; 4] = [4, 1, 1, 1];
-        let mut attempt: usize = 1;
+        // A dropped connection, a 429 or a CDN blip should not fail the whole
+        // download: every attempt resumes from the `.partial` the previous one
+        // left, so a retry only fetches what is still missing.
+        const ATTEMPTS: u32 = 4;
+        let mut attempt: u32 = 1;
         let hf_error = loop {
-            let stream_count = ATTEMPT_STREAMS[attempt - 1];
-            info!(
-                "HF download attempt {}/{} for {} using {} concurrent stream(s)",
-                attempt,
-                ATTEMPT_STREAMS.len(),
-                model_id,
-                stream_count
-            );
-
-            // Fresh client per attempt so a wedged connection from the previous
-            // try can't poison the retry.
-            let client = HFClient::builder()
-                .cache_dir(hf_cache_dir())
-                .build()
-                .map_err(|e| anyhow::anyhow!("Failed to init Hugging Face API: {}", e))?;
-            let (owner, name) = hf_hub::split_id(&repo_id);
-            let repo = client.model(owner, name);
-            let progress = HfDownloadProgress::new(self.app_handle.clone(), model_id.clone());
-
-            // hf-hub has no internal timeouts, so a wedged connection would
-            // otherwise hang this attempt forever and neither the retry loop
-            // nor the mirror fallback would ever fire. The watchdog cancels a
-            // per-attempt child token when progress goes stale; a user cancel
-            // on the parent propagates through the same child.
-            let attempt_token = cancel_token.child_token();
-            let watchdog = tokio::spawn({
-                let probe = progress.clone();
-                let attempt_token = attempt_token.clone();
-                async move {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                        if attempt_token.is_cancelled() {
-                            break;
-                        }
-                        if probe.last_activity().elapsed() > DOWNLOAD_STALL_TIMEOUT {
-                            attempt_token.cancel();
-                            break;
-                        }
-                    }
-                }
-            });
-            let mut download = std::pin::pin!(
-                repo.download_file()
-                    .filename(&filename)
-                    .revision(revision.clone())
-                    .progress(Progress::new(progress))
-                    .send()
-            );
-            let result = tokio::select! {
-                r = &mut download => r.map_err(|e| anyhow::anyhow!("{:?}", e)),
-                _ = attempt_token.cancelled() => {
-                    Err(anyhow::anyhow!("cancelled"))
-                }
-            };
-            watchdog.abort();
-
-            match result {
-                Ok(_) => break None,
-                Err(_) if cancel_token.is_cancelled() => {
-                    // User cancelled. hf-hub leaves the partially downloaded
-                    // `.sync.part` in the shared cache, so a later attempt resumes
-                    // instead of restarting. The guard resets is_downloading and
-                    // drops the token; `cancel_download` already emitted
+            match self
+                .download_http_resumable(
+                    &model_id,
+                    &url,
+                    &partial,
+                    expected_size,
+                    expected_sha256.as_deref(),
+                    &cancel_token,
+                )
+                .await
+            {
+                Ok(HttpDownloadOutcome::Cancelled) => {
+                    // The partial stays for a later resume; the guard resets
+                    // is_downloading, and `cancel_download` already emitted
                     // `model-download-cancelled`.
-                    info!("HF download cancelled for: {}", model_id);
+                    info!("Download cancelled for: {}", model_id);
                     return Ok(());
                 }
-                Err(_) if attempt_token.is_cancelled() => {
-                    let err = anyhow::anyhow!(
-                        "transfer stalled: no progress for {}s",
-                        DOWNLOAD_STALL_TIMEOUT.as_secs()
-                    );
-                    // A parallel attempt may be what wedged the network. Give
-                    // the connection pool a brief pause, then retry once using
-                    // the known-compatible single-stream path. A sequential
-                    // stall already cost DOWNLOAD_STALL_TIMEOUT, so further
-                    // retries would likely just repeat it — use the mirror.
-                    if stream_count == 1 || attempt >= ATTEMPT_STREAMS.len() {
-                        break Some(err);
-                    }
-                    let delay = Duration::from_secs(1_u64 << attempt);
-                    warn!(
-                        "HF download attempt {}/{} stalled for {} using {} concurrent stream(s); retrying with {} stream(s) in {}s",
-                        attempt,
-                        ATTEMPT_STREAMS.len(),
-                        model_id,
-                        stream_count,
-                        ATTEMPT_STREAMS[attempt],
-                        delay.as_secs()
-                    );
-                    tokio::select! {
-                        _ = tokio::time::sleep(delay) => {}
-                        _ = cancel_token.cancelled() => {
-                            info!("HF download cancelled for: {}", model_id);
-                            return Ok(());
-                        }
-                    }
-                    attempt += 1;
-                }
+                Ok(HttpDownloadOutcome::Completed) => break None,
+                Err(e) if attempt >= ATTEMPTS => break Some(e),
                 Err(e) => {
-                    // {:?} keeps the error source chain (reset vs TLS vs timeout);
-                    // Display truncates it to "error sending request".
-                    let err = anyhow::anyhow!("{:?}", e);
-                    if attempt >= ATTEMPT_STREAMS.len() {
-                        break Some(err);
-                    }
                     let delay = Duration::from_secs(1_u64 << attempt);
                     warn!(
-                        "HF download attempt {}/{} failed for {} using {} concurrent stream(s): {}; retrying with {} stream(s) in {}s",
+                        "Download attempt {}/{} failed for {}: {:#}; resuming in {}s",
                         attempt,
-                        ATTEMPT_STREAMS.len(),
+                        ATTEMPTS,
                         model_id,
-                        stream_count,
-                        err,
-                        ATTEMPT_STREAMS[attempt],
+                        e,
                         delay.as_secs()
                     );
                     tokio::select! {
                         _ = tokio::time::sleep(delay) => {}
                         _ = cancel_token.cancelled() => {
-                            info!("HF download cancelled for: {}", model_id);
+                            info!("Download cancelled for: {}", model_id);
                             return Ok(());
                         }
                     }
@@ -2105,9 +2237,8 @@ impl ModelManager {
         };
 
         if let Some(hf_error) = hf_error {
-            // `attempt`, not the schedule length: a sequential stall breaks out early.
             error!(
-                "HF download failed for {} after {} attempt(s): {:?}",
+                "Hugging Face download failed for {} after {} attempt(s): {:#}",
                 model_id, attempt, hf_error
             );
             let mirrors = crate::catalog::mirror_fallbacks(&model_id);
@@ -2122,7 +2253,7 @@ impl ModelManager {
             for mirror in &mirrors {
                 info!("Falling back to mirror for {}: {}", model_id, mirror.url);
                 match self
-                    .download_from_mirror(&model_id, &filename, mirror, cancel_token.clone())
+                    .download_from_mirror(&model_id, &dest, mirror, cancel_token.clone())
                     .await
                 {
                     Ok(true) => {
@@ -2148,33 +2279,36 @@ impl ModelManager {
                     mirrors.len()
                 ));
             }
+        } else {
+            fs::rename(&partial, &dest)?;
         }
 
         cleanup.disarmed = true;
         self.update_download_status()?;
         self.cancel_flags.lock().unwrap().remove(&model_id);
         let _ = self.app_handle.emit(ModelDownloadComplete::NAME, &model_id);
-        info!("HF model {} downloaded", model_id);
+        info!("Model {} downloaded to {}", model_id, dest.display());
         Ok(())
     }
 
-    /// Direct-HTTP download of a catalog model's file from a mirror into the
-    /// models dir (HF-model resolution accepts that location too). Returns
-    /// `Ok(true)` on completion, `Ok(false)` if cancelled (partial kept).
+    /// Direct-HTTP download of a catalog model's file from a mirror to `dest`
+    /// (its place in the models folder), resuming the same `.partial` the
+    /// Hugging Face attempts left. Returns `Ok(true)` on completion, `Ok(false)`
+    /// if cancelled (partial kept).
     async fn download_from_mirror(
         &self,
         model_id: &str,
-        filename: &str,
+        dest: &Path,
         mirror: &crate::catalog::MirrorFile,
         cancel_token: CancellationToken,
     ) -> Result<bool> {
-        fs::create_dir_all(&self.models_dir)?;
-        let model_path = self.models_dir.join(filename);
-        let partial_path = self.models_dir.join(format!("{}.partial", filename));
-
-        if model_path.exists() {
+        if dest.exists() {
             return Ok(true);
         }
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let partial_path = partial_path_of(dest);
 
         match self
             .download_http_resumable(
@@ -2189,10 +2323,10 @@ impl ModelManager {
         {
             HttpDownloadOutcome::Cancelled => Ok(false),
             HttpDownloadOutcome::Completed => {
-                fs::rename(&partial_path, &model_path)?;
+                fs::rename(&partial_path, dest)?;
                 info!(
                     "Mirror download of {} completed and verified ({:?})",
-                    model_id, model_path
+                    model_id, dest
                 );
                 Ok(true)
             }
@@ -2352,17 +2486,24 @@ impl ModelManager {
             // UI says so; copies removed before it stay removed.
             let removal = (|| -> std::io::Result<bool> {
                 let mut deleted = Self::delete_hf_cache_file(repo_id, &model_info.filename)?;
-                // Also a models-dir copy (mirror fallback / manual drop-in) and
-                // any resumable partial next to it.
-                for path in [
-                    self.models_dir.join(&model_info.filename),
-                    self.models_dir
-                        .join(format!("{}.partial", model_info.filename)),
-                ] {
+                // Its own place (models/<id>), a top-level copy (an older mirror
+                // download or a manual drop-in), and the resumable partial next
+                // to each.
+                let own = local_model_path(&self.models_dir, &model_info.id);
+                let top = self.models_dir.join(&model_info.filename);
+                let mut paths: Vec<PathBuf> = own
+                    .iter()
+                    .flat_map(|path| [path.clone(), partial_path_of(path)])
+                    .collect();
+                paths.extend([top.clone(), partial_path_of(&top)]);
+                for path in &paths {
                     if path.exists() {
                         info!("Deleting model file at: {:?}", path);
                     }
-                    deleted |= remove_file_if_present(&path)?;
+                    deleted |= remove_file_if_present(path)?;
+                }
+                if let Some(own) = own {
+                    remove_empty_parents(&own, &self.models_dir);
                 }
                 Ok(deleted)
             })();
@@ -2485,22 +2626,22 @@ impl ModelManager {
         }
 
         if let ModelSource::HuggingFace { repo_id, revision } = &model_info.source {
-            if let Some(path) = hf_cached_path(repo_id, revision, &model_info.filename) {
-                return Ok(path);
-            }
-            // Mirror-fallback download or manual drop-in in the models dir.
-            // The complete file only ever appears after verification, so a
-            // stale `.partial` alongside it is leftover noise, not a veto —
-            // clear it rather than declaring the model missing.
-            let local_path = self.models_dir.join(&model_info.filename);
-            if local_path.exists() {
-                let partial_path = self
-                    .models_dir
-                    .join(format!("{}.partial", model_info.filename));
+            // The models folder first. The complete file only ever appears
+            // after verification, so a stale `.partial` beside it is leftover
+            // noise, not a veto — clear it rather than declaring the model
+            // missing.
+            if let Some(local_path) =
+                local_hf_copy(&self.models_dir, &model_info.id, &model_info.filename)
+            {
+                let partial_path = partial_path_of(&local_path);
                 if partial_path.exists() {
                     let _ = fs::remove_file(&partial_path);
                 }
                 return Ok(local_path);
+            }
+            // A copy the startup move could not take out of the HF cache yet.
+            if let Some(path) = hf_cached_path(repo_id, revision, &model_info.filename) {
+                return Ok(path);
             }
             self.mark_model_unavailable(model_id);
             return Err(anyhow::anyhow!(
@@ -3099,6 +3240,153 @@ mod tests {
         assert_eq!(models.len(), seeded + 1);
         assert!(!models.contains_key(alt.filename.trim_end_matches(".gguf")));
         assert!(!models.contains_key(default_filename.trim_end_matches(".gguf")));
+    }
+
+    /// A catalog model hosted in its own repo, with its default file and id.
+    fn own_repo_catalog_file() -> (&'static ModelDescriptor, &'static QuantFile, String) {
+        let desc = crate::catalog::CATALOG
+            .iter()
+            .find(|d| d.files.iter().all(|f| f.repo.is_none()))
+            .expect("catalog has self-hosted models");
+        let file = default_quant_file(&desc.files, desc.default_quant.as_deref()).unwrap();
+        let ModelSource::HuggingFace { repo_id, .. } = &desc.source else {
+            panic!("catalog descriptors are HF-sourced");
+        };
+        (desc, file, repo_id.clone())
+    }
+
+    /// A catalog file at the top of the models folder moves into its own
+    /// place; one whose size is not the catalog's (a custom model sharing the
+    /// name) and one whose place is taken stay where they are.
+    #[test]
+    fn test_tidy_moves_top_level_catalog_files_only_when_they_are_the_catalog_file() {
+        let (desc, file, _) = own_repo_catalog_file();
+        let id = desc.to_model_info_for_file(file, &DiskStatus::default()).id;
+
+        // The size check reads only the length, so a sparse file stands in
+        // for the real model.
+        let sized = |path: &Path, len: u64| {
+            fs::File::create(path).unwrap().set_len(len).unwrap();
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path().join(&file.filename);
+        sized(&top, file.size_bytes);
+        fs::write(dir.path().join("unknown.gguf"), b"custom").unwrap();
+        assert_eq!(tidy_top_level_catalog_files(dir.path()), 1);
+        let dest = local_model_path(dir.path(), &id).unwrap();
+        assert!(dest.is_file() && !top.exists());
+        assert!(dir.path().join("unknown.gguf").is_file());
+
+        let other_size = tempfile::tempdir().unwrap();
+        let top = other_size.path().join(&file.filename);
+        sized(&top, file.size_bytes - 1);
+        assert_eq!(tidy_top_level_catalog_files(other_size.path()), 0);
+        assert!(top.is_file());
+
+        let taken = tempfile::tempdir().unwrap();
+        let top = taken.path().join(&file.filename);
+        sized(&top, file.size_bytes);
+        let dest = local_model_path(taken.path(), &id).unwrap();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, b"already here").unwrap();
+        assert_eq!(tidy_top_level_catalog_files(taken.path()), 0);
+        assert!(top.is_file());
+        assert_eq!(fs::read(&dest).unwrap(), b"already here");
+    }
+
+    #[test]
+    fn test_local_model_path_stays_inside_the_models_folder() {
+        let root = Path::new("models");
+        assert_eq!(
+            local_model_path(root, "org/repo/file.gguf"),
+            Some(root.join("org").join("repo").join("file.gguf"))
+        );
+        for bad in [
+            "../escape.gguf",
+            "org/../../x.gguf",
+            "/abs/x.gguf",
+            "single.gguf",
+            "",
+        ] {
+            assert_eq!(local_model_path(root, bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn test_adopt_moves_speech_models_out_of_the_cache_and_leaves_the_rest() {
+        let temp = TempDir::new().unwrap();
+        let cache = temp.path().join("hub");
+        let models = temp.path().join("models");
+        let (desc, file, repo_id) = own_repo_catalog_file();
+        add_cached_model(&cache, &repo_id, "rev1", &file.filename);
+        // Another tool's GGUF (an LLM): not a model this app runs.
+        let llm = add_cached_model(&cache, "someone/llm-gguf", "rev2", "llm-Q4_K_M.gguf");
+
+        assert_eq!(adopt_hf_cache_models_from(&cache, &models), 1);
+
+        let id = desc.to_model_info_for_file(file, &DiskStatus::default()).id;
+        let dest = local_model_path(&models, &id).unwrap();
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            b"model",
+            "moved under its real name"
+        );
+        assert!(
+            !cache.join(hf_repo_folder(&repo_id)).exists(),
+            "the emptied cache repo folder is removed"
+        );
+        assert!(llm.is_file(), "another tool's file is left alone");
+
+        // Nothing left to move the second time.
+        assert_eq!(adopt_hf_cache_models_from(&cache, &models), 0);
+
+        // And the app's own layout is what the scan reads back.
+        let mut found = HashMap::new();
+        ModelManager::discover_local_hf_models(&models, &mut found);
+        assert!(
+            found.contains_key(&id),
+            "{id} discovered in the models folder"
+        );
+        assert!(found.values().all(|m| !m.is_custom));
+    }
+
+    #[test]
+    fn test_adopt_drops_a_cache_copy_the_models_folder_already_has() {
+        let temp = TempDir::new().unwrap();
+        let cache = temp.path().join("hub");
+        let models = temp.path().join("models");
+        let (desc, file, repo_id) = own_repo_catalog_file();
+        let cached = add_cached_model(&cache, &repo_id, "rev1", &file.filename);
+        let id = desc.to_model_info_for_file(file, &DiskStatus::default()).id;
+        let dest = local_model_path(&models, &id).unwrap();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, b"MODEL").unwrap();
+
+        assert_eq!(adopt_hf_cache_models_from(&cache, &models), 0);
+        assert!(!cached.exists(), "the spare cache copy is removed");
+        assert_eq!(
+            fs::read(&dest).unwrap(),
+            b"MODEL",
+            "the folder's copy is kept"
+        );
+    }
+
+    #[test]
+    fn test_delete_leaves_no_empty_publisher_folder() {
+        let temp = TempDir::new().unwrap();
+        let models = temp.path().join("models");
+        let file = models.join("org").join("repo").join("m.gguf");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"").unwrap();
+        fs::write(models.join("keep.gguf"), b"").unwrap();
+        fs::remove_file(&file).unwrap();
+        remove_empty_parents(&file, &models);
+        assert!(!models.join("org").exists());
+        assert!(
+            models.join("keep.gguf").is_file(),
+            "the models folder itself stays"
+        );
     }
 
     fn push_gguf_str(out: &mut Vec<u8>, val: &str) {

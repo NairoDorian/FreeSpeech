@@ -347,7 +347,7 @@
         "translation": "Filter models that support translation to English"
       },
       "rescan": {
-        "tooltip": "Rescan for models added to the models folder or Hugging Face cache outside {{app}}"
+        "tooltip": "Rescan for models added to the models folder outside {{app}}"
       },
       "openFolder": "Open Models Folder",
       "openPluginsFolder": "Open Architecture Plugins Folder",

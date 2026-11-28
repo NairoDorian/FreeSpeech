@@ -206,37 +206,12 @@ pub fn open_models_folder(app: AppHandle) -> Result<(), String> {
     let app_data_dir = crate::portable::app_data_dir(&app)
         .map_err(|e| format!("Failed to get app data directory: {e}"))?;
 
+    // Every model lives here, models/<publisher>/<repo>/<file>; the shared
+    // Hugging Face cache is no longer used.
     let models_dir = app_data_dir.join("models");
-    let hf_cache = crate::managers::model::hf_cache_dir();
-
-    let has_hf_models = hf_cache.exists()
-        && std::fs::read_dir(&hf_cache)
-            .map(|entries| {
-                entries.filter_map(|e| e.ok()).any(|e| {
-                    let name = e.file_name().to_string_lossy().to_string();
-                    name.starts_with("models--")
-                })
-            })
-            .unwrap_or(false);
-
-    let has_custom_models = models_dir.exists()
-        && std::fs::read_dir(&models_dir)
-            .map(|mut entries| entries.next().is_some())
-            .unwrap_or(false);
-
-    let target_dir = if has_hf_models && !has_custom_models {
-        hf_cache
-    } else if models_dir.exists() {
-        models_dir
-    } else if hf_cache.exists() {
-        hf_cache
-    } else {
-        std::fs::create_dir_all(&models_dir)
-            .map_err(|e| format!("Failed to create models folder: {e}"))?;
-        models_dir
-    };
-
-    open_dir(&app, &target_dir, "models folder")
+    std::fs::create_dir_all(&models_dir)
+        .map_err(|e| format!("Failed to create models folder: {e}"))?;
+    open_dir(&app, &models_dir, "models folder")
 }
 
 #[specta::specta]
