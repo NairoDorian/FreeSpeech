@@ -3165,7 +3165,7 @@ export type LlamaSettings_Deserialize = {
 	custom_args?: string | null,
 	/**
 	 *  `LLAMA_ATTN_ROT_DISABLE=1` in the server environment (+3–4 % on short
-	 *  prompts in the S2B2S benchmarks).
+	 *  prompts in the maintainer's llama.cpp benchmarks).
 	 */
 	attn_rot_disable?: boolean,
 	/**  Start the server when the app starts. */
@@ -3234,7 +3234,7 @@ export type LlamaSettings_Serialize = {
 	custom_args: string | null,
 	/**
 	 *  `LLAMA_ATTN_ROT_DISABLE=1` in the server environment (+3–4 % on short
-	 *  prompts in the S2B2S benchmarks).
+	 *  prompts in the maintainer's llama.cpp benchmarks).
 	 */
 	attn_rot_disable: boolean,
 	/**  Start the server when the app starts. */

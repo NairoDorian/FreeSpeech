@@ -104,8 +104,15 @@ pub(super) fn apply_migrations(conn: &mut Connection) -> Result<()> {
     migrate_from_tauri_plugin_sql(conn)?;
 
     let migrations = migrations();
+    // Debug builds check the migrations by running all of them on a throwaway
+    // in-memory database first. rusqlite_migration logs that run as a real one
+    // ("current: 0 … migrated to version N"), so say what it is: the history
+    // database itself is migrated by `to_latest` below.
     #[cfg(debug_assertions)]
-    migrations.validate().expect("Invalid migrations");
+    {
+        debug!("Validating the history migrations on an in-memory database (debug builds only)");
+        migrations.validate().expect("Invalid migrations");
+    }
     migrations.to_latest(conn)?;
     for column in ADDED_COLUMNS {
         if !has_column(conn, "transcription_history", column)? {

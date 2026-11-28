@@ -1,5 +1,5 @@
 use crate::utils;
-use log::{debug, info, trace, warn};
+use log::{debug, info, warn};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use specta::Type;
@@ -723,7 +723,7 @@ pub struct LlamaSettings {
     /// the executable).
     pub custom_args: Option<String>,
     /// `LLAMA_ATTN_ROT_DISABLE=1` in the server environment (+3–4 % on short
-    /// prompts in the S2B2S benchmarks).
+    /// prompts in the maintainer's llama.cpp benchmarks).
     pub attn_rot_disable: bool,
     /// Start the server when the app starts.
     pub autostart: bool,
@@ -2844,11 +2844,10 @@ impl AppSettings {
 /// one-time debug dump of the loaded settings.
 pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
     let settings = get_settings(app);
-    // The struct is several kilobytes on one line — every binding, provider,
-    // prompt and nested settings group — so dumping it whole buries the startup
-    // console under two walls of text and the lines that matter scroll away.
-    // The summary is what a reader wants at DEBUG; the dump is one level down,
-    // for when one field's value is the actual question.
+    // A summary only. The whole struct is several kilobytes on one line and
+    // holds the API keys (`post_process_api_keys`): a Trace dump of it put
+    // every key into the console and the session log file the in-app viewer
+    // reads, and logs get shared. One field's value is in settings_store.json.
     debug!(
         "Loaded settings: schema {}, model '{}', log level {:?}, {} binding(s), multi-STT {}, \
          streaming-first {}, multi-streaming {} ({}), debug view {}",
@@ -2866,7 +2865,6 @@ pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
         },
         settings.multi_stt_streaming_multi_debug_view
     );
-    trace!("Loaded settings: {:?}", settings);
     settings
 }
 
