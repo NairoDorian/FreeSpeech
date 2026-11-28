@@ -52,7 +52,7 @@ items live here, self-contained.
 - **Resolved 2026-11-26: push-triggered CI never ran on the branch the work
   happened on.** `code-quality.yml`, `main-build.yml`, `nix-check.yml`,
   `playwright.yml` and `test.yml` trigger on `push` to `main`, and the project
-  was developed on the S2B2S fork's `Handy_Multi_STT` branch. Since the move to
+  was developed on a branch (`Handy_Multi_STT`) of another repository. Since the move to
   NairoDorian/FreeSpeech the work happens on `main`, so every push runs them,
   the Linux and macOS builds included, which nothing in this repository could
   compile before (see "No Linux/macOS build here" in the maintainer notes).

@@ -6,11 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 > This file tracks **FreeSpeech**, which began as a personal fork of
-> [cjpais/Handy](https://github.com/cjpais/Handy), was called **ZER0** from
-> 0.9.7 to 0.10.0, and lives on `main` of
-> [NairoDorian/FreeSpeech](https://github.com/NairoDorian/FreeSpeech) (until
-> 2026-11-26, the `Handy_Multi_STT` branch of the now archived
-> [NairoDorian/S2B2S](https://github.com/NairoDorian/S2B2S)). Handy is the
+> [cjpais/Handy](https://github.com/cjpais/Handy) and lives on `main` of
+> [NairoDorian/FreeSpeech](https://github.com/NairoDorian/FreeSpeech). Handy is the
 > upstream this project forked from — its releases, release notes and issue
 > tracker are not this project's.
 >
@@ -19,14 +16,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > `[Unreleased]` into a version heading at release time. The first release,
 > **0.10.0** (2026-11-26), collects everything the fork did since 0.9.6. (The
 > `v0.9.7` git tag in this history is _upstream's_ release, merged from
-> `upstream/main`, not a ZER0 release.) The
+> `upstream/main`, not a FreeSpeech release.) The
 > notes shown in the app's What's New dialog live in
 > `src/content/release-notes/`.
 
 ## [Unreleased]
 
+### Changed
+
+- **Models live in FreeSpeech's own folder, under their real names
+  (2026-11-28).** Downloads went into the shared Hugging Face cache, where a
+  model is a hash-named blob behind a snapshot link, mixed with every other
+  tool's downloads. Each model is now
+  `<app data>/models/<publisher>/<repo>/<file>.gguf`, downloaded straight
+  from the file's pinned URL (resumable, checked against the catalog's size
+  and sha256), and "Open models folder" opens that folder. The first start
+  moves the speech models an earlier version left in the cache (a rename,
+  instant on one drive) and leaves the rest of the cache alone. The `hf-hub`
+  crate is gone with its ~770 lockfile lines. A version before this one
+  does not look in the new place, so it downloads a model again.
+- **One name.** The app's working name from 0.9.7 to 0.10.0 is retired from
+  the code, the docs and the engine (transcribe.cpp `48bb8a18`): its profile
+  is no longer migrated (it was only ever installed on the maintainer's
+  machine), its environment prefix and portable marker are no longer read,
+  and new Recall vaults use a new envelope magic and verifier. A vault
+  written by 0.10.0 still opens. `check:identity` fails on the name
+  anywhere in the tree.
+- **The engine moves to transcribe.cpp `48bb8a18`** (performance and docs;
+  no API change), and the Tauri plugins to `1069850e`.
+
 ### Fixed
 
+- **The startup log no longer prints the settings (2026-11-28).** A Trace
+  line dumped the whole settings struct, API keys included, into the console
+  and the session log file. It is the one-line summary now. The debug-only
+  check that runs the history migrations on an in-memory database says so
+  before it runs, so its "migrated to version N" lines no longer read as a
+  real migration.
+- **The pin step stops repeating itself (2026-11-28).** `check-transcribe-deps`
+  ran two `cargo update`s on every start for a plugins commit it then
+  refused (cargo moved `iana-time-zone` back onto `windows-core` 0.58), and
+  printed every `Removing` line both times. It now points an edge cargo
+  moved back at its old version when cargo accepts that, remembers a commit
+  it had to refuse until the remote moves, and shows cargo's output only
+  when it fails. The no-downgrade check compares dependency edges only, so
+  removing a duplicate old version is not reported as a downgrade.
 - **CI builds the committed engine pin (2026-11-27).** The tauri runner moved
   the transcribe.cpp pin to the remote's newest `main` before every build,
   CI included, so the 0.10.0 installers shipped engine `17a02066` while the
@@ -58,7 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   until they finish. Learned from NodeVibeCode's `cargo pipeline --wait`: push
   when green, read the result in the background, fix a red run forward.
 - **Thai, Hungarian and Armenian (2026-11-25).** Three new interface
-  languages from upstream. Strings for ZER0's own features are in English
+  languages from upstream. Strings for FreeSpeech's own features are in English
   until someone translates them, as in every other language.
 
 - **Custom words reach Parakeet (2026-11-25).** Parakeet TDT and RNN-T
@@ -67,7 +101,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Whisper, Qwen3-ASR, FunASR-Nano, Granite and MOSS already did. Live
   streaming keeps the after-the-fact correction.
 
-- **`--toggle-transcription` starts ZER0 (2026-11-25).** Run while ZER0 is
+- **`--toggle-transcription` starts FreeSpeech (2026-11-25).** Run while FreeSpeech is
   closed, `--toggle-transcription` and `--toggle-post-process` now start it
   and begin recording; before, the flag was dropped and the first press of a
   desktop shortcut bound to it did nothing. Ported from upstream.
@@ -183,11 +217,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offers the download. `language_detection: always` (upstream's setting) runs
   the detector for every non-streaming model.
 
-- **The fork is now ZER0 (2026-09-12).** The project has its own name, its own
-  mark (a rounded badge with a slashed zero), its own links and its own version
-  line: the window and tray titles, the binary (`zer0`, `zer0.exe`), the bundle
-  identifier (`com.nairodorian.zer0`), the app-data folder, the `ZER0_`
-  environment-variable prefix and every user-facing string in 25 locales. The
+- **The fork has its own identity (2026-09-12).** The project has its own name,
+  its own mark (a rounded badge with a slashed zero), its own links and its own
+  version line: the window and tray titles, the binary, the bundle identifier,
+  the app-data folder, the environment-variable prefix and every user-facing
+  string in 25 locales. The
   upstream name survives only where it is somebody else's identifier (the
   `handy-keys` crate, the `handy-computer/*` Hugging Face org,
   `blob.handy.computer`), where it is a frozen wire value already in users'
@@ -256,7 +290,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`src-tauri/tauri.conf.json`); the private key is a secret — CI reads it
   from `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
   (both release workflows already pass `sign-binaries: true`), and local
-  `build:fast` / `build:full` pick it up from `~/.tauri/zer0.key` through
+  `build:fast` / `build:full` pick it up from `~/.tauri/freespeech.key` through
   `scripts/tauri-runner.ts`. The in-app updater keeps its full
   `check()` → `downloadAndInstall()` → relaunch flow; the updater plugin
   verifies the signature before applying, so an unsigned or tampered artifact
@@ -324,7 +358,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   superseded incremental caches, all but the two newest builds of the app
   crate and installers of another version, and reports what it freed.
   Nothing current is touched, so builds are not slower afterwards.
-  `ZER0_NO_PRUNE=1` skips it.
+  `FREESPEECH_NO_PRUNE=1` skips it.
 - **Miniature analyser in the recording overlay (2026-09-11).** The
   overlay's nine level bars are replaced by two small live views drawn
   from the Live FFT page's own pipeline and settings: an area spectrum
@@ -436,7 +470,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the 0.3 threshold and left at `max(threshold − 0.15, 0.01)`, as in the
   reference pipeline, which removes the frame-to-frame flapping a single
   threshold produced. `src-tauri/tests/vad_speech_clock_probe.rs` is an opt-in
-  regression check over a real recording (`ZER0_PROBE_WAV`). _Superseded on
+  regression check over a real recording (`FREESPEECH_PROBE_WAV`). _Superseded on
   2026-09-10: Silero and `ort` were removed; Earshot keeps the hysteresis and
   the probe — see Changed / Removed._
 
@@ -617,16 +651,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **ZER0 is now FreeSpeech (2026-11-26).** A new name, bundle identifier
+- **The app is FreeSpeech (2026-11-26).** A new name, bundle identifier
   (`com.nairodorian.freespeech`), binary (`freespeech`), environment prefix
   (`FREESPEECH_`) and repository: github.com/NairoDorian/FreeSpeech, which
-  carries the full history; S2B2S is archived. The first start moves a ZER0
-  or Handy install's data into place: the newest former profile is moved and
+  carries the full history. The first start moves a former install's data into
+  place: the newest former profile is moved and
   older ones stay as backups, a local folder that holds only the new logs takes
   the former entries (the webview profile with the UI preferences), and
   settings that stored a path inside the old folder (a llama.cpp install, a
-  vault folder) follow it. `ZER0_…` and `HANDY_…` variables and both former
-  portable markers keep working, and the Recall vault format is unchanged.
+  vault folder) follow it. The former environment prefixes and portable
+  markers keep working, and the Recall vault format is unchanged.
   The installer's portable-upgrade check now recognises every marker; it had
   only ever recognised Handy's.
 - **Dependencies only move forward (2026-11-26).** The commit gate refuses a
@@ -656,9 +690,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   onset debounce, a pre-roll ring that never releases a frame twice and the
   hangover), and RNNoise is the engine's `Denoiser` (the `nnnoiseless`
   algorithm, output within one int16 step, about 1.4× faster). The `earshot`
-  and `nnnoiseless` crates are gone, along with ZER0's own `Hysteresis` and
+  and `nnnoiseless` crates are gone, along with FreeSpeech's own `Hysteresis` and
   `SmoothedVad`. Every native stream is opened with the engine's per-stream
-  silence gate off (`enable_vad: false`): before, ZER0's streams ran two
+  silence gate off (`enable_vad: false`): before, FreeSpeech's streams ran two
   Earshots in series with different thresholds and tails, and the second one
   was out of reach of the VAD toggle and the slider (on the engine before
   `cfb07a12` it emptied a quiet clip's stream; at `cfb07a12` that clip passes
@@ -681,7 +715,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tauri-macros` / `tauri-plugin` alpha.4, `@tauri-apps/cli` alpha.6. The
   `macos-private-api` feature and `app.macOSPrivateApi` are gone (core alpha.4
   removed them; transparency no longer needs private APIs). The
-  `NairoDorian/tauri-specta-v3` fork took upstream rc.29 (`8109588`); ZER0 now
+  `NairoDorian/tauri-specta-v3` fork took upstream rc.29 (`8109588`); FreeSpeech now
   sets `ErrorHandlingMode::Result` explicitly, since rc.27 made `Throw` the
   default and every caller reads `{ status, data | error }`. The Specta and tao
   git patches are gone: Specta rc.28 / 0.0.15 and tao 0.37.2 on crates.io carry
@@ -703,7 +737,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   engine now carries upstream 0.4.2 and ggml 1.0, the CPU Whisper fix (every
   CPU Whisper transcript on the old engine was noise), the language allowlist
   API and the native replacements for the app's VAD and noise suppression
-  (adopted in later steps of `docs/2026-11-zer0-update-master-plan.md`).
+  (adopted in later steps of `docs/2026-11-freespeech-update-master-plan.md`).
   `Model::capabilities()` now returns a `Result`; `ModelOptions` gained
   `no_mmap`, left at its default, so CPU weights are memory-mapped (RSS shows
   less private memory; a loaded model's file cannot be replaced in place).
@@ -960,7 +994,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `docs/LOGGING.md`.
 - **Updater signing key rotated (2026-09-22).** The fork's own key pair, not
   upstream's, with the bundler's password prompt stopped for the local
-  no-password key at `~/.tauri/zer0.key`. Nothing had been released under the
+  no-password key at `~/.tauri/freespeech.key`. Nothing had been released under the
   old key, so there is no install to migrate.
 - **Tauri 3.0.0 published alphas replace the fork (2026-09-16, 2026-09-21), and
   the NSIS template follows the alpha CLI (2026-09-22).**
@@ -980,7 +1014,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   AVX intrinsics failed to inline. The engine now defines those operators at
   namespace scope (transcribe.cpp `9294084e`, pinned here). BUILD.md names the
   requirement, and its clone and Nix instructions point at FreeSpeech instead
-  of the archived S2B2S repository.
+  of the archived repository the project was developed in.
 - **macOS compiles again (2026-11-26).** The recording overlay was an
   `NSPanel` from `tauri-nspanel`, which has no Tauri 3 release. It is now the
   same window the other platforms use, built `focusable(false)` so showing it
@@ -1026,7 +1060,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Linux and macOS fixes from upstream (2026-11-18).** On Linux the
   default shortcuts no longer use Ctrl+Space (ibus's input-method switch);
   the keyboard implementation can be set to None, for Wayland compositors
-  that bind ZER0's CLI flags themselves; `ZER0_GDK_BACKEND` picks GTK's
+  that bind FreeSpeech's CLI flags themselves; `FREESPEECH_GDK_BACKEND` picks GTK's
   backend even inside the AppImage; Gamescope's Vulkan layer is kept away
   (SteamOS); the Debian package declares its OpenSSL 3 dependency. On
   macOS, Intel Macs build without Metal (it could hang every model load on
@@ -1173,7 +1207,7 @@ build`, with or without a source change (four minutes in release). The
   `bundle.createUpdaterArtifacts` was on while `plugins.updater.pubkey` is
   upstream's key, for which this fork has no private key, so the updater
   signing step could never succeed. _Superseded on 2026-09-14: the fork now
-  has its own key pair (private at `~/.tauri/zer0.key`, public in
+  has its own key pair (private at `~/.tauri/freespeech.key`, public in
   `plugins.updater.pubkey`) and the step is on again — see Added._
   `build.rs` also drops the `STATIC_VCRUNTIME=true` the released Tauri CLI
   still exports, which the `dev`-branch `tauri-build` deprecated in favour of
@@ -1292,7 +1326,7 @@ build`, with or without a source change (four minutes in release). The
   paths** — when the recording produced no samples after a trigger-on-start
   full-power request, and when the paste could not be dispatched to the main
   thread.
-- New opt-in `tests/vad_backend_bench.rs` (`ZER0_BENCH_WAV_DIR=<dir>`) runs
+- New opt-in `tests/vad_backend_bench.rs` (`FREESPEECH_BENCH_WAV_DIR=<dir>`) runs
   both VAD backends over real recordings and reports cost per frame, voiced
   fraction, kept seconds and frame agreement; `earshot` is pinned to
   `opt-level = 3` in the dev profile so the numbers are representative.

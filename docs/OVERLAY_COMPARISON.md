@@ -16,7 +16,7 @@ verified against the named files in the named repos — the five projects:
 | #   | Project                    | Path                                           | Purpose of its overlay                                                                            |
 | --- | -------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | 1   | **FreeSpeech** (this repo) | `PROJECTS\Handy_V2`                            | Live dictation card: status, streaming text, speech stats, spectrum                               |
-| 2   | **S2B2S**                  | `PROJECTS\STT_BRAIN_TTS\S2B2S`                 | Same lineage, further evolved: recording overlay + a second "brain overlay" (LLM bubble)          |
+| 2   | **STT-Brain-TTS**          | `PROJECTS\STT_BRAIN_TTS`                       | Same lineage, further evolved: recording overlay + a second "brain overlay" (LLM bubble)          |
 | 3   | **CopySpeak**              | `PROJECTS\STT_BRAIN_TTS\copyspeak`             | TTS "HUD": spoken-text marquee + waveform, permanently click-through                              |
 | 4   | **AIVORelay**              | `PROJECTS\STT_BRAIN_TTS\AIVORelay`             | Five overlays: recording card, live-text preview, TTS window, command confirm, voice button       |
 | 5   | **CursorFX**               | `PROJECTS\Cross_Platform_Rust_WebGPU_CursorFX` | GPU-drawn cursor effects on a full-virtual-desktop transparent surface (wgpu, not a text webview) |
@@ -68,7 +68,7 @@ in §4 as "should take": accessibility text scaling on Windows
 drag-grip whose physical-pixel position is persisted and honoured on the next
 placement.
 
-### S2B2S
+### STT-Brain-TTS
 
 The same architecture, several steps further along. Notables beyond FreeSpeech:
 a user-selectable `OverlayMode` (Tauri vs OS-native, default native);
@@ -162,7 +162,7 @@ styles live: `WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP`
 
 ## 2. Side-by-side
 
-| Concern             | FreeSpeech                                                                                                                       | S2B2S                                                        | CopySpeak                                                       | AIVORelay                                                                                                       | CursorFX                                                                                          |
+| Concern             | FreeSpeech                                                                                                                       | STT-Brain-TTS                                                | CopySpeak                                                       | AIVORelay                                                                                                       | CursorFX                                                                                          |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Toolkit             | Tauri webview (3 alpha)                                                                                                          | Tauri 2 webview                                              | Tauri 2 webview                                                 | Tauri 2 webview                                                                                                 | Tauri 2 shell + **wgpu surface on the native window**                                             |
 | Window creation     | Programmatic, startup, hidden, reused                                                                                            | Programmatic, startup, hidden, reused                        | **Declarative** in tauri.conf.json, parked off-screen           | Pre-created hidden (card) + lazy (others)                                                                       | Programmatic, startup, one per virtual desktop                                                    |
@@ -194,7 +194,7 @@ systems, SDF ribbons) and the only one where the drawing cost can go to
 zero when idle. Its price: screen-capture tools cannot see it, and you own
 the whole render loop.
 
-**2. "Hidden" is not one thing.** FreeSpeech/S2B2S/AIVORelay hide the persistent
+**2. "Hidden" is not one thing.** FreeSpeech/STT-Brain-TTS/AIVORelay hide the persistent
 window; CopySpeak parks it off-screen because WebView2 mis-repaints
 transparent windows on the hidden→visible transition and flashes a white
 frame at first paint. CursorFX inverts the trade-off: the window never
@@ -223,7 +223,7 @@ adds a minimal passive HUD mode, click-through is one portable call — no
 `WS_EX_*` surgery needed (and CursorFX's changelog is the cautionary tale:
 they removed WndProc subclassing in favor of the portable API).
 
-**5. Linux is the differentiator.** FreeSpeech and S2B2S implement GTK layer shell
+**5. Linux is the differentiator.** FreeSpeech and STT-Brain-TTS implement GTK layer shell
 (anchors + margins, not coordinates — which sidesteps Wayland monitor
 queries entirely, plus the `set_size_request` sizing quirk); AIVORelay does
 not and ships its live-text window as Windows-only; CopySpeak ignores Linux.
@@ -244,8 +244,8 @@ apps and all Spaces; the PanelBuilder trick (create a Tauri window, convert
 it, keep using `get_webview_window`) keeps the event plumbing intact. FreeSpeech
 already has all of this.
 
-**8. Documentation rot is real.** S2B2S's `overlay_fx/window.rs` claims
-click-through that does not exist; both S2B2S and CopySpeak carry parsed-but-
+**8. Documentation rot is real.** STT-Brain-TTS's `overlay_fx/window.rs` claims
+click-through that does not exist; both STT-Brain-TTS and CopySpeak carry parsed-but-
 never-consumed `opacity` settings. Any new FreeSpeech overlay setting must be
 wired in the same pass it is added.
 
@@ -257,7 +257,7 @@ Items 1 and 4 have since been adopted; both are kept in the list with their
 outcome, because a recommendation with its result attached is more useful than a
 deleted one. `place_windows_overlay` credits AIVORelay by name in its doc
 comment; `windows_text_scale_factor` does not, but it implements exactly the
-clamped-applied-to-size-not-offsets behaviour S2B2S is credited with here.
+clamped-applied-to-size-not-offsets behaviour STT-Brain-TTS is credited with here.
 Everything else is still open.
 
 From **AIVORelay** (highest value, lowest risk):
@@ -276,7 +276,7 @@ From **AIVORelay** (highest value, lowest risk):
    lingers. **Still open** — FreeSpeech has the one recording window and
    pre-creates it.
 
-From **S2B2S**: 4. ~~Windows accessibility text scaling~~ **Taken.**
+From **STT-Brain-TTS**: 4. ~~Windows accessibility text scaling~~ **Taken.**
 `windows_text_scale_factor()` reads `HKCU\...\Accessibility\TextScaleFactor`
 and `place_windows_overlay` multiplies the logical size by it, clamped, and
 scales with the monitor it lands on. 5. The worked examples of main-thread discipline for monitor queries

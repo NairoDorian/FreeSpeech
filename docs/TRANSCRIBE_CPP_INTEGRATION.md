@@ -105,7 +105,7 @@ any of these changes have landed or that the app consumes them.
    replay may bypass microphone/VAD/RNNoise/UI; use capture/queue metrics and
    paired raw/processed quality checks for preprocessing claims.
 
-The [September plan](archive/2026-09-native-earshot-vad-and-zer0-integration-plan.md) (archived) is
+The [September plan](archive/2026-09-native-earshot-vad-and-freespeech-integration-plan.md) (archived) is
 historical context. This note corrects its former claim that engine VAD was
 unused and its unverified UI/WPM parity promises. New work follows the revised
 plan in the local engine checkout.
@@ -151,7 +151,7 @@ details and the recommended single owner are in the handoff, §3.
 ## Update: 2026-11-15 (app side, plan only)
 
 The user asked for the app work. The ordered plan is
-[`2026-11-zer0-update-master-plan.md`](2026-11-zer0-update-master-plan.md):
+[`2026-11-freespeech-update-master-plan.md`](2026-11-freespeech-update-master-plan.md):
 engine bump to `cfb07a12` (Phase 2), `VadGate` + `Denoiser` + `score_frames`
 replacing the Rust `earshot` / `nnnoiseless` layers with `enable_vad = false`
 on every native stream (Phase 5), and "languages I speak" through

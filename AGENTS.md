@@ -5,13 +5,10 @@ This file provides guidance to AI coding assistants working with code in this re
 **The product is FreeSpeech.** It began as a fork of the MIT-licensed
 [Handy](https://github.com/cjpais/Handy) project by CJ Pais — credited in
 `LICENSE`, `README.md` and the About page — and is now its own project with its
-own name, identity and release line. It was called **ZER0** from 0.9.7 to
-0.10.0, developed on the `Handy_Multi_STT` branch of the `NairoDorian/S2B2S`
-fork; on 2026-11-26 it was renamed FreeSpeech and moved, with its full history,
-to its own repository, [NairoDorian/FreeSpeech](https://github.com/NairoDorian/FreeSpeech),
-where it lives on `main`. S2B2S is archived. Upstream Handy and the AIVORelay
-fork are followed with `bun run upstream:status`, not through GitHub's fork
-banner.
+own name, identity and release line. It lives on `main` of its own repository,
+[NairoDorian/FreeSpeech](https://github.com/NairoDorian/FreeSpeech), which
+carries its full history. Upstream Handy and the AIVORelay fork are followed
+with `bun run upstream:status`, not through GitHub's fork banner.
 
 Two consequences for every change you make here:
 
@@ -68,7 +65,7 @@ enables are in
 The user asked for that work on 2026-11-15: the execution plan (engine bump,
 engine-owned VAD/denoise, "languages I speak", the upstream Handy intake through
 v0.10.1, Live Canvas, the llama.cpp CUDA fix) is
-[`docs/2026-11-zer0-update-master-plan.md`](docs/2026-11-zer0-update-master-plan.md).
+[`docs/2026-11-freespeech-update-master-plan.md`](docs/2026-11-freespeech-update-master-plan.md).
 Follow its phase order and fill in its ledger as commits land.
 
 FreeSpeech is the app that becomes **FreeSpeech** and gets a voice through audio.cpp
@@ -376,12 +373,21 @@ FreeSpeech is a cross-platform desktop speech-to-text application built with Tau
   - `audio.rs` - Audio recording and device management (`AudioRecordingManager`:
     recording state machine, readiness generation, lazy mic close / idle
     timeout, in-place VAD threshold and denoise updates, `last_speech_ms()`)
-  - `model.rs` - Model catalog, downloading (HF hub or mirror), quantization
-    variants; `model/download.rs` is the HTTP downloader. Deleting a model
-    removes only its own file: every cached copy (each snapshot, the
-    pre-portable cache too) and each blob no other pointer shares, never the
-    repo folder, so another quant of the repo survives; a file that cannot be
-    removed fails the delete with its path
+  - `model.rs` - Model catalog, downloading, quantization variants. A model
+    lives in the app's own folder under its real name,
+    `<app data>/models/<publisher>/<repo>/<file>` (`local_model_path`: the
+    path is the model id), never in the shared Hugging Face cache. A download
+    goes straight to the file's `resolve/<revision>` URL into
+    `<file>.partial` (resumed over 4 attempts, size and sha256 checked
+    against the catalog), then the mirror. At startup
+    `adopt_hf_cache_models` moves what earlier versions left in the HF cache
+    into that layout (a catalog file or a GGUF transcribe-cpp recognises;
+    other tools' files are never touched) and `tidy_top_level_catalog_files`
+    does the same for a catalog file at the top of the folder.
+    `model/download.rs` is the HTTP downloader. Deleting a model removes its
+    own file, any cache copy still left (each blob no other pointer shares)
+    and the folders it empties, so another quant of the repo survives; a file
+    that cannot be removed fails the delete with its path
   - `model_capabilities.rs`, `gguf_meta.rs` - Per-model capability detection
     and GGUF metadata parsing
   - `native_streaming_latency.rs` - Maps the latency preset onto the
@@ -1919,7 +1925,7 @@ Access debug features: `Cmd+Shift+D` (macOS) or `Ctrl+Shift+D` (Windows/Linux)
 ## Platform Notes
 
 - **macOS**: Metal acceleration, accessibility permissions required for keyboard shortcuts
-- **Windows**: CUDA acceleration on x86*64 (transcribe.cpp `cuda` \_and* `vulkan`, so an AMD or Intel iGPU can serve a model beside the NVIDIA one), CPU only on aarch64, no Authenticode code signing (`signCommand` removed from `tauri.conf.json`) but **signed updater artifacts** (`createUpdaterArtifacts` on, the project's own minisign key: private at `~/.tauri/zer0.key`, public in `plugins.updater.pubkey`; CI injects it via the `TAURI_SIGNING_PRIVATE_KEY` secrets, the tauri runner reads the local file; with no key at all the runner builds the installers without updater artifacts, unless `<PREFIX>REQUIRE_UPDATER_SIGNATURE` is set, which `build.yml` does for releases so they fail instead), normal OS CPU scheduling (no affinity, core ranking, process/thread priority elevation, MMCSS registration or power-throttling override). The NSIS installer (`src-tauri/nsis/installer.nsi`, upstream's template) creates a desktop shortcut only on request: the finish-page box starts unchecked and silent / passive installs need `/DESKTOP`. Implicit Vulkan layers (overlays, capture hooks) are disabled for the FreeSpeech process via `VK_LOADER_LAYERS_DISABLE=~implicit~` set in `main.rs`, as upstream does (upstream issue #2049) — a CUDA-only run never loads the Vulkan loader, but a `vulkan` / `vulkan_intel` backend does, so the flag is opt-out via `FREESPEECH_KEEP_VULKAN_IMPLICIT_LAYERS=1` or by setting `VK_LOADER_LAYERS_DISABLE` yourself
+- **Windows**: CUDA acceleration on x86*64 (transcribe.cpp `cuda` \_and* `vulkan`, so an AMD or Intel iGPU can serve a model beside the NVIDIA one), CPU only on aarch64, no Authenticode code signing (`signCommand` removed from `tauri.conf.json`) but **signed updater artifacts** (`createUpdaterArtifacts` on, the project's own minisign key: private at `~/.tauri/freespeech.key`, public in `plugins.updater.pubkey`; CI injects it via the `TAURI_SIGNING_PRIVATE_KEY` secrets, the tauri runner reads the local file; with no key at all the runner builds the installers without updater artifacts, unless `<PREFIX>REQUIRE_UPDATER_SIGNATURE` is set, which `build.yml` does for releases so they fail instead), normal OS CPU scheduling (no affinity, core ranking, process/thread priority elevation, MMCSS registration or power-throttling override). The NSIS installer (`src-tauri/nsis/installer.nsi`, upstream's template) creates a desktop shortcut only on request: the finish-page box starts unchecked and silent / passive installs need `/DESKTOP`. Implicit Vulkan layers (overlays, capture hooks) are disabled for the FreeSpeech process via `VK_LOADER_LAYERS_DISABLE=~implicit~` set in `main.rs`, as upstream does (upstream issue #2049) — a CUDA-only run never loads the Vulkan loader, but a `vulkan` / `vulkan_intel` backend does, so the flag is opt-out via `FREESPEECH_KEEP_VULKAN_IMPLICIT_LAYERS=1` or by setting `VK_LOADER_LAYERS_DISABLE` yourself
 - **Linux**: CUDA acceleration (upstream: Vulkan; neither links system BLAS since engine `60644e11`), limited Wayland support, overlay uses GTK layer shell (disable with `FREESPEECH_NO_GTK_LAYER_SHELL=1`). `main.rs` copies `FREESPEECH_GDK_BACKEND` into `GDK_BACKEND` before GTK starts (the AppImage hook forces `x11` over a plain `GDK_BACKEND`; `utils::requested_gdk_backend`) and sets `DISABLE_GAMESCOPE_WSI=1` unless the user set it. The keyboard implementation can be `none` (Linux only in the UI): no global shortcut is registered (`should_register_binding` says no) and a compositor keybinding drives the app through the CLI flags. Default shortcuts avoid Ctrl+Space, ibus's input-method switch. Intel Macs build the engine without Metal (target table)
 - **Nix/NixOS**: the Nix package sets `FREESPEECH_DISABLE_UPDATER=1` to force-disable the self-updater at runtime without touching the persisted setting (self-update can't work against an immutable `/nix/store`)
 

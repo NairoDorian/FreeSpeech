@@ -38,20 +38,29 @@ use std::sync::atomic::{Ordering, compiler_fence};
 use crate::recall::notes_dir;
 
 /// Magic + format version of the `.rcl` envelope. The suite is identified
-/// in every file, so a future `ZV2` can re-wrap in place.
-///
-/// Frozen bytes, not the product's name: every encrypted note on disk starts
-/// with them, so they did not follow the product's rename and never will.
-/// Changing them makes every existing vault unreadable.
-const NOTE_MAGIC: &[u8; 8] = b"ZER0RCL1";
+/// in every file, so a future version can re-wrap in place. A file written by
+/// 0.10.0 or earlier starts with [`LEGACY_NOTE_MAGIC`] instead and is read
+/// the same way (the format after the magic is identical).
+const NOTE_MAGIC: &[u8; 8] = b"FSRCL001";
+/// The envelope magic vaults got up to 0.10.0, under the app's former working
+/// name. It is kept as bytes, not spelled out: the name is retired from the
+/// source, and these bytes exist only so those vaults still open. Never
+/// written.
+const LEGACY_NOTE_MAGIC: &[u8; 8] = &[0x5a, 0x45, 0x52, 0x30, b'R', b'C', b'L', b'1'];
 const KEY_FILE: &str = "vault.json";
 const SALT_LEN: usize = 32;
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
 /// Fixed plaintext sealed under the master key: proving it decrypts is
 /// proving the passphrase, without storing either the key or its hash.
-/// Frozen like `NOTE_MAGIC`: every vault's `vault.json` seals these bytes.
-const VERIFIER_PLAINTEXT: &[u8] = b"zer0-recall-vault-verifier-v1";
+/// A vault created by 0.10.0 or earlier sealed [`LEGACY_VERIFIER_PLAINTEXT`].
+const VERIFIER_PLAINTEXT: &[u8] = b"freespeech-recall-vault-verifier-v1";
+/// `<former name>-recall-vault-verifier-v1`, as bytes for the reason given at
+/// [`LEGACY_NOTE_MAGIC`]: accepted when unlocking, never sealed again.
+const LEGACY_VERIFIER_PLAINTEXT: &[u8] = &[
+    0x7a, 0x65, 0x72, 0x30, b'-', b'r', b'e', b'c', b'a', b'l', b'l', b'-', b'v', b'a', b'u', b'l',
+    b't', b'-', b'v', b'e', b'r', b'i', b'f', b'i', b'e', b'r', b'-', b'v', b'1',
+];
 
 /// The passphrase has to clear this bar; there is no recovery beyond it.
 pub const MIN_PASSPHRASE_LEN: usize = 8;
@@ -323,7 +332,7 @@ fn verify_passphrase(file: &VaultKeyFile, passphrase: &str) -> Result<MasterKey,
             e
         }
     })?;
-    if plain != VERIFIER_PLAINTEXT {
+    if plain != VERIFIER_PLAINTEXT && plain != LEGACY_VERIFIER_PLAINTEXT {
         return Err("Wrong passphrase".to_string());
     }
     Ok(key)
@@ -380,7 +389,8 @@ pub fn write_encrypted_file(path: &Path, master: &MasterKey, bytes: &[u8]) -> Re
 pub fn read_encrypted_file(path: &Path, master: &MasterKey) -> Result<Vec<u8>, String> {
     let file = fs::read(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
     if file.len() < NOTE_MAGIC.len() + NONCE_LEN + KEY_LEN + 16 + NONCE_LEN + 16
-        || &file[..NOTE_MAGIC.len()] != NOTE_MAGIC
+        || (&file[..NOTE_MAGIC.len()] != NOTE_MAGIC
+            && &file[..NOTE_MAGIC.len()] != LEGACY_NOTE_MAGIC)
     {
         return Err(format!("Corrupt encrypted file {}", path.display()));
     }
@@ -651,6 +661,46 @@ mod tests {
     }
 
     const PASS: &str = "correct horse battery";
+
+    /// A vault written by 0.10.0 or earlier — the old envelope magic and the
+    /// old sealed verifier — still opens, and its notes still read.
+    #[test]
+    fn a_vault_from_before_the_format_change_still_opens() {
+        let _guard = TEST_SERIAL.lock().unwrap();
+        assert_eq!(LEGACY_NOTE_MAGIC.len(), NOTE_MAGIC.len());
+        assert!(LEGACY_VERIFIER_PLAINTEXT.ends_with(b"-recall-vault-verifier-v1"));
+
+        let root = temp_root("legacy-format");
+        let salt = random_bytes(SALT_LEN);
+        let kdf = KdfParams {
+            m_cost_kib: 8,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        let key = derive_master_key(PASS, &salt, &kdf).unwrap();
+        let (nonce, ct) = seal(&key, LEGACY_VERIFIER_PLAINTEXT).unwrap();
+        let file = VaultKeyFile {
+            version: 1,
+            kdf,
+            salt_hex: hex_encode(&salt),
+            verifier_nonce_hex: hex_encode(&nonce),
+            verifier_ct_hex: hex_encode(&ct),
+        };
+        assert!(
+            verify_passphrase(&file, PASS).is_ok(),
+            "old verifier accepted"
+        );
+        assert!(verify_passphrase(&file, "wrong passphrase!").is_err());
+
+        fs::create_dir_all(&root).unwrap();
+        let note = root.join("note.rcl");
+        write_encrypted_file(&note, &key, b"old note body").unwrap();
+        let mut bytes = fs::read(&note).unwrap();
+        bytes[..LEGACY_NOTE_MAGIC.len()].copy_from_slice(LEGACY_NOTE_MAGIC);
+        fs::write(&note, &bytes).unwrap();
+        assert_eq!(read_encrypted_file(&note, &key).unwrap(), b"old note body");
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn enable_encrypts_disable_restores_bytes() {

@@ -2,7 +2,7 @@
 //
 // What the projects FreeSpeech learns from have landed that it has not
 // reviewed yet. This replaced GitHub's "N commits behind" fork banner when the
-// project left the S2B2S fork for its own repository (2026-11-26), and it
+// project moved to a repository of its own (2026-11-26), and it
 // covers what that banner never could:
 //
 //   Handy      commits on cjpais/Handy `main` that HEAD does not contain. Every

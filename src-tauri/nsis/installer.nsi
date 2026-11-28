@@ -620,7 +620,6 @@ Function .onInit
     ; Every marker a release has written: the current one, then each former
     ; name's, newest first (`app_identity::LEGACY_PORTABLE_MARKERS`).
     ${If} $2 == "FreeSpeech Portable Mode"
-    ${OrIf} $2 == "ZER0 Portable Mode"
     ${OrIf} $2 == "Handy Portable Mode"
       StrCpy $PortableMode 1
     ${ElseIf} $2 == ""

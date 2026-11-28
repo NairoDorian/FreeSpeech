@@ -7,8 +7,8 @@ FreeSpeech is a cross-platform desktop application that provides simple, privacy
 It began as a personal fork of [Handy](https://github.com/cjpais/Handy) by CJ Pais — the
 MIT-licensed foundation this project is built on, credited in [License](#license) — and
 has since grown into its own project with its own name, its own identity and its own
-release line. Until version 0.10.0 it was called **ZER0**; a ZER0 install's settings,
-history, recordings and notes move over the first time FreeSpeech starts.
+release line. A Handy install's settings, history, recordings and notes move over the
+first time FreeSpeech starts.
 
 ## Why FreeSpeech?
 

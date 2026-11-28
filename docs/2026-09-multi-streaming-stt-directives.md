@@ -390,7 +390,7 @@ minute against the bundler's eight) compiles and writes a 30.9 MB
 `nsis-output.exe`, and the full `bun run build:fast` re-run then reports
 `Finished 2 bundles at:` with the `.msi` and the `-setup.exe`, which installs the
 app. The command still exits 1 one step past the bundles, on the Tauri updater
-signing — `~/.tauri/zer0.key` is not on this machine, so the pubkey pinned in
+signing — `~/.tauri/freespeech.key` is not on this machine, so the pubkey pinned in
 `plugins.updater.pubkey` has no private half to sign with. That ending is
 pre-existing and already documented in BUILD.md; it is a release secret only the
 maintainer can supply, so it is reported and untouched. The template's own header
@@ -412,14 +412,14 @@ and replace the `TAURI_SIGNING_PRIVATE_KEY` repository secret. The option as
 chosen carried its own warning, kept here because it is the cost of the decision:
 installs that already exist pin the old public key, so they reject artifacts
 signed with the new one until they are updated by hand once. The user's own
-account of the project narrows that to almost nothing: ZER0 has never been
+account of the project narrows that to almost nothing: FreeSpeech has never been
 released publicly and the user is its sole developer, so the only install that
 predates the rotation is the one on the development machine, cleared by
 re-running the installer once. Corrected in place on the user's word,
 2026-09-22, alongside the repository secret, which the same session created.
 
 **Where it lives.** `src-tauri/tauri.conf.json` — `plugins.updater.pubkey`, whose
-new value is `~/.tauri/zer0.key.pub` verbatim. That file already holds base64 of
+new value is `~/.tauri/freespeech.key.pub` verbatim. That file already holds base64 of
 the minisign public key text, and the pinned plugin base64-decodes the config
 value before `PublicKey::decode`, so encoding it a second time produces a value
 that decodes without error and verifies never. `scripts/tauri-runner.ts` — its
@@ -427,21 +427,21 @@ local-key fallback now also sets an empty `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`,
 because the key the CLI generates is always encrypted and the bundler otherwise
 stops on an interactive password prompt _after_ the bundles are built, waiting
 forever instead of failing in any non-interactive run. The private key is never
-read, printed, or committed: it stays at `~/.tauri/zer0.key`, and the copy that
+read, printed, or committed: it stays at `~/.tauri/freespeech.key`, and the copy that
 belongs in CI is the repository secret. §5a of
 `2026-09-build-lanes-per-model-backends-and-multi-streaming.md` is the full
 account, and BUILD.md's "Updater artifact signing" is the procedure.
 
 **Tested.** `bun run build:fast` exits 0 — `Finished 2 bundles at:` and `Finished
-2 updater signatures at:`, with `ZER0_0.9.7_x64_en-US.msi.sig` and
-`ZER0_0.9.7_x64-setup.exe.sig`. The bundler's own pair check stays silent (it
+2 updater signatures at:`, with `FREESPEECH_0.9.7_x64_en-US.msi.sig` and
+`FREESPEECH_0.9.7_x64-setup.exe.sig`. The bundler's own pair check stays silent (it
 warns that the secret key `does not match the public key` for a mismatched pair,
 which is how a probe with a throwaway key confirmed that check has teeth), and an
 independent `sigcheck` build against `minisign-verify 0.2.5` — the version the
 plugin resolves to — verifies both signatures against the configured public key
 and rejects one made with any other key. Outstanding at the time, and not code:
 the repository had **no Actions secrets at all**. **Closed the same day** —
-`gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/zer0.key` was run on
+`gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/freespeech.key` was run on
 2026-09-22, and `gh secret list` now shows the one secret.
 
 ---
@@ -460,7 +460,7 @@ the repository had **no Actions secrets at all**. **Closed the same day** —
 - The **updater private key is a release secret**: it is never read into a
   command's output, never printed, and never committed. D10 works entirely from
   the public half, and the private half only ever reaches the bundler as the
-  environment variable `scripts/tauri-runner.ts` sets from `~/.tauri/zer0.key`.
+  environment variable `scripts/tauri-runner.ts` sets from `~/.tauri/freespeech.key`.
 
 ## Not in this step
 

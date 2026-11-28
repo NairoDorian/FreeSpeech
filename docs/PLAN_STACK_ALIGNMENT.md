@@ -43,7 +43,7 @@ concepts/reactivity.md, components-and-jsx.md):
 asset-protocol.md, capabilities.md; plugin/store.md):
 
 7. ~~Updater contradiction~~ **Resolved 2026-09-14, sign path:** the project's
-   own key pair was generated and installed (private `~/.tauri/zer0.key`,
+   own key pair was generated and installed (private `~/.tauri/freespeech.key`,
    public `plugins.updater.pubkey`), `createUpdaterArtifacts: true`, CI
    secrets wired (see Open decisions below).
 
@@ -216,10 +216,10 @@ documented outlier) carried through the catalog into the quant chips.
 - **Updater posture (7): resolved 2026-09-14 — sign artifacts.** The signing
   infrastructure already existed in CI (`sign-binaries` input wiring
   `TAURI_SIGNING_PRIVATE_KEY` into tauri-action; both release workflows pass
-  it). A key pair was generated (`~/.tauri/zer0.key`), the public key
+  it). A key pair was generated (`~/.tauri/freespeech.key`), the public key
   installed in `tauri.conf.json`, `createUpdaterArtifacts` turned on, and the
   in-app `downloadAndInstall()` flow kept. Local builds sign via the runner
-  reading `~/.tauri/zer0.key`. The GitHub secret was still unset then; it was
+  reading `~/.tauri/freespeech.key`. The GitHub secret was still unset then; it was
   created on 2026-09-22 as part of a key rotation (the private half had to be
   regenerated — see §5a of
   `2026-09-build-lanes-per-model-backends-and-multi-streaming.md`), so the

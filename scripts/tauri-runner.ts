@@ -275,10 +275,9 @@ if (!appEnvFlag("NO_PRUNE")) {
 // Bundle builds sign the updater artifacts (`createUpdaterArtifacts` is on),
 // and the Tauri bundler refuses to produce them without the private key. CI
 // gets it from the TAURI_SIGNING_PRIVATE_KEY secret; locally, fall back to the
-// key the maintainer generated at `~/.tauri/<slug>.key` so `build:fast` /
-// `build:full` sign without extra setup. Never logged, never copied anywhere.
-// The key was generated under a former name and the file is the maintainer's,
-// not this repository's, so every former slug's file is looked for too.
+// key the maintainer generated at `~/.tauri/<slug>.key` (`freespeech.key`) so
+// `build:fast` / `build:full` sign without extra setup. Never logged, never
+// copied anywhere. A key file still named after a former slug is found too.
 if (
   process.env.TAURI_SIGNING_PRIVATE_KEY === undefined &&
   process.env.TAURI_SIGNING_PRIVATE_KEY_PATH === undefined

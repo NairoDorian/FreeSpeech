@@ -1,6 +1,6 @@
-# ZER0 November 2026 update — master plan
+# FreeSpeech November 2026 update — master plan
 
-Written 2026-11-15. This is the **execution plan** for the large ZER0 update the
+Written 2026-11-15. This is the **execution plan** for the large FreeSpeech update the
 user asked for on that date. It replaces "do it when asked" in
 [`2026-11-transcribe-fork-handoff.md`](2026-11-transcribe-fork-handoff.md): the
 user has now asked. The handoff stays the engine-side record and holds the
@@ -9,7 +9,7 @@ detailed recipes this plan cites (§2.3 allowlist, §3.1 VAD/denoise).
 The user's request, in short:
 
 1. Pull the newest transcribe.cpp fork and use everything it now offers.
-2. Drop ZER0's Rust VAD (`earshot`) and denoise (`nnnoiseless`) layers in favour
+2. Drop FreeSpeech's Rust VAD (`earshot`) and denoise (`nnnoiseless`) layers in favour
    of the engine's SIMD C++ ports.
 3. Ship a "languages I speak" list that constrains the STT models, using the
    engine's allowlist **and** upstream Handy's spoken-language preference.
@@ -19,7 +19,7 @@ The user's request, in short:
 6. Fix the llama.cpp CUDA 13.5 detection and download (added mid-request).
 
 Every step below is one focused commit (or a short series) that leaves the
-gate green. Tick a step by writing its ZER0 commit hash next to it.
+gate green. Tick a step by writing its FreeSpeech commit hash next to it.
 
 ---
 
@@ -27,10 +27,10 @@ gate green. Tick a step by writing its ZER0 commit hash next to it.
 
 | Source                                                                                                       | What it contributed                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `docs/2026-11-transcribe-fork-handoff.md`                                                                    | Engine changes since ZER0's pin, the allowlist recipe (§2.3) and the VAD/denoise migration recipe (§3.1)             |
-| `docs/TRANSCRIBE_CPP_INTEGRATION.md`, engine `docs/zer0-engine-integration.md`                               | Paired-development rules and the boundary traps                                                                      |
+| `docs/2026-11-transcribe-fork-handoff.md`                                                                    | Engine changes since FreeSpeech's pin, the allowlist recipe (§2.3) and the VAD/denoise migration recipe (§3.1)       |
+| `docs/TRANSCRIBE_CPP_INTEGRATION.md`, engine `docs/freespeech-engine-integration.md`                         | Paired-development rules and the boundary traps                                                                      |
 | Engine `docs/plans/2026-11-fork-master-plan.md` §A, §B.7, §B.9, §F                                           | Allowlist semantics, the quiet-clip stream gate defect, the engine replacements, the app's one-VAD-owner decision    |
-| `docs/archive/2026-09-native-earshot-vad-and-zer0-integration-plan.md`                                       | Historical spec; its §1.2 parity table becomes acceptance criteria for Phase 5                                       |
+| `docs/archive/2026-09-native-earshot-vad-and-freespeech-integration-plan.md`                                 | Historical spec; its §1.2 parity table becomes acceptance criteria for Phase 5                                       |
 | Engine Rust bindings at `cfb07a12` (`earshot.rs`, `denoise.rs`, `langid.rs`, `session.rs`)                   | Exact APIs: `VadGate`, `Denoiser`, `score_frames`, `LangIdSession`, `RunOptions::{allowed_languages, vocabulary}`    |
 | Upstream Handy `8f9cf53c..aca89851` (local checkout `../STT_BRAIN_TTS/Handy`)                                | 102 commits, every message and file list read; the language-detection policy, tray submenu and settings read in code |
 | AIVORelay `.AGENTS/upstream-sync-log.md` and its commits since 2026-09-15                                    | A sibling fork's disposition of the same 102 commits: a second opinion, not a template                               |
@@ -39,13 +39,13 @@ gate green. Tick a step by writing its ZER0 commit hash next to it.
 
 State on 2026-11-15:
 
-- **ZER0**: HEAD `51a69d55` on `Handy_Multi_STT`, 63 modified + 16 untracked
+- **FreeSpeech**: HEAD `51a69d55` on `Handy_Multi_STT`, 63 modified + 16 untracked
   files (Phase 0). Committed lock pins engine `ba949120`; the dirty lock pins
   `468e8776` (crate 0.3.1).
 - **Engine**: `transcribe-fork` clean on `main` at **`cfb07a12`** (VadGate,
   Denoiser, SIMD Earshot, allowlist + `allowlist_letters`, upstream 0.4.2, ggml
   1.0, CPU Whisper fix). 66 commits past the dirty lock.
-- **Upstream Handy**: `v0.10.1` at `aca89851`; ZER0's recorded cursor is
+- **Upstream Handy**: `v0.10.1` at `aca89851`; FreeSpeech's recorded cursor is
   `8f9cf53c` (merge `596eb942`). Upstream is still React 18 — every frontend
   commit is a **re-implementation** in Solid 2, never a cherry-pick.
 
@@ -54,18 +54,18 @@ State on 2026-11-15:
 ## Decisions (recommendations in bold)
 
 **All eight confirmed by the user on 2026-11-15**, with the standing rule: when
-an upstream change would break a ZER0 feature, do not port it as-is — adapt it
+an upstream change would break a FreeSpeech feature, do not port it as-is — adapt it
 or skip it, and record why in the ledger.
 
 | #   | Question                                                                                                                     | Recommendation                                                                                                                                                                                                                                                       |
 | --- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | D1  | Is "the new window menu" the uncommitted **Live Canvas** (new sidebar entry + frameless, transparent full-window canvas)?    | **Assumed yes** — it is the only window/menu work in flight. Phase 0.2 lists what is missing. Say so if you meant something else (e.g. a custom title bar for the main window).                                                                                      |
 | D2  | Port upstream's out-of-process engine supervisor (`c8262ab`, #2208)?                                                         | **No.** Its rule "at most one worker holds a model" contradicts Multi-STT (primary + up to 8 extras, dual-GPU per-model backends, shared stream router, Live FFT). Take its fault handling instead: Phase 7.9 (`2eab8fc`). Record the decision in `KNOWN_ISSUES.md`. |
-| D3  | Move to the `handy-recorder` crate (`a42131d`, #2188)?                                                                       | **No.** ZER0's recorder carries the raw tap, `AnalysisSink` FFT taps, denoise chain, chunk tap, Live Mode rotation and deferred device switch; Phase 5 rewrites the same code anyway. AirPods mode (`8c293dd`) depends on it: deferred.                              |
+| D3  | Move to the `handy-recorder` crate (`a42131d`, #2188)?                                                                       | **No.** FreeSpeech's recorder carries the raw tap, `AnalysisSink` FFT taps, denoise chain, chunk tap, Live Mode rotation and deferred device switch; Phase 5 rewrites the same code anyway. AirPods mode (`8c293dd`) depends on it: deferred.                        |
 | D4  | Transcription hook (`033c627`, #930): upstream's implicit `hooks/transcription` file, or an explicit setting?                | **Upstream's protocol** (opt-in by the file existing, stdin → stdout, after post-processing, 30 s, cancellable), path from `portable::app_data_dir`. Not applied to text already typed by `DirectStreaming` / streaming-first `owns_typing`.                         |
 | D5  | Post-processing deadline (`0911f2b`): upstream bounds the whole step to 60 s; AIVORelay kept 600 s.                          | **One deadline around the whole step, default 60 s for remote providers**; a local `llama-server` start-on-demand cold start is waited for separately (its own health timeout), so the 60 s is inference only.                                                       |
 | D6  | Chinese script as its own setting (`0bb0428` + `c67ec6a` + `b5920f2`) instead of `zh-Hans`/`zh-Hant` in `selected_language`? | **Yes**, with a schema migration (`zh-Hant` → `selected_language: zh` + `chinese_script: traditional`). Text-based conversion fixes mixed Mandarin/English that Whisper tags as `en`.                                                                                |
-| D7  | Switch to upstream's catalog package (`93c9ee0`, `@handy-computer/models`)?                                                  | **No** — ZER0's catalog carries fork-only entries (Parakeet ultra/redux, R2T2 Q4_K_M repo override). Port only the four deletion fixes and add the language detector entry by hand.                                                                                  |
+| D7  | Switch to upstream's catalog package (`93c9ee0`, `@handy-computer/models`)?                                                  | **No** — FreeSpeech's catalog carries fork-only entries (Parakeet ultra/redux, R2T2 Q4_K_M repo override). Port only the four deletion fixes and add the language detector entry by hand.                                                                            |
 | D8  | Download the language detector (VoxLingua107 ECAPA, Q8_0 26.7 MB, CPU) on demand?                                            | **Yes, only when needed**: two or more spoken languages **and** a primary or extra model that cannot detect the language itself (Canary, Cohere, Voxtral, Granite NAR).                                                                                              |
 
 ---
@@ -93,7 +93,7 @@ or skip it, and record why in the ledger.
 - `bun run precommit` before each commit; `bun run precommit:full` at the end of
   each phase. Rust verification on the CPU lane (`bun scripts/cargo-cpu.ts …`,
   `bun run dev:cpu`), never `--release` or a CUDA lane for tests. Close the
-  running ZER0 before any cargo command (a live process locks the transcribe
+  running FreeSpeech before any cargo command (a live process locks the transcribe
   DLLs, os error 32).
 - `src/bindings.ts` is regenerated by a debug `tauri dev` run (or hand-edited to
   match) whenever a command or settings field changes.
@@ -109,7 +109,7 @@ or skip it, and record why in the ledger.
   fallback (`app_env_var`).
 - When a phase changes the engine boundary, update this file,
   `TRANSCRIBE_CPP_INTEGRATION.md`, the handoff and the engine's
-  `docs/zer0-engine-integration.md` together.
+  `docs/freespeech-engine-integration.md` together.
 
 ---
 
@@ -262,10 +262,10 @@ and Solid 2", forks included.
   `tauri-runtime` alpha.5, `tauri-build` / `tauri-codegen` / `tauri-utils` /
   `tauri-macros` / `tauri-plugin` alpha.4, plugins on `v3` `14ed4c4f`,
   `@tauri-apps/cli` alpha.6. Code impact: `macos-private-api` and
-  `app.macOSPrivateApi` removed; nothing else (ZER0 never called the inherent
+  `app.macOSPrivateApi` removed; nothing else (FreeSpeech never called the inherent
   `run_on_main_thread`). CPU-lane clippy clean.
 - **tauri-specta fork** (`NairoDorian/tauri-specta-v3`, `8109588`) — upstream
-  rc.29 merged, Tauri 3 adaptation on top (see `docs/FORKS.md`). ZER0 pins
+  rc.29 merged, Tauri 3 adaptation on top (see `docs/FORKS.md`). FreeSpeech pins
   `ErrorHandlingMode::Result`, because rc.27 changed the default to `Throw`.
 - **tauri-plugin-macos-permissions fork** — no change needed: its upstream has
   nothing new and its `3.0.0-alpha.0` requirement resolves to alpha.6.
@@ -343,7 +343,7 @@ src-tauri/Cargo.lock` must print nothing.
    level. One regression, the Intel iGPU (see step 7)
    ([STT_BENCHMARKS.md](STT_BENCHMARKS.md)).
 7. **Third bump, 2026-11-18: `8b27bc6b` → `e5d0af8d`** (the user's fix for
-   the iGPU regression ZER0 measured: the transducer decoder stays on the host
+   the iGPU regression FreeSpeech measured: the transducer decoder stays on the host
    for an integrated GPU). Verified through the app: Intel iGPU back to
    `cfb07a12`'s numbers, RTX Vulkan unchanged. Found on the way and fixed in
    `build.rs`: a CPU-lane build kept the CUDA lane's `ggml-cuda.dll`.
@@ -368,7 +368,7 @@ at the end carries the commit of each.
 
 Chronological. Each is one commit (see the ledger at the end for every row).
 
-| Upstream                                    | Change in ZER0                                                                                                                                                                                                                     |
+| Upstream                                    | Change in FreeSpeech                                                                                                                                                                                                               |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `8ef8dd4` #2156                             | `audio_toolkit/text.rs`: drop `"ha"` from the English fillers (still present at line ~318)                                                                                                                                         |
 | `eb49dc0` #2157                             | `text.rs`: re-capitalize the sentence start after removing a capitalized leading filler (+ upstream's tests)                                                                                                                       |
@@ -382,8 +382,8 @@ Chronological. Each is one commit (see the ledger at the end for every row).
 | `ca4a611` #2434                             | `transcription.rs`: a result with no letter or digit is empty — batch, stream finalize, Multi-STT slots, Live Mode chunks                                                                                                          |
 | `56c7e21` #2097                             | `transcription_coordinator.rs`: stamp key events when observed and measure holds edge to edge (matters for the default hold-or-toggle: the first activation spends ~400 ms opening the mic)                                        |
 | `73cc857` #2432, `4c811d7`, `f01b807` #2505 | `bun run update` covers them (TLS crates, Playwright, handy-keys); raise the `handy-keys` floor to `^0.3.5` and run `cargo audit` once                                                                                             |
-| `f248301` #2318                             | Verify only: ZER0 uses `huggingface/hf-hub` main (1.1.0), not upstream's `cjpais/hf-hub` fork with the Range fix. Read its chunk path; port nothing unless it accepts a 200 for a ranged request                                   |
-| `88185c8` #2478                             | Verify only: ZER0 has no per-record webview log target (`docs/LOGGING.md`), so the deadlock cannot occur. Record as not applicable                                                                                                 |
+| `f248301` #2318                             | Verify only: FreeSpeech uses `huggingface/hf-hub` main (1.1.0), not upstream's `cjpais/hf-hub` fork with the Range fix. Read its chunk path; port nothing unless it accepts a 200 for a ranged request                             |
+| `88185c8` #2478                             | Verify only: FreeSpeech has no per-record webview log target (`docs/LOGGING.md`), so the deadlock cannot occur. Record as not applicable                                                                                           |
 
 ---
 
@@ -395,7 +395,7 @@ so a menu or tooltip consumes Escape before an enclosing dialog; `0685192`
 was already covered (the optimistic delete reloads and rethrows to the
 row's handler). The accent colour's reset keeps its own existing label.
 
-| Upstream                                          | Change in ZER0                                                                                                                                                                   |
+| Upstream                                          | Change in FreeSpeech                                                                                                                                                             |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `345caa8` #1941                                   | `Dropdown` gains `onOpen`; `SoundPicker` reads custom sounds when opened                                                                                                         |
 | `20a6685` #2227, `417dc6a`                        | Overlay follows `model-state-changed`: "Loading model…" instead of a stuck "Transcribing…"; after 2 s of loading, open the Live preview with the notice (new overlay string ×26) |
@@ -415,7 +415,7 @@ row's handler). The accent colour's reset keeps its own existing label.
 
 **Done 2026-11-17** — `a12ca902` (code), `560a5581` (measurement and a
 correction), engine `7b4df8da` (its integration note; committed locally, not
-pushed). Deviations from the recipe below: ZER0's `SpeechClock` stays (it
+pushed). Deviations from the recipe below: FreeSpeech's `SpeechClock` stays (it
 counts the gate's raw `voiced`, keeps the per-recording pause hold and the
 `Disabled` path) instead of reading the gate's clock; the detector trait
 stays for the recorder tests' scripted detectors. The quiet-clip claim in
@@ -426,7 +426,7 @@ Multi-STT breaks) still need a person at the microphone.
 
 Recipe source: handoff §3.1. Upstream's own move (`3985508`, Silero through
 transcribe.cpp, and `7b2a28a`, a pre-roll double-release fix) is **superseded**
-by this phase: the engine's `VadGate` is the Earshot path ZER0 already tuned, and
+by this phase: the engine's `VadGate` is the Earshot path FreeSpeech already tuned, and
 its pre-roll ring never releases a frame twice.
 
 Acceptance criteria = the September plan's §1.2 table (slider, hotkeys,
@@ -438,7 +438,7 @@ overlay indicator, WPM clock, live VAD test, History re-analysis), now required
 `audio_toolkit/audio/denoise.rs`: keep `DenoiseControls` (atomics) and both
 `FrameResampler`s; replace `nnnoiseless` + `Gate` + `denoise_frame` +
 `scaled_*` + `dry_delay` with one `Denoiser`. Per 48 kHz frame: `set_params`
-only when the controls changed (`DenoiseParams::normalized()` is ZER0's clamp),
+only when the controls changed (`DenoiseParams::normalized()` is FreeSpeech's clamp),
 then `process_frame(frame, &mut out)` → RNNoise probability (feeds
 `VadFrameReport::denoise_prob`). `finish` → `flush(&mut out)` instead of pushing
 `SILENT_FRAME`; `reset` → `Denoiser::reset`. The Live FFT `Denoised` tap still
@@ -491,7 +491,7 @@ Drop `earshot` and `nnnoiseless` from `Cargo.toml` (and earshot's dev-profile
 `opt-level` override); delete `vad/earshot.rs`, `vad/smoothed.rs` and the RNNoise
 internals of `denoise.rs`. Port or retire their tests (the engine's
 `vad_gate_unit.cpp`, `denoise_unit.cpp`, `rnnoise_unit.cpp` and Rust tests cover
-the algorithms; keep ZER0 tests for framing, policy switches and taps). Port
+the algorithms; keep FreeSpeech tests for framing, policy switches and taps). Port
 `tests/vad_speech_clock_probe.rs` to `VadGate`; keep `bin/cli.rs` compiling.
 
 ### 5.6 Verify
@@ -504,7 +504,7 @@ re-analysis. Replay the quiet FLEURS French clip (−62 dBFS RMS) through the ap
 it must transcribe (it streamed to nothing with the engine gate on).
 
 Docs: AGENTS.md VAD + noise-suppression sections, `TRANSCRIBE_CPP_INTEGRATION.md`,
-the handoff §3, the engine's `zer0-engine-integration.md` ("baseline traps"),
+the handoff §3, the engine's `freespeech-engine-integration.md` ("baseline traps"),
 mark the September VAD plan superseded, CHANGELOG.
 
 Cost: removes two crates; no new thread or poll.
@@ -619,7 +619,7 @@ AIVORelay's behaviour).
   older builds (upstream `126bed7` + `73c0958`'s compatibility rule).~~
   Done 2026-11-18: `language_source` added outside the numbered migrations
   (`ADDED_COLUMNS`, `user_version` unchanged); `language` now holds the
-  language the text came out in. Derived from ZER0's existing per-run
+  language the text came out in. Derived from FreeSpeech's existing per-run
   output-language evidence plus the plan's source (`language_used`), for
   batch runs, live streams, Multi-STT (the primary's) and History re-runs.
   A language chip on the History row, amber for a fallback.
@@ -647,7 +647,7 @@ recording only when a `Detect` plan exists; no thread, no poll.
   system's languages ticked, Continue saves, Skip saves nothing) and a
   one-click suggestion under an empty list on the General page. Upstream's
   one-time backfill of `spoken_languages` for existing users is **not**
-  ported: in ZER0 the list is the engine's allowlist, so a guess would
+  ported: in FreeSpeech the list is the engine's allowlist, so a guess would
   restrict every model to languages the user never confirmed.
 - Strings in all 26 locales.
 
@@ -656,7 +656,7 @@ recording only when a `Detect` plan exists; no thread, no poll.
 Port `chinese_script.rs` (`0bb0428`) with the text-based rule (`c67ec6a`) and
 the ja/ko protection (`b5920f2`); the live preview uses the same rule as the
 paste. Migration: `selected_language` `zh-Hant` / `zh-Hans` → `zh` +
-`chinese_script`; default from the OS locale for fresh installs. ZER0's current
+`chinese_script`; default from the OS locale for fresh installs. FreeSpeech's current
 `ferrous-opencc` conversion in `actions.rs` moves into the module.
 
 ### 6.8 Verify
@@ -670,23 +670,23 @@ a Canary extra with fr+en (detector path), streaming Nemotron with the list,
 
 ## Phase 7 — Upstream batch U3: transcription and LLM pipeline
 
-| Upstream                          | Change in ZER0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `4150a4a` #2284 + `1e10e71` #2506 | **Done 2026-11-18.** Custom words through `RunOptions::vocabulary` when the model has `Feature::Vocabulary` (Qwen3, FunASR-Nano, Granite, MOSS; Whisper keeps working), replacing the Whisper-only initial prompt; skip fuzzy post-correction exactly when vocabulary was sent; treat a result that is just the word list read back as empty. **Batch builders only** (primary and extras), not the three stream builders: R2T2's streaming ticks ignore the vocabulary while the model advertises the feature, so a stream would lose its fuzzy correction                                   |
-| `14ae9c6` #2257                   | **Done 2026-11-18.** `api_format` (OpenAI / Anthropic Messages) on the Custom provider, the built-in Anthropic routed through Messages (`ensure_post_process_defaults` syncs the built-ins, the custom one keeps the user's choice), `finish_reason: length` / `max_tokens` → error so the fallbacks run. Post-processing and the Multi-STT merge; structured output stays OpenAI-only                                                                                                                                                                                                        |
-| `0ed36e1` #2344 + `27322df`       | **Done 2026-11-18.** One shared `reqwest::Client` (`OnceLock`, headers per request; idle 30 s, keepalive 15 s, connect 10 s), the model list bounded at 15 s. ZER0's client had no timeout at all before                                                                                                                                                                                                                                                                                                                                                                                      |
-| `889fca0` #2290                   | **Done 2026-11-18.** Blank post-processing output keeps the dictation; a blank Multi-STT merge counts as a failed merge for every caller, which then keeps the models' own text (ZER0's existing fallback joins the outputs) instead of pasting nothing                                                                                                                                                                                                                                                                                                                                       |
-| `0911f2b`                         | **Done 2026-11-18** (D5). `LLM_STEP_TIMEOUT` 60 s around post-processing (retries included) **and** the Multi-STT merge; a local `llama-server` start-on-demand is awaited first (`ensure_ready_for_provider`), so the deadline is the inference only                                                                                                                                                                                                                                                                                                                                         |
-| `5a9451e` #2302                   | **Done 2026-11-18.** Both actions paste on a `paste` thread with a `RECORDING_SESSION` guard and `PASTE_LOCK`; `with_enigo` hops to the main thread on macOS only (Windows/Linux stay inline, so the direct-streaming typewriter is unchanged). The streaming-first `owns_typing` path never pastes, so it is untouched                                                                                                                                                                                                                                                                       |
-| `033c627` #930                    | **Done 2026-11-18.** `transcription_hook.rs`: upstream's protocol (file present = on, stdin → stdout, one line ending dropped, empty = paste nothing, 30 s, kill on cancel); on Windows looked up as `.exe` / `.cmd` / `.bat` / `.ps1` (UTF-8 PowerShell wrapper, `CREATE_NO_WINDOW`) before the bare name. Both actions, after the History row; skipped for direct streaming, `owns_typing` and Recall insertion. README section rewritten                                                                                                                                                   |
-| `93c9ee0` #2299 (part)            | **Done 2026-11-18.** Delete removes only the entry's own file (every snapshot copy in every cache, blobs only when unshared, never the repo folder: the default's delete used to take the other quants with it); failures name the file and fail the delete, the registry is refreshed either way and the Models page reloads. Exact repo matching was already ZER0's; the retired-model replacement check already exists (schema 6 test). No catalog package (D7)                                                                                                                            |
-| `2eab8fc` #2485                   | **Done 2026-11-18.** `BackendRunError` (from `ErrorKind::Backend`) drops the engine; primary and each extra reload once on their backend, then on CPU for the session (`mark_cpu_fallback` → `resolve_model_backend`; cleared by any backend setting change); not after a CPU failure, not on `--device-index`. A stream stops feeding after a backend feed error and the batch path recovers at stop. Verified headless on the RTX 4070 (Vulkan) with `ZER0_FORCE_BACKEND_ERROR`. A CUDA abort is out of reach in-process (KNOWN_ISSUES). Phase 8 raises the notice from `mark_cpu_fallback` |
+| Upstream                          | Change in FreeSpeech                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `4150a4a` #2284 + `1e10e71` #2506 | **Done 2026-11-18.** Custom words through `RunOptions::vocabulary` when the model has `Feature::Vocabulary` (Qwen3, FunASR-Nano, Granite, MOSS; Whisper keeps working), replacing the Whisper-only initial prompt; skip fuzzy post-correction exactly when vocabulary was sent; treat a result that is just the word list read back as empty. **Batch builders only** (primary and extras), not the three stream builders: R2T2's streaming ticks ignore the vocabulary while the model advertises the feature, so a stream would lose its fuzzy correction                                         |
+| `14ae9c6` #2257                   | **Done 2026-11-18.** `api_format` (OpenAI / Anthropic Messages) on the Custom provider, the built-in Anthropic routed through Messages (`ensure_post_process_defaults` syncs the built-ins, the custom one keeps the user's choice), `finish_reason: length` / `max_tokens` → error so the fallbacks run. Post-processing and the Multi-STT merge; structured output stays OpenAI-only                                                                                                                                                                                                              |
+| `0ed36e1` #2344 + `27322df`       | **Done 2026-11-18.** One shared `reqwest::Client` (`OnceLock`, headers per request; idle 30 s, keepalive 15 s, connect 10 s), the model list bounded at 15 s. FreeSpeech's client had no timeout at all before                                                                                                                                                                                                                                                                                                                                                                                      |
+| `889fca0` #2290                   | **Done 2026-11-18.** Blank post-processing output keeps the dictation; a blank Multi-STT merge counts as a failed merge for every caller, which then keeps the models' own text (FreeSpeech's existing fallback joins the outputs) instead of pasting nothing                                                                                                                                                                                                                                                                                                                                       |
+| `0911f2b`                         | **Done 2026-11-18** (D5). `LLM_STEP_TIMEOUT` 60 s around post-processing (retries included) **and** the Multi-STT merge; a local `llama-server` start-on-demand is awaited first (`ensure_ready_for_provider`), so the deadline is the inference only                                                                                                                                                                                                                                                                                                                                               |
+| `5a9451e` #2302                   | **Done 2026-11-18.** Both actions paste on a `paste` thread with a `RECORDING_SESSION` guard and `PASTE_LOCK`; `with_enigo` hops to the main thread on macOS only (Windows/Linux stay inline, so the direct-streaming typewriter is unchanged). The streaming-first `owns_typing` path never pastes, so it is untouched                                                                                                                                                                                                                                                                             |
+| `033c627` #930                    | **Done 2026-11-18.** `transcription_hook.rs`: upstream's protocol (file present = on, stdin → stdout, one line ending dropped, empty = paste nothing, 30 s, kill on cancel); on Windows looked up as `.exe` / `.cmd` / `.bat` / `.ps1` (UTF-8 PowerShell wrapper, `CREATE_NO_WINDOW`) before the bare name. Both actions, after the History row; skipped for direct streaming, `owns_typing` and Recall insertion. README section rewritten                                                                                                                                                         |
+| `93c9ee0` #2299 (part)            | **Done 2026-11-18.** Delete removes only the entry's own file (every snapshot copy in every cache, blobs only when unshared, never the repo folder: the default's delete used to take the other quants with it); failures name the file and fail the delete, the registry is refreshed either way and the Models page reloads. Exact repo matching was already FreeSpeech's; the retired-model replacement check already exists (schema 6 test). No catalog package (D7)                                                                                                                            |
+| `2eab8fc` #2485                   | **Done 2026-11-18.** `BackendRunError` (from `ErrorKind::Backend`) drops the engine; primary and each extra reload once on their backend, then on CPU for the session (`mark_cpu_fallback` → `resolve_model_backend`; cleared by any backend setting change); not after a CPU failure, not on `--device-index`. A stream stops feeding after a backend feed error and the batch path recovers at stop. Verified headless on the RTX 4070 (Vulkan) with `FREESPEECH_FORCE_BACKEND_ERROR`. A CUDA abort is out of reach in-process (KNOWN_ISSUES). Phase 8 raises the notice from `mark_cpu_fallback` |
 
 ---
 
 ## Phase 8 — Upstream batch U4: notices
 
-`b99b9af` (#2372) adapted, not copied: ZER0 keeps `sessionToast` for transient
+`b99b9af` (#2372) adapted, not copied: FreeSpeech keeps `sessionToast` for transient
 messages (it never had sonner) and gains **backend-owned notices** for failures
 that must stay visible until resolved or dismissed.
 
@@ -729,9 +729,9 @@ for its own commit.
 
 ## Phase 9 — Upstream batch U5: files
 
-| Upstream                               | Change in ZER0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Upstream                               | Change in FreeSpeech                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `73c0958` #2315 + `815e73f`            | **Done 2026-11-18.** `save_to_history` (off by default): audio first, title = file name, `mode` = `file`, kept by retention cleanup; a drop anywhere routes to the page (files; folders on the page itself); a panic is recovered by a supervisor task. ZER0 already showed a Decoding status per file. Upstream's job queue, decode streaming and History-page import UI are not taken: ZER0 keeps its own page                                                                                     |
+| `73c0958` #2315 + `815e73f`            | **Done 2026-11-18.** `save_to_history` (off by default): audio first, title = file name, `mode` = `file`, kept by retention cleanup; a drop anywhere routes to the page (files; folders on the page itself); a panic is recovered by a supervisor task. FreeSpeech already showed a Decoding status per file. Upstream's job queue, decode streaming and History-page import UI are not taken: FreeSpeech keeps its own page                                                                         |
 | `1fe3ae2` #2482 + `2696c49`, `1472087` | **Done 2026-11-18.** `symphonia-adapter-libopus` 0.3.0 (the release for symphonia 0.6) registered in a `codecs()` registry; symphonia gains its `mkv` demuxer for WebM; `.opus` / `.webm` in both extension lists (`.ogg` Opus decodes through the same registry); Windows ARM64 builds libopus as plain C (`opusic-sys` `no-simd`); upstream's two fixtures pass on the first build; the libopus notice ships under `resources/licenses/libopus/`. Cost: libopus (cmake) and `symphonia-format-mkv` |
 | `9e57a0d` #2282                        | Deferred (Phase 12): long-form VAD chunking for batch dictation                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
@@ -744,7 +744,7 @@ each commit.
 
 **Linux**: `f3d8b87` #2360 (supersedes `48a3d8e` #2249) WebKitGTK renderer
 policy (`webkit_renderer.rs`, env with `ENV_PREFIX`); `bd87c72` #2453
-`ZER0_GDK_BACKEND` for AppImage (legacy `HANDY_` fallback); `310749b` #2454
+`FREESPEECH_GDK_BACKEND` for AppImage (legacy `HANDY_` fallback); `310749b` #2454
 `DISABLE_GAMESCOPE_WSI`; `e286103` #2448 updater off where the bundle cannot
 self-update; `c530a49` #2447 resizable X11 overlay, `d2ee871` #2488 no focus on
 map; `ef3086e` #1300 `KeyboardImplementation::None` (Linux-only option,
@@ -753,7 +753,7 @@ map; `ef3086e` #1300 `KeyboardImplementation::None` (Linux-only option,
 paste tool on failure; `4a096e3` #2504 Shift+Insert + PRIMARY selection
 (`primary_selection.rs`, new-install default and longer restore delay,
 platform-specific What's New); `2b3f7c8` #2336 Debian OpenSSL dependency;
-`298653c` #2367 Linux `default_binding` avoids the ibus hotkey (ZER0's
+`298653c` #2367 Linux `default_binding` avoids the ibus hotkey (FreeSpeech's
 `current_binding` is empty, so only "reset" changes).
 
 **Status 2026-11-18.** No Linux or macOS toolchain here (the WSL Ubuntu has
@@ -762,7 +762,7 @@ batch is split. **Done** (compiled here, or config): `7bfb2e2` (target
 tables), `5197faf` part (`link_clang_rt_osx` in `build.rs`, host code),
 `2b3f7c8` (deb `libssl3t64 | libssl3`), `298653c` (adapted: Linux transcribe
 `ctrl+alt+space`, post-process `ctrl+alt+shift+space`, Multi-STT
-`alt+shift+space`, since ZER0's Multi-STT default was `ctrl+alt+space`),
+`alt+shift+space`, since FreeSpeech's Multi-STT default was `ctrl+alt+space`),
 `ef3086e` (`KeyboardImplementation::None`, cross-platform code), `bd87c72` and
 `310749b` (the logic in `utils::requested_gdk_backend`, tested here; the
 Linux block of `main.rs` only sets the two variables). **Waiting for a Linux
@@ -772,13 +772,13 @@ or macOS build** (Linux-only modules that cannot be type-checked here):
 
 **macOS**: `7bfb2e2` #2340 Metal off on Intel Macs (target table);
 `5197faf` (part) link `clang_rt.osx` now that ORT no longer supplies it (check
-ZER0's `build.rs`); `dce2976` #2057 `tccutil` reset before asking again.
+FreeSpeech's `build.rs`); `dce2976` #2057 `tccutil` reset before asking again.
 
 **Docs**: `73ab851`, `586a838`, `afe5a63`, `1607381` Ubuntu 26.04 GNOME/Wayland
-troubleshooting (rewritten for ZER0's backends and names); `f6b3f82`
+troubleshooting (rewritten for FreeSpeech's backends and names); `f6b3f82`
 CONTRIBUTING_TRANSLATIONS alignment; `7102b63` OpenBLAS in BUILD.md only if
-ZER0's Linux build links BLAS; `340defb`, `5ec58f6` PR template wording if it
-applies to ZER0's template.
+FreeSpeech's Linux build links BLAS; `340defb`, `5ec58f6` PR template wording if it
+applies to FreeSpeech's template.
 
 ---
 
@@ -812,7 +812,7 @@ under a version heading when a release is made.
 ## Phase 12 — Deferred, recorded so it is not lost
 
 - `9e57a0d` long-form chunking with VAD for long batch dictations, on the
-  engine's `score_frames` + ZER0's quiet-point cutter (`file_transcription::
+  engine's `score_frames` + FreeSpeech's quiet-point cutter (`file_transcription::
 segment_boundaries`), one policy for live and batch.
 - Engine supervisor / process isolation (D2) as an ADR, if crash isolation
   becomes a goal without giving up Multi-STT.
@@ -820,7 +820,7 @@ segment_boundaries`), one policy for live and batch.
 - Upstream's full onboarding (`0e5e9ca`) and model table / grades UI.
 - Engine §A.3 (LangID attached to an ASR session in the engine) would replace
   §6.5's app-side detector; §B.1/B.2 (Silero as an alternative VAD role,
-  FireRed) once measured on ZER0 dictation data.
+  FireRed) once measured on FreeSpeech dictation data.
 - `docs/SEARCH_ARCHITECTURE.md` (proposal).
 - The Linux and macOS items of Phase 10 that need a real build to type-check
   and try: `f3d8b87` (WebKitGTK renderer policy, supersedes `48a3d8e`),
@@ -834,132 +834,132 @@ segment_boundaries`), one policy for live and batch.
 
 ## Ledger — every upstream commit `8f9cf53c..aca89851`
 
-Disposition: **Port** (near as-is), **Adapt** (re-implemented for ZER0 / Solid),
-**Phase N** (absorbed by that phase), **Covered** (ZER0 already has it or the
+Disposition: **Port** (near as-is), **Adapt** (re-implemented for FreeSpeech / Solid),
+**Phase N** (absorbed by that phase), **Covered** (FreeSpeech already has it or the
 update routine brings it), **Verify** (probably n/a, check), **Skip** (with
-reason), **Defer** (Phase 12). Fill the last column with the ZER0 commit.
+reason), **Defer** (Phase 12). Fill the last column with the FreeSpeech commit.
 
-| #   | Upstream  | PR    | Title                                                    | Disposition                                                                      | ZER0                                                    |
-| --- | --------- | ----- | -------------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| 1   | `8ef8dd4` | #2156 | stop removing "Ha" as an English filler                  | Port, P3                                                                         | `23561e8e`                                              |
-| 2   | `2d526b1` | #2147 | transcribe-cpp 0.2.4                                     | Covered, P2                                                                      | `eeb2e9a5`                                              |
-| 3   | `eb49dc0` | #2157 | keep the sentence capital after a leading filler         | Port, P3                                                                         | `23561e8e`                                              |
-| 4   | `eea1f5f` | #2161 | don't record when no model can transcribe                | Adapt, P3                                                                        | `47fe8c57`                                              |
-| 5   | `f5c27e6` | #2158 | reject shortcuts the Tauri backend cannot parse          | Port, P3                                                                         | `5a9659b9`                                              |
-| 6   | `29bd2c0` | #2160 | list compute devices off the startup path                | Adapt, P3                                                                        | `175806e9`                                              |
-| 7   | `340defb` |       | PR template                                              | Adapt, P10                                                                       | — (ZER0's template has no such line)                    |
-| 8   | `5ec58f6` |       | PR template                                              | Adapt, P10                                                                       | — (ZER0's template has no such line)                    |
-| 9   | `0bb0428` | #2186 | Chinese script selector                                  | Phase 6.7                                                                        | `15a39e2e`                                              |
-| 10  | `b38987a` | #2190 | cancel shortcut stays registered after a short recording | Adapt, P3                                                                        | `5a9659b9`                                              |
-| 11  | `14f6f0d` |       | release v0.9.8                                           | Skip (ZER0 versions via app-meta)                                                | —                                                       |
-| 12  | `8605699` | #2117 | NSIS installer icon                                      | Port, P3                                                                         | `175806e9` (staged by the gate with it)                 |
-| 13  | `345caa8` | #1941 | refresh custom sounds when opening the picker            | Adapt, P4                                                                        | `b0b9c2fb`                                              |
-| 14  | `ffbc950` | #2203 | transcribe 0.3.0                                         | Covered, P2                                                                      | `eeb2e9a5`                                              |
-| 15  | `73ab851` | #2206 | Ubuntu 26.04 GNOME Wayland guide                         | Adapt, P10                                                                       | `1973b088`                                              |
-| 16  | `586a838` | #2212 | Ubuntu guide: overlay, wl-clipboard, non-QWERTY          | Adapt, P10                                                                       | `1973b088`                                              |
-| 17  | `a94b403` | #2116 | portable: legacy model cache                             | Adapt, P3                                                                        | `3d125dfd`                                              |
-| 18  | `c8262ab` | #2208 | transcribe.cpp in its own worker process                 | Skip (D2); ideas in P7                                                           | —                                                       |
-| 19  | `20a6685` | #2227 | show "loading model" instead of "Transcribing…"          | Adapt, P4                                                                        | `b2f51e6f`                                              |
-| 20  | `417dc6a` |       | loading notice in the Live preview                       | Adapt, P4                                                                        | `b2f51e6f`                                              |
-| 21  | `afe5a63` |       | format Ubuntu notes                                      | Adapt, P10                                                                       | `1973b088`                                              |
-| 22  | `f6b3f82` | #2235 | translation guide vs supported locales                   | Adapt, P10                                                                       | `1973b088`                                              |
-| 23  | `48a3d8e` | #2249 | Linux renderer opt-out                                   | Adapt, P10 (final form = row 68)                                                 | — deferred (P12: needs a Linux/macOS build)             |
-| 24  | `1b011a1` | #2265 | transcribe 0.4.0                                         | Covered, P2                                                                      | `eeb2e9a5`                                              |
-| 25  | `a42131d` | #2188 | move to handy-recorder                                   | Skip (D3)                                                                        | —                                                       |
-| 26  | `3985508` | #2267 | Silero VAD through transcribe.cpp                        | Phase 5 (engine Earshot instead)                                                 | `a12ca902`                                              |
-| 27  | `7b2a28a` |       | don't re-emit hangover frames in pre-roll                | Phase 5 (VadGate never releases twice)                                           | `a12ca902`                                              |
-| 28  | `14ae9c6` | #2257 | Anthropic Messages API format                            | Adapt, P7                                                                        | `f1c15b2e`                                              |
-| 29  | `5732406` | #2256 | no duplicate History rows during live updates            | Adapt, P4                                                                        | `2e9e849c`                                              |
-| 30  | `53db4cb` | #2238 | setting names for screen readers                         | Adapt, P4                                                                        | `b0b9c2fb`                                              |
-| 31  | `cfcb650` | #2277 | ONNX → GGUF migration UI                                 | Skip (schema 6 remap since 2026-09-10)                                           | —                                                       |
-| 32  | `5197faf` | #2279 | remove ONNX                                              | Covered; `clang_rt.osx` link P10                                                 | `f50c1a85`                                              |
-| 33  | `4150a4a` | #2284 | custom words via the vocabulary API                      | Adapt, P7                                                                        | `a7b98d8b`                                              |
-| 34  | `9e57a0d` | #2282 | long-form chunking with VAD                              | Defer                                                                            | — (P12)                                                 |
-| 35  | `93c9ee0` | #2299 | catalog from @handy-computer/models                      | Skip package (D7); deletion fixes P7                                             | `7216daa3`                                              |
-| 36  | `5a9451e` | #2302 | paste off the main thread                                | Adapt, P7                                                                        | `b2a3f75c`                                              |
-| 37  | `0e5e9ca` | #2303 | new onboarding                                           | Partial: P6.6 languages, P8 silent mic; rest Defer                               | `723a3d4e` (languages; silent mic P8)                   |
-| 38  | `f81e7e7` | #2326 | centre grade chip labels                                 | Skip (no GradeChip)                                                              | —                                                       |
-| 39  | `73c0958` | #2315 | transcribe files into History                            | Adapt, P9                                                                        | `da2c6dc9`                                              |
-| 40  | `126bed7` | #2331 | language detection                                       | Phase 6                                                                          | `375de7b9`, `6efcf51b`, `6fced8c0`                      |
-| 41  | `2b3f7c8` | #2336 | Debian OpenSSL 3 dependency                              | Port, P10                                                                        | `f50c1a85`                                              |
-| 42  | `7bfb2e2` | #2340 | Metal off on Intel macOS                                 | Adapt, P10                                                                       | `f50c1a85`                                              |
-| 43  | `0ed36e1` | #2344 | one HTTP client for post-processing                      | Port, P7                                                                         | `8f7b92cc`                                              |
-| 44  | `1607381` | #2348 | stale user manager and the input group                   | Adapt, P10                                                                       | `1973b088`                                              |
-| 45  | `889fca0` | #2290 | keep dictation when post-processing is blank             | Port, P7                                                                         | `cba43c6f`                                              |
-| 46  | `a537ec4` | #2253 | reset buttons name their setting                         | Adapt, P4                                                                        | `2e9e849c`                                              |
-| 47  | `298653c` | #2367 | Linux defaults avoid the ibus hotkey                     | Adapt, P10                                                                       | `f50c1a85`                                              |
-| 48  | `8fd85aa` | #2246 | Escape dismisses dropdowns                               | Adapt, P4                                                                        | `b0b9c2fb`                                              |
-| 49  | `e4869fc` |       | cargo fmt                                                | Skip                                                                             | —                                                       |
-| 50  | `4c811d7` |       | Playwright 1.64.1                                        | Covered (update routine)                                                         | `0759c8a4`                                              |
-| 51  | `b99b9af` | #2372 | error notices framework                                  | Adapt, P8                                                                        | `3a832251`                                              |
-| 52  | `090b370` | #2248 | ignore IME confirmation Enter                            | Adapt, P4                                                                        | `b0b9c2fb`                                              |
-| 53  | `0685192` | #2255 | report failed History deletions                          | Adapt, P4                                                                        | already reported (verified, `2e9e849c` msg)             |
-| 54  | `77ad955` | #2254 | name the playback position control                       | Adapt, P4                                                                        | `2e9e849c`                                              |
-| 55  | `26d2003` | #2247 | keep playback position when a seek starts                | Adapt, P4                                                                        | `2e9e849c`                                              |
-| 56  | `3b60fc7` | #2251 | Escape dismisses focused tooltips                        | Adapt, P4                                                                        | `b0b9c2fb`                                              |
-| 57  | `a1cb29d` | #2309 | release late audio sources after leaving History         | Adapt, P4                                                                        | `2e9e849c`                                              |
-| 58  | `8020c87` | #2327 | shortcut fallback when the manager fails to start        | Covered (readiness channel + fallback)                                           | —                                                       |
-| 59  | `8c293dd` | #1991 | macOS AirPods mode                                       | Defer (needs handy-recorder)                                                     | — (P12)                                                 |
-| 60  | `033c627` | #930  | transcription hook                                       | Adapt, P7 (D4)                                                                   | `c102c6a1`                                              |
-| 61  | `ef3086e` | #1300 | Linux "None" keyboard implementation                     | Adapt, P10                                                                       | `f50c1a85`                                              |
-| 62  | `4ec61f0` | #2199 | dotool multi-line typing                                 | Port, P10                                                                        | — deferred (P12: needs a Linux/macOS build)             |
-| 63  | `693aa63` |       | better preferred languages                               | Phase 6.6                                                                        | `375de7b9` (picker; system-language suggestion pending) |
-| 64  | `815e73f` |       | state update while decoding a file                       | Adapt, P9                                                                        | `da2c6dc9`                                              |
-| 65  | `1b13488` |       | merge                                                    | n/a                                                                              | —                                                       |
-| 66  | `3d94031` | #1319 | tray language submenu                                    | Phase 6.6                                                                        | `59e6cf4c`                                              |
-| 67  | `4fd7ac4` |       | 0.10.0 release notes                                     | Skip (ZER0's own notes)                                                          | —                                                       |
-| 68  | `f3d8b87` | #2360 | WebKitGTK 2.54 transparent overlay                       | Adapt, P10                                                                       | — deferred (P12: needs a Linux/macOS build)             |
-| 69  | `69420ed` |       | release v0.10.0                                          | Skip                                                                             | —                                                       |
-| 70  | `82dfab9` |       | merge                                                    | n/a                                                                              | —                                                       |
-| 71  | `73cc857` | #2432 | TLS security advisories                                  | Covered (update + `cargo audit`), P3                                             | `0759c8a4`                                              |
-| 72  | `40b8e72` | #2403 | no WebView2 context menu on the overlay                  | Port, P4                                                                         | `b0b9c2fb`                                              |
-| 73  | `88185c8` | #2478 | async runtime before webview log streaming               | n/a: no webview log target (stdout/stderr/file only)                             | —                                                       |
-| 74  | `0911f2b` |       | 60 s post-processing deadline                            | Adapt, P7 (D5)                                                                   | `8f7b92cc`                                              |
-| 75  | `bd87c72` | #2453 | AppImage native Wayland opt-in                           | Adapt, P10                                                                       | `f50c1a85`                                              |
-| 76  | `e286103` | #2448 | updater off where the build cannot update                | Adapt, P10                                                                       | — deferred (P12: needs a Linux/macOS build)             |
-| 77  | `c530a49` | #2447 | X11 overlay stays resizable                              | Adapt, P10                                                                       | — deferred (P12: needs a Linux/macOS build)             |
-| 78  | `27322df` |       | model list request timeout                               | Port, P7                                                                         | `8f7b92cc`                                              |
-| 79  | `dce2976` | #2057 | macOS: clear stale permission grants                     | Port, P10                                                                        | — dropped: upstream reverted it (`b14583a`, see below)  |
-| 80  | `1fe3ae2` | #2482 | decode Opus files                                        | Adapt, P9                                                                        | `b174fd62`                                              |
-| 81  | `ca4a611` | #2434 | punctuation-only transcript is empty                     | Port, P3                                                                         | `b1a98752`                                              |
-| 82  | `d654302` | #2418 | No Model Selected notice                                 | Adapt, P8                                                                        | `ab85a966`                                              |
-| 83  | `7102b63` | #2484 | OpenBLAS in Linux build docs                             | Verify, P10                                                                      | — (BUILD.md already lists OpenBLAS)                     |
-| 84  | `d628da4` |       | bump handy-recorder                                      | Skip (D3)                                                                        | —                                                       |
-| 85  | `c67ec6a` |       | Chinese script from the text                             | Phase 6.7                                                                        | `15a39e2e`                                              |
-| 86  | `b5920f2` |       | leave Japanese and Korean alone                          | Phase 6.7                                                                        | `15a39e2e`                                              |
-| 87  | `56c7e21` | #2097 | tap vs hold by key event time                            | Adapt, P3                                                                        | `06e647f7`                                              |
-| 88  | `2eab8fc` | #2485 | replace the worker after a backend error                 | Adapt in-process, P7                                                             | `bb2d8ed6`                                              |
-| 89  | `70f490e` | #2486 | say so when the mic sends only silence                   | Adapt, P8                                                                        | `ab85a966`                                              |
-| 90  | `f248301` | #2318 | hf-hub survives Range-stripping proxies                  | n/a: hf-hub 1.x never ranges a file, ZER0's downloader already restarts on a 200 | —                                                       |
-| 91  | `0ff1ce1` | #2489 | bump transcribe.cpp                                      | Covered, P2                                                                      | `eeb2e9a5`                                              |
-| 92  | `2696c49` |       | libopus on Windows ARM                                   | Adapt, P9                                                                        | `b174fd62`                                              |
-| 93  | `1472087` |       | libopus without SIMD on Windows ARM                      | Adapt, P9                                                                        | `b174fd62`                                              |
-| 94  | `310749b` | #2454 | skip the Gamescope WSI Vulkan layer                      | Adapt, P10                                                                       | `f50c1a85`                                              |
-| 95  | `3c7a538` | #2427 | find the ydotoold socket                                 | Port, P10                                                                        | — deferred (P12: needs a Linux/macOS build)             |
-| 96  | `bd4b027` | #2495 | next paste tool when one fails                           | Adapt, P10                                                                       | — deferred (P12: needs a Linux/macOS build)             |
-| 97  | `e529447` | #2502 | warn about elevated windows                              | Adapt, P8                                                                        | `ab85a966`                                              |
-| 98  | `d2ee871` | #2488 | X11 overlay does not steal focus                         | Port, P10                                                                        | — deferred (P12: needs a Linux/macOS build)             |
-| 99  | `f01b807` | #2505 | handy-keys 0.3.5                                         | Covered, P3                                                                      | `0759c8a4`                                              |
-| 100 | `1e10e71` | #2506 | drop custom words read back                              | Port, P7                                                                         | `a7b98d8b`                                              |
-| 101 | `4a096e3` | #2504 | Linux Shift+Insert paste                                 | Adapt, P10                                                                       | — deferred (P12: needs a Linux/macOS build)             |
-| 102 | `aca8985` |       | release v0.10.1                                          | Skip                                                                             | —                                                       |
+| #   | Upstream  | PR    | Title                                                    | Disposition                                                                            | FreeSpeech                                              |
+| --- | --------- | ----- | -------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| 1   | `8ef8dd4` | #2156 | stop removing "Ha" as an English filler                  | Port, P3                                                                               | `23561e8e`                                              |
+| 2   | `2d526b1` | #2147 | transcribe-cpp 0.2.4                                     | Covered, P2                                                                            | `eeb2e9a5`                                              |
+| 3   | `eb49dc0` | #2157 | keep the sentence capital after a leading filler         | Port, P3                                                                               | `23561e8e`                                              |
+| 4   | `eea1f5f` | #2161 | don't record when no model can transcribe                | Adapt, P3                                                                              | `47fe8c57`                                              |
+| 5   | `f5c27e6` | #2158 | reject shortcuts the Tauri backend cannot parse          | Port, P3                                                                               | `5a9659b9`                                              |
+| 6   | `29bd2c0` | #2160 | list compute devices off the startup path                | Adapt, P3                                                                              | `175806e9`                                              |
+| 7   | `340defb` |       | PR template                                              | Adapt, P10                                                                             | — (FreeSpeech's template has no such line)              |
+| 8   | `5ec58f6` |       | PR template                                              | Adapt, P10                                                                             | — (FreeSpeech's template has no such line)              |
+| 9   | `0bb0428` | #2186 | Chinese script selector                                  | Phase 6.7                                                                              | `15a39e2e`                                              |
+| 10  | `b38987a` | #2190 | cancel shortcut stays registered after a short recording | Adapt, P3                                                                              | `5a9659b9`                                              |
+| 11  | `14f6f0d` |       | release v0.9.8                                           | Skip (FreeSpeech versions via app-meta)                                                | —                                                       |
+| 12  | `8605699` | #2117 | NSIS installer icon                                      | Port, P3                                                                               | `175806e9` (staged by the gate with it)                 |
+| 13  | `345caa8` | #1941 | refresh custom sounds when opening the picker            | Adapt, P4                                                                              | `b0b9c2fb`                                              |
+| 14  | `ffbc950` | #2203 | transcribe 0.3.0                                         | Covered, P2                                                                            | `eeb2e9a5`                                              |
+| 15  | `73ab851` | #2206 | Ubuntu 26.04 GNOME Wayland guide                         | Adapt, P10                                                                             | `1973b088`                                              |
+| 16  | `586a838` | #2212 | Ubuntu guide: overlay, wl-clipboard, non-QWERTY          | Adapt, P10                                                                             | `1973b088`                                              |
+| 17  | `a94b403` | #2116 | portable: legacy model cache                             | Adapt, P3                                                                              | `3d125dfd`                                              |
+| 18  | `c8262ab` | #2208 | transcribe.cpp in its own worker process                 | Skip (D2); ideas in P7                                                                 | —                                                       |
+| 19  | `20a6685` | #2227 | show "loading model" instead of "Transcribing…"          | Adapt, P4                                                                              | `b2f51e6f`                                              |
+| 20  | `417dc6a` |       | loading notice in the Live preview                       | Adapt, P4                                                                              | `b2f51e6f`                                              |
+| 21  | `afe5a63` |       | format Ubuntu notes                                      | Adapt, P10                                                                             | `1973b088`                                              |
+| 22  | `f6b3f82` | #2235 | translation guide vs supported locales                   | Adapt, P10                                                                             | `1973b088`                                              |
+| 23  | `48a3d8e` | #2249 | Linux renderer opt-out                                   | Adapt, P10 (final form = row 68)                                                       | — deferred (P12: needs a Linux/macOS build)             |
+| 24  | `1b011a1` | #2265 | transcribe 0.4.0                                         | Covered, P2                                                                            | `eeb2e9a5`                                              |
+| 25  | `a42131d` | #2188 | move to handy-recorder                                   | Skip (D3)                                                                              | —                                                       |
+| 26  | `3985508` | #2267 | Silero VAD through transcribe.cpp                        | Phase 5 (engine Earshot instead)                                                       | `a12ca902`                                              |
+| 27  | `7b2a28a` |       | don't re-emit hangover frames in pre-roll                | Phase 5 (VadGate never releases twice)                                                 | `a12ca902`                                              |
+| 28  | `14ae9c6` | #2257 | Anthropic Messages API format                            | Adapt, P7                                                                              | `f1c15b2e`                                              |
+| 29  | `5732406` | #2256 | no duplicate History rows during live updates            | Adapt, P4                                                                              | `2e9e849c`                                              |
+| 30  | `53db4cb` | #2238 | setting names for screen readers                         | Adapt, P4                                                                              | `b0b9c2fb`                                              |
+| 31  | `cfcb650` | #2277 | ONNX → GGUF migration UI                                 | Skip (schema 6 remap since 2026-09-10)                                                 | —                                                       |
+| 32  | `5197faf` | #2279 | remove ONNX                                              | Covered; `clang_rt.osx` link P10                                                       | `f50c1a85`                                              |
+| 33  | `4150a4a` | #2284 | custom words via the vocabulary API                      | Adapt, P7                                                                              | `a7b98d8b`                                              |
+| 34  | `9e57a0d` | #2282 | long-form chunking with VAD                              | Defer                                                                                  | — (P12)                                                 |
+| 35  | `93c9ee0` | #2299 | catalog from @handy-computer/models                      | Skip package (D7); deletion fixes P7                                                   | `7216daa3`                                              |
+| 36  | `5a9451e` | #2302 | paste off the main thread                                | Adapt, P7                                                                              | `b2a3f75c`                                              |
+| 37  | `0e5e9ca` | #2303 | new onboarding                                           | Partial: P6.6 languages, P8 silent mic; rest Defer                                     | `723a3d4e` (languages; silent mic P8)                   |
+| 38  | `f81e7e7` | #2326 | centre grade chip labels                                 | Skip (no GradeChip)                                                                    | —                                                       |
+| 39  | `73c0958` | #2315 | transcribe files into History                            | Adapt, P9                                                                              | `da2c6dc9`                                              |
+| 40  | `126bed7` | #2331 | language detection                                       | Phase 6                                                                                | `375de7b9`, `6efcf51b`, `6fced8c0`                      |
+| 41  | `2b3f7c8` | #2336 | Debian OpenSSL 3 dependency                              | Port, P10                                                                              | `f50c1a85`                                              |
+| 42  | `7bfb2e2` | #2340 | Metal off on Intel macOS                                 | Adapt, P10                                                                             | `f50c1a85`                                              |
+| 43  | `0ed36e1` | #2344 | one HTTP client for post-processing                      | Port, P7                                                                               | `8f7b92cc`                                              |
+| 44  | `1607381` | #2348 | stale user manager and the input group                   | Adapt, P10                                                                             | `1973b088`                                              |
+| 45  | `889fca0` | #2290 | keep dictation when post-processing is blank             | Port, P7                                                                               | `cba43c6f`                                              |
+| 46  | `a537ec4` | #2253 | reset buttons name their setting                         | Adapt, P4                                                                              | `2e9e849c`                                              |
+| 47  | `298653c` | #2367 | Linux defaults avoid the ibus hotkey                     | Adapt, P10                                                                             | `f50c1a85`                                              |
+| 48  | `8fd85aa` | #2246 | Escape dismisses dropdowns                               | Adapt, P4                                                                              | `b0b9c2fb`                                              |
+| 49  | `e4869fc` |       | cargo fmt                                                | Skip                                                                                   | —                                                       |
+| 50  | `4c811d7` |       | Playwright 1.64.1                                        | Covered (update routine)                                                               | `0759c8a4`                                              |
+| 51  | `b99b9af` | #2372 | error notices framework                                  | Adapt, P8                                                                              | `3a832251`                                              |
+| 52  | `090b370` | #2248 | ignore IME confirmation Enter                            | Adapt, P4                                                                              | `b0b9c2fb`                                              |
+| 53  | `0685192` | #2255 | report failed History deletions                          | Adapt, P4                                                                              | already reported (verified, `2e9e849c` msg)             |
+| 54  | `77ad955` | #2254 | name the playback position control                       | Adapt, P4                                                                              | `2e9e849c`                                              |
+| 55  | `26d2003` | #2247 | keep playback position when a seek starts                | Adapt, P4                                                                              | `2e9e849c`                                              |
+| 56  | `3b60fc7` | #2251 | Escape dismisses focused tooltips                        | Adapt, P4                                                                              | `b0b9c2fb`                                              |
+| 57  | `a1cb29d` | #2309 | release late audio sources after leaving History         | Adapt, P4                                                                              | `2e9e849c`                                              |
+| 58  | `8020c87` | #2327 | shortcut fallback when the manager fails to start        | Covered (readiness channel + fallback)                                                 | —                                                       |
+| 59  | `8c293dd` | #1991 | macOS AirPods mode                                       | Defer (needs handy-recorder)                                                           | — (P12)                                                 |
+| 60  | `033c627` | #930  | transcription hook                                       | Adapt, P7 (D4)                                                                         | `c102c6a1`                                              |
+| 61  | `ef3086e` | #1300 | Linux "None" keyboard implementation                     | Adapt, P10                                                                             | `f50c1a85`                                              |
+| 62  | `4ec61f0` | #2199 | dotool multi-line typing                                 | Port, P10                                                                              | — deferred (P12: needs a Linux/macOS build)             |
+| 63  | `693aa63` |       | better preferred languages                               | Phase 6.6                                                                              | `375de7b9` (picker; system-language suggestion pending) |
+| 64  | `815e73f` |       | state update while decoding a file                       | Adapt, P9                                                                              | `da2c6dc9`                                              |
+| 65  | `1b13488` |       | merge                                                    | n/a                                                                                    | —                                                       |
+| 66  | `3d94031` | #1319 | tray language submenu                                    | Phase 6.6                                                                              | `59e6cf4c`                                              |
+| 67  | `4fd7ac4` |       | 0.10.0 release notes                                     | Skip (FreeSpeech's own notes)                                                          | —                                                       |
+| 68  | `f3d8b87` | #2360 | WebKitGTK 2.54 transparent overlay                       | Adapt, P10                                                                             | — deferred (P12: needs a Linux/macOS build)             |
+| 69  | `69420ed` |       | release v0.10.0                                          | Skip                                                                                   | —                                                       |
+| 70  | `82dfab9` |       | merge                                                    | n/a                                                                                    | —                                                       |
+| 71  | `73cc857` | #2432 | TLS security advisories                                  | Covered (update + `cargo audit`), P3                                                   | `0759c8a4`                                              |
+| 72  | `40b8e72` | #2403 | no WebView2 context menu on the overlay                  | Port, P4                                                                               | `b0b9c2fb`                                              |
+| 73  | `88185c8` | #2478 | async runtime before webview log streaming               | n/a: no webview log target (stdout/stderr/file only)                                   | —                                                       |
+| 74  | `0911f2b` |       | 60 s post-processing deadline                            | Adapt, P7 (D5)                                                                         | `8f7b92cc`                                              |
+| 75  | `bd87c72` | #2453 | AppImage native Wayland opt-in                           | Adapt, P10                                                                             | `f50c1a85`                                              |
+| 76  | `e286103` | #2448 | updater off where the build cannot update                | Adapt, P10                                                                             | — deferred (P12: needs a Linux/macOS build)             |
+| 77  | `c530a49` | #2447 | X11 overlay stays resizable                              | Adapt, P10                                                                             | — deferred (P12: needs a Linux/macOS build)             |
+| 78  | `27322df` |       | model list request timeout                               | Port, P7                                                                               | `8f7b92cc`                                              |
+| 79  | `dce2976` | #2057 | macOS: clear stale permission grants                     | Port, P10                                                                              | — dropped: upstream reverted it (`b14583a`, see below)  |
+| 80  | `1fe3ae2` | #2482 | decode Opus files                                        | Adapt, P9                                                                              | `b174fd62`                                              |
+| 81  | `ca4a611` | #2434 | punctuation-only transcript is empty                     | Port, P3                                                                               | `b1a98752`                                              |
+| 82  | `d654302` | #2418 | No Model Selected notice                                 | Adapt, P8                                                                              | `ab85a966`                                              |
+| 83  | `7102b63` | #2484 | OpenBLAS in Linux build docs                             | Verify, P10                                                                            | — (BUILD.md already lists OpenBLAS)                     |
+| 84  | `d628da4` |       | bump handy-recorder                                      | Skip (D3)                                                                              | —                                                       |
+| 85  | `c67ec6a` |       | Chinese script from the text                             | Phase 6.7                                                                              | `15a39e2e`                                              |
+| 86  | `b5920f2` |       | leave Japanese and Korean alone                          | Phase 6.7                                                                              | `15a39e2e`                                              |
+| 87  | `56c7e21` | #2097 | tap vs hold by key event time                            | Adapt, P3                                                                              | `06e647f7`                                              |
+| 88  | `2eab8fc` | #2485 | replace the worker after a backend error                 | Adapt in-process, P7                                                                   | `bb2d8ed6`                                              |
+| 89  | `70f490e` | #2486 | say so when the mic sends only silence                   | Adapt, P8                                                                              | `ab85a966`                                              |
+| 90  | `f248301` | #2318 | hf-hub survives Range-stripping proxies                  | n/a: hf-hub 1.x never ranges a file, FreeSpeech's downloader already restarts on a 200 | —                                                       |
+| 91  | `0ff1ce1` | #2489 | bump transcribe.cpp                                      | Covered, P2                                                                            | `eeb2e9a5`                                              |
+| 92  | `2696c49` |       | libopus on Windows ARM                                   | Adapt, P9                                                                              | `b174fd62`                                              |
+| 93  | `1472087` |       | libopus without SIMD on Windows ARM                      | Adapt, P9                                                                              | `b174fd62`                                              |
+| 94  | `310749b` | #2454 | skip the Gamescope WSI Vulkan layer                      | Adapt, P10                                                                             | `f50c1a85`                                              |
+| 95  | `3c7a538` | #2427 | find the ydotoold socket                                 | Port, P10                                                                              | — deferred (P12: needs a Linux/macOS build)             |
+| 96  | `bd4b027` | #2495 | next paste tool when one fails                           | Adapt, P10                                                                             | — deferred (P12: needs a Linux/macOS build)             |
+| 97  | `e529447` | #2502 | warn about elevated windows                              | Adapt, P8                                                                              | `ab85a966`                                              |
+| 98  | `d2ee871` | #2488 | X11 overlay does not steal focus                         | Port, P10                                                                              | — deferred (P12: needs a Linux/macOS build)             |
+| 99  | `f01b807` | #2505 | handy-keys 0.3.5                                         | Covered, P3                                                                            | `0759c8a4`                                              |
+| 100 | `1e10e71` | #2506 | drop custom words read back                              | Port, P7                                                                               | `a7b98d8b`                                              |
+| 101 | `4a096e3` | #2504 | Linux Shift+Insert paste                                 | Adapt, P10                                                                             | — deferred (P12: needs a Linux/macOS build)             |
+| 102 | `aca8985` |       | release v0.10.1                                          | Skip                                                                                   | —                                                       |
 
 ## Ledger — the v0.10.2 intake `aca89851..f236901e` (2026-11-25, 2026-11-26)
 
 The commits upstream landed after the close-out, read one by one and
-checked against ZER0's code before porting. Recorded with `git merge -s ours
+checked against FreeSpeech's code before porting. Recorded with `git merge -s ours
 bdb68c85` (`f19a09e3`) for rows 1-8, `git merge -s ours 1f2e9ea9` for row 9
 and `git merge -s ours f236901e` for row 10, like `a659ec6b`.
 
-| #   | Upstream  | PR    | Title                                       | Disposition                                                                                   | ZER0       |
-| --- | --------- | ----- | ------------------------------------------- | --------------------------------------------------------------------------------------------- | ---------- |
-| 1   | `4807c21` | #2529 | Thai translation                            | Adapt: brought to ZER0's key set (see the commit for the rule)                                | `b9001163` |
-| 2   | `939c957` | #2525 | feedback sound: let the device pick buffers | Port: ZER0's git rodio has the same fixed buffer; both `from_device` paths                    | `a384b306` |
-| 3   | `bebbb96` | #2549 | Hungarian translation                       | Adapt, as #1                                                                                  | `b9001163` |
-| 4   | `b14583a` | #2552 | revert: stop resetting macOS permissions    | Covered: ZER0 never took `dce2976` (row 79), so there is nothing to revert; row 79 is dropped | —          |
-| 5   | `f63ca14` | #2553 | release v0.10.2                             | Skip: ZER0 has its own release line                                                           | —          |
-| 6   | `a822741` | #2550 | Armenian translation                        | Adapt, as #1                                                                                  | `b9001163` |
-| 7   | `ca2334c` | #2557 | remote-control flags on a cold start        | Port: same place, the end of `setup()`; AGENTS.md / README / cli.rs wording                   | `a384b306` |
-| 8   | `bdb68c8` | #2563 | a stable tray icon ID                       | Adapt: the ID is `app_identity::SLUG`, not a hand-written name                                | `a384b306` |
-| 9   | `1f2e9ea` | #2565 | Linux: drop the OpenBLAS dependency         | Adapt: bundles, CI and BUILD.md; not the `.cargo/config.toml` env (the fork defaults it off)  | `2074559a` |
-| 10  | `f236901` | #2567 | macOS needs CMake too                       | Port: BUILD.md lists CMake under every platform, with each install command                    | `7ac38c6f` |
+| #   | Upstream  | PR    | Title                                       | Disposition                                                                                         | FreeSpeech |
+| --- | --------- | ----- | ------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------- |
+| 1   | `4807c21` | #2529 | Thai translation                            | Adapt: brought to FreeSpeech's key set (see the commit for the rule)                                | `b9001163` |
+| 2   | `939c957` | #2525 | feedback sound: let the device pick buffers | Port: FreeSpeech's git rodio has the same fixed buffer; both `from_device` paths                    | `a384b306` |
+| 3   | `bebbb96` | #2549 | Hungarian translation                       | Adapt, as #1                                                                                        | `b9001163` |
+| 4   | `b14583a` | #2552 | revert: stop resetting macOS permissions    | Covered: FreeSpeech never took `dce2976` (row 79), so there is nothing to revert; row 79 is dropped | —          |
+| 5   | `f63ca14` | #2553 | release v0.10.2                             | Skip: FreeSpeech has its own release line                                                           | —          |
+| 6   | `a822741` | #2550 | Armenian translation                        | Adapt, as #1                                                                                        | `b9001163` |
+| 7   | `ca2334c` | #2557 | remote-control flags on a cold start        | Port: same place, the end of `setup()`; AGENTS.md / README / cli.rs wording                         | `a384b306` |
+| 8   | `bdb68c8` | #2563 | a stable tray icon ID                       | Adapt: the ID is `app_identity::SLUG`, not a hand-written name                                      | `a384b306` |
+| 9   | `1f2e9ea` | #2565 | Linux: drop the OpenBLAS dependency         | Adapt: bundles, CI and BUILD.md; not the `.cargo/config.toml` env (the fork defaults it off)        | `2074559a` |
+| 10  | `f236901` | #2567 | macOS needs CMake too                       | Port: BUILD.md lists CMake under every platform, with each install command                          | `7ac38c6f` |

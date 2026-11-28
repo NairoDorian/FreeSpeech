@@ -439,7 +439,11 @@ mod tests {
     #[test]
     fn a_newer_former_prefix_wins_over_an_older_one() {
         let last = app_identity::LEGACY_ENV_PREFIXES.len() - 1;
-        assert!(last > 0, "this test needs two former prefixes");
+        if last == 0 {
+            // One former prefix since the 0.9.7–0.10.0 name was
+            // retired: there is no order to check until the next rename.
+            return;
+        }
         unsafe { std::env::set_var(legacy(0, "TEST_VALUE_ORDER"), "newer") };
         unsafe { std::env::set_var(legacy(last, "TEST_VALUE_ORDER"), "older") };
         assert_eq!(app_env_var("TEST_VALUE_ORDER").as_deref(), Some("newer"));

@@ -106,9 +106,9 @@ const NAME = "FreeSpeech";
  * `installer.nsi`'s portable-upgrade check lists the markers by hand.
  */
 const FORMER_IDENTITIES = [
-  // 0.9.7 to 0.10.0, renamed 2026-11-26.
-  { name: "ZER0", identifier: "com.nairodorian.zer0" },
-  // The upstream identity this project forked, up to 0.9.6.
+  // The upstream identity this project forked, up to 0.9.6. (The working name
+  // the app had between 0.9.7 and 0.10.0 was never released; the one machine
+  // that ran it is migrated, and the name is retired with no fallback.)
   { name: "Handy", identifier: "com.pais.handy" },
 ] as const;
 

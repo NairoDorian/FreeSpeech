@@ -15,7 +15,7 @@ export const APP_SLUG = "freespeech";
 export const STORAGE_PREFIX = "freespeech.";
 
 /** Former identities' machine slugs, newest first: basenames they wrote. */
-export const LEGACY_SLUGS = ["zer0", "handy"] as const;
+export const LEGACY_SLUGS = ["handy"] as const;
 
 /** Bundle identifier — the OS-level application identity. */
 export const APP_IDENTIFIER = "com.nairodorian.freespeech";
@@ -34,31 +34,25 @@ export const RELEASES_URL =
 export const DATA_DIR_NAME = "FreeSpeech";
 
 /** Folder names former installs used, newest first; read by the migration. */
-export const LEGACY_DATA_DIR_NAMES = ["ZER0", "Handy"] as const;
+export const LEGACY_DATA_DIR_NAMES = ["Handy"] as const;
 
 /** Bundle identifiers former releases used, newest first. */
-export const LEGACY_IDENTIFIERS = [
-  "com.nairodorian.zer0",
-  "com.pais.handy",
-] as const;
+export const LEGACY_IDENTIFIERS = ["com.pais.handy"] as const;
 
 /** Prefix of every environment flag the backend reads. Shown in Settings. */
 export const ENV_PREFIX = "FREESPEECH_";
 
 /** Former environment-flag prefixes, still honoured by the backend. */
-export const LEGACY_ENV_PREFIXES = ["ZER0_", "HANDY_"] as const;
+export const LEGACY_ENV_PREFIXES = ["HANDY_"] as const;
 
 /** Magic string in the `portable` marker beside the executable. */
 export const PORTABLE_MARKER = "FreeSpeech Portable Mode";
 
 /** The markers former releases wrote, newest first. */
-export const LEGACY_PORTABLE_MARKERS = [
-  "ZER0 Portable Mode",
-  "Handy Portable Mode",
-] as const;
+export const LEGACY_PORTABLE_MARKERS = ["Handy Portable Mode"] as const;
 
 /** Former `localStorage` prefixes, newest first, migrated on first read. */
-export const LEGACY_STORAGE_PREFIXES = ["zer0.", "handy."] as const;
+export const LEGACY_STORAGE_PREFIXES = ["handy."] as const;
 
 /**
  * File-name infix that marks a recording as a Multi-STT one.

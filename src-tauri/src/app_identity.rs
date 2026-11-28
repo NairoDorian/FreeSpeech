@@ -35,11 +35,11 @@ pub const DATA_DIR_NAME: &str = "FreeSpeech";
 /// The bundle identifiers former releases used, newest first. The one-shot
 /// app-data migration looks for an install under each, in this order; never
 /// written.
-pub const LEGACY_IDENTIFIERS: &[&str] = &["com.nairodorian.zer0", "com.pais.handy"];
+pub const LEGACY_IDENTIFIERS: &[&str] = &["com.pais.handy"];
 
 /// The product-name folder leaves former releases may have used, newest first
 /// (the migration's other spelling of each identity); never written.
-pub const LEGACY_DATA_DIR_NAMES: &[&str] = &["ZER0", "Handy"];
+pub const LEGACY_DATA_DIR_NAMES: &[&str] = &["Handy"];
 
 /// Prefix of every environment flag this application reads.
 pub const ENV_PREFIX: &str = "FREESPEECH_";
@@ -47,14 +47,14 @@ pub const ENV_PREFIX: &str = "FREESPEECH_";
 /// Former environment-flag prefixes, newest first. Every flag lookup falls back
 /// to them in order and warns, so an existing shell profile or Nix wrapper
 /// keeps working.
-pub const LEGACY_ENV_PREFIXES: &[&str] = &["ZER0_", "HANDY_"];
+pub const LEGACY_ENV_PREFIXES: &[&str] = &["HANDY_"];
 
 /// Magic string written into the `portable` marker beside the executable.
 pub const PORTABLE_MARKER: &str = "FreeSpeech Portable Mode";
 
 /// The markers former releases wrote, newest first. Accepted on read, never
 /// written unless an older empty marker is being upgraded.
-pub const LEGACY_PORTABLE_MARKERS: &[&str] = &["ZER0 Portable Mode", "Handy Portable Mode"];
+pub const LEGACY_PORTABLE_MARKERS: &[&str] = &["Handy Portable Mode"];
 
 /// Base name of the WAV files a recording is written to before transcription.
 pub const RECORDING_BASENAME: &str = "freespeech";

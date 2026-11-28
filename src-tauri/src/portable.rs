@@ -421,7 +421,7 @@ mod tests {
     #[test]
     fn every_former_marker_still_enables_portable() {
         // A rename must not move an existing portable install's Data/ dir.
-        assert!(LEGACY_PORTABLE_MARKERS.len() >= 2);
+        assert!(!LEGACY_PORTABLE_MARKERS.is_empty());
         for marker in LEGACY_PORTABLE_MARKERS {
             assert!(marker_accepts(marker), "{marker}");
         }

@@ -1,4 +1,4 @@
-# Plan: Parakeet Ultra / Redux in ZER0, R2T2 Q4_K_M fix, and the 2026-09-26 transcribe.cpp update
+# Plan: Parakeet Ultra / Redux in FreeSpeech, R2T2 Q4_K_M fix, and the 2026-09-26 transcribe.cpp update
 
 Status: **parts 1–4 landed** (catalog, R2T2 Q4_K_M hosting and build flags in
 `d4e93372`; transcribe.cpp now pinned at `ba949120`). Part 5 and the §6 runtime
@@ -39,7 +39,7 @@ entry works and why it matters.
 | Catalog baked into the binary                        | `src-tauri/src/catalog/catalog.json` (`include_str!`), loader `src-tauri/src/catalog/mod.rs`                                                                                                                              |
 | Catalog generator                                    | `scripts/gen_catalog.py`. `ORG = "handy-computer"` repos come from HF cards; third-party repos come from `AUTHORED_MODELS` (as of 2026-09-26 that was R2T2 alone — ultra and redux have since been added, so it is three) |
 | Model discovery (downloads, `models/` dir, HF cache) | `src-tauri/src/managers/model.rs`: `discover_custom_transcribe_models`, `discover_hf_cache_models_in`, `native_streaming_latency_kind`                                                                                    |
-| App models folder                                    | `%APPDATA%\com.nairodorian.zer0\models\` (`portable::app_data_dir(..).join("models")`). It currently holds `r2t2-q4_k_m.gguf`                                                                                             |
+| App models folder                                    | `%APPDATA%\com.nairodorian.freespeech\models\` (`portable::app_data_dir(..).join("models")`). It currently holds `r2t2-q4_k_m.gguf`                                                                                       |
 | GGUF header probe (for uncatalogued files)           | `src-tauri/src/managers/gguf_meta.rs`. It reads the KV block only and never tensor infos, so the new ggml type id 96 used by redux is harmless here                                                                       |
 | transcribe.cpp dependency                            | `src-tauri/Cargo.toml`: `transcribe-cpp`, git `NairoDorian/transcribe.cpp`, `branch = "main"`; features `dynamic-backends`, `cuda`, `vulkan` on Windows x64 and Linux                                                     |
 | Pin refresh                                          | `scripts/check-transcribe-deps.ts`, run before every `bun run dev:*` / `build:*`. It `git ls-remote`s the fork and `cargo update -p transcribe-cpp -p transcribe-cpp-sys` when the fork's `main` is ahead                 |
@@ -77,7 +77,7 @@ card.
 `8a12cf66146f12c992195aa23fdd4f010e29e556`. The fork's `main` is **16 commits
 ahead**, and none of this session's work is in the pin:
 
-| Fork commit            | What ZER0 gains                                                                                                                                                                                                                                                                                                                                      |
+| Fork commit            | What FreeSpeech gains                                                                                                                                                                                                                                                                                                                                |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `81022f38`             | ggml type **TQ1_G128** (id 96, patch `patches/ggml/0003`). **Redux cannot load without it.**                                                                                                                                                                                                                                                         |
 | `0611d23f`             | parakeet-ultra / parakeet-redux support in the parakeet arch                                                                                                                                                                                                                                                                                         |
@@ -88,7 +88,7 @@ ahead**, and none of this session's work is in the pin:
 
 **Action**
 
-1. Stop any running ZER0 dev app. A running app locks `transcribe.dll`, and cargo
+1. Stop any running FreeSpeech dev app. A running app locks `transcribe.dll`, and cargo
    then fails with os error 32.
 2. Run `bun run dev:fast`. The pin refreshes automatically. Confirm that
    `Cargo.lock` now shows the fork's current `main` SHA for both
@@ -234,7 +234,7 @@ Checks while doing it:
 - **Mirrors:** `mirror_fallbacks()` would try `blob.handy.computer`, which does
   not host these repos. It 404s and falls back to HF; the sha256 still governs.
   This is the same situation as R2T2, so no change is needed.
-- **Catalog tests:** `cargo test -p zer0 catalog` runs:
+- **Catalog tests:** `cargo test -p freespeech catalog` runs:
   - `ids_are_unique`
   - `scores_are_normalised_0_to_1`
   - `every_catalog_model_has_mirror_fallbacks_with_hashes`
@@ -251,7 +251,7 @@ Checks while doing it:
 ### 2.4 "Files in the same folder as the R2T2 Q4" workflow
 
 Once §2.3 is in, copying any of the eight files above, under its **published
-filename**, into `%APPDATA%\com.nairodorian.zer0\models\` makes it appear with
+filename**, into `%APPDATA%\com.nairodorian.freespeech\models\` makes it appear with
 the full card.
 
 - **Default quants (ultra Q8_0, redux TQ1_Q4_K):** these are in
@@ -288,7 +288,7 @@ the full card.
 
 - The parakeet decoder runs on the host CPU. More threads than hardware threads
   was measured **~60× slower**.
-- Make sure ZER0 never passes `n_threads` greater than the logical core count,
+- Make sure FreeSpeech never passes `n_threads` greater than the logical core count,
   from either settings or Multi-STT.
 - Grep `n_threads` in `src-tauri/src/managers/transcription.rs` and
   `multi_stt_stream.rs`.
@@ -303,7 +303,7 @@ the full card.
   protocol as the other entries is used. Otherwise keep the provisional values
   and say so in the comment.
 
-**Android/other:** out of scope for ZER0 desktop. The fork has an
+**Android/other:** out of scope for FreeSpeech desktop. The fork has an
 `android-arm64` preset if needed later (`docs/tools/android-build.md` in the
 fork).
 
@@ -396,14 +396,14 @@ Things that must keep working with the second entry:
 
 ### 3.1 R2T2 behaviour changes arriving with the new pin
 
-| Change                                             | What ZER0 needs to do                                                                                                                                                          |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| CUDA graphs now ON (was OFF in ZER0's CUDA builds) | Nothing. About +15 % decode.                                                                                                                                                   |
-| KV trim, MMVQ (default on)                         | Nothing. Output is byte-identical to the old build (100/100 FLEURS clips, 5 languages).                                                                                        |
-| Packed QKV (`TRANSCRIBE_QKV_PACK=1`, opt-in)       | Leave off. It is ~3–5 % faster decode, but it uses ~130 MB more VRAM and is not byte-identical.                                                                                |
-| `TRANSCRIBE_ENCODER_FLASH=1` (opt-in)              | Leave off: no net speed gain on short clips, and not byte-identical.                                                                                                           |
-| `spec_k_drafts` (run param) now accepts up to 16   | ZER0 doesn't set it; the default stays off unless a prior is supplied. Nothing to do.                                                                                          |
-| Streaming path                                     | Unchanged: the streaming seed cap stays 8, and the chunk semantics are unchanged. Re-run the R2T2 acceptance list in `CONFUCIUS4_R2T2_INTEGRATION.md` once after the pin bump. |
+| Change                                                   | What FreeSpeech needs to do                                                                                                                                                    |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| CUDA graphs now ON (was OFF in FreeSpeech's CUDA builds) | Nothing. About +15 % decode.                                                                                                                                                   |
+| KV trim, MMVQ (default on)                               | Nothing. Output is byte-identical to the old build (100/100 FLEURS clips, 5 languages).                                                                                        |
+| Packed QKV (`TRANSCRIBE_QKV_PACK=1`, opt-in)             | Leave off. It is ~3–5 % faster decode, but it uses ~130 MB more VRAM and is not byte-identical.                                                                                |
+| `TRANSCRIBE_ENCODER_FLASH=1` (opt-in)                    | Leave off: no net speed gain on short clips, and not byte-identical.                                                                                                           |
+| `spec_k_drafts` (run param) now accepts up to 16         | FreeSpeech doesn't set it; the default stays off unless a prior is supplied. Nothing to do.                                                                                    |
+| Streaming path                                           | Unchanged: the streaming seed cap stays 8, and the chunk semantics are unchanged. Re-run the R2T2 acceptance list in `CONFUCIUS4_R2T2_INTEGRATION.md` once after the pin bump. |
 
 ---
 
@@ -454,9 +454,9 @@ The `-sys` crate adds, on Windows x64 with `dynamic-backends`:
 | `cudaArchitectures: "auto"` (fast) / `"default"` (full)                     | Correct.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `TRANSCRIBE_VULKAN=ON`                                                      | Keep. Redux and ultra run on Vulkan (~190× RT for ultra); it is the fallback for non-NVIDIA GPUs.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Model set `FULL_MODEL_SET`                                                  | Keep. Parakeet and qwen3_asr are both in it; the `arch-dl` split is off.                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| LTO / static backends                                                       | Not exposed by the `-sys` crate lanes. The fork's personal max lane (`scripts/bench/build-maxx.ps1 -Lto`) can build them for an A/B. The work is GPU-bound, so expect little; measure before plumbing it into ZER0.                                                                                                                                                                                                                                                                                                      |
+| LTO / static backends                                                       | Not exposed by the `-sys` crate lanes. The fork's personal max lane (`scripts/bench/build-maxx.ps1 -Lto`) can build them for an A/B. The work is GPU-bound, so expect little; measure before plumbing it into FreeSpeech.                                                                                                                                                                                                                                                                                                |
 
-Net: after the pin bump, ZER0's CUDA builds get every runtime improvement from
+Net: after the pin bump, FreeSpeech's CUDA builds get every runtime improvement from
 this session with **no flag change required**. The edits above are clean-up
 (remove the stale graphs comment; decide on FA_QUANTS).
 
@@ -476,7 +476,7 @@ before recommending combinations.
 
 ---
 
-## 5. Optional follow-ups (not required for "usable in ZER0")
+## 5. Optional follow-ups (not required for "usable in FreeSpeech")
 
 1. **Parakeet → R2T2 draft prior.** In Multi-STT, parakeet-ultra finishes long
    before R2T2. The fork can use its transcript as a speculative draft:
@@ -489,7 +489,7 @@ before recommending combinations.
      in `transcribe_run_params`, with the usual `struct_size` versioning) in the
      fork's own working copy (`PROJECTS/transcribe-fork`, never patched from
      Handy_V2), push it, and let the pin refresh.
-   - **ZER0 side:** in `multi_stt_stream.rs` (offline finalize path), pass the
+   - **FreeSpeech side:** in `multi_stt_stream.rs` (offline finalize path), pass the
      parakeet column's final text into the R2T2 run.
    - Streaming R2T2 does not benefit; it already uses its own seed.
 2. **Scores:** replace the provisional speed/accuracy scores (§2.3, §3) with

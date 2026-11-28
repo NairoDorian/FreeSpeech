@@ -1,42 +1,42 @@
-# transcribe.cpp fork → ZER0 handoff (2026-11-14)
+# transcribe.cpp fork → FreeSpeech handoff (2026-11-14)
 
 > **2026-11-15: the user has asked for this work.** The execution order, the
 > upstream Handy intake and the decisions are in
-> [`2026-11-zer0-update-master-plan.md`](2026-11-zer0-update-master-plan.md);
+> [`2026-11-freespeech-update-master-plan.md`](2026-11-freespeech-update-master-plan.md);
 > this note stays the engine-side record and the source of the §2.3 and §3.1
 > recipes that plan cites.
 
-Written from the engine side for the next agent that works on ZER0. **Nothing in
+Written from the engine side for the next agent that works on FreeSpeech. **Nothing in
 this repository was changed by that work except this note and two pointers to
 it** (`AGENTS.md`, `docs/TRANSCRIBE_CPP_INTEGRATION.md`). Updated later on
-2026-11-14 with the engine's replacements for ZER0's VAD and denoise layers
+2026-11-14 with the engine's replacements for FreeSpeech's VAD and denoise layers
 (§3.1). Every app-side item
-below is _to do when the user asks for it_ — do not start ZER0 work from this
+below is _to do when the user asks for it_ — do not start FreeSpeech work from this
 note on your own.
 
 - Engine checkout: `C:/Users/Z/Downloads/PROJECTS/transcribe-fork`, branch `main`,
   pushed to `github.com/NairoDorian/transcribe.cpp` at **`63fd4906`** (allowlist
   work, §1–2); the VAD/denoise work of §3.1 followed at **`cfb07a12`**.
-- ZER0 consumes it as a git dependency on `branch = "main"`; the next build
+- FreeSpeech consumes it as a git dependency on `branch = "main"`; the next build
   refreshes the pin (`scripts/check-transcribe-deps.ts`). At the time of writing
   the committed lock pins `ba949120` and the dirty working lock `468e8776`, so a
   rebuild picks up **everything** below at once.
 - Engine-side plan with the full record: `docs/plans/2026-11-fork-master-plan.md`
-  (§0 sync, §A language allowlist, §B VAD, §F ZER0 integration). Paired contract:
-  `docs/zer0-engine-integration.md` in the engine, `docs/TRANSCRIBE_CPP_INTEGRATION.md` here.
+  (§0 sync, §A language allowlist, §B VAD, §F FreeSpeech integration). Paired contract:
+  `docs/freespeech-engine-integration.md` in the engine, `docs/TRANSCRIBE_CPP_INTEGRATION.md` here.
 
 ---
 
-## 1. What changed in the engine since ZER0's pin
+## 1. What changed in the engine since FreeSpeech's pin
 
-| Area               | Change                                                                                                                                                                                                                                                                                | What ZER0 will notice                                                                                                                                                                                                                                             |
+| Area               | Change                                                                                                                                                                                                                                                                                | What FreeSpeech will notice                                                                                                                                                                                                                                       |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Upstream sync      | handy-computer/transcribe.cpp 0.4.1 → **0.4.2** merged by hand (Silero VAD role API, memory-mapped weights, conformer causal pre-encode without copies, Phonon-2, NeMo padding-frame drop #252, Parakeet long-audio attention #199, Qwen3/Moonshine/GigaAM/Granite-NAR memory bounds) | #252 changes a few Parakeet/Canary punctuation marks on long clips; full-attention Parakeet checkpoints (v3) use local attention above 20.5 s of audio (dictation below that is unchanged); CPU weights are memory-mapped (RSS accounting changes, not behaviour) |
 | ggml               | v0.26 → **v1.0.0**, fork patches refreshed (`0101` CUDA pool trim, `0102` TQ1_G128 ternary, `0103` KV trim)                                                                                                                                                                           | **Granite 4.1 2B encode ~2× faster on CUDA** (graph splits 38 → 6); Qwen3-ASR may move one comma on a few clips                                                                                                                                                   |
 | Whisper            | Fix: the CPU static decode read a clobbered cross-attention mask — **every CPU Whisper transcript on the old engine was noise** (CUDA was fine)                                                                                                                                       | Whisper on CPU works again                                                                                                                                                                                                                                        |
 | Language allowlist | New API, §2 — the main new capability                                                                                                                                                                                                                                                 | Nothing until the app passes a list                                                                                                                                                                                                                               |
 | Rust API           | `RunOptions::allowed_languages`, `RunOptions::allowlist_letters` (`AllowlistLetters`), `Feature::LanguageAllowlist`; `transcribe_cpp::earshot` (engine Earshot) and `transcribe_cpp::vad` (Silero `VadSession`) modules                                                               | Source-compatible: every app `RunOptions` literal uses `..Default::default()`                                                                                                                                                                                     |
-| ABI                | public ABI hash `0fa0d2838f92cca0`, architecture-plugin ABI 5                                                                                                                                                                                                                         | ZER0 compiles architectures in; nothing to do                                                                                                                                                                                                                     |
+| ABI                | public ABI hash `0fa0d2838f92cca0`, architecture-plugin ABI 5                                                                                                                                                                                                                         | FreeSpeech compiles architectures in; nothing to do                                                                                                                                                                                                               |
 | Deps               | Rust/npm/Python/CI refresh in the engine                                                                                                                                                                                                                                              | none                                                                                                                                                                                                                                                              |
 
 After the pin moves: run `bun run dev:fast` (the full check, see `AGENTS.md`);
@@ -68,7 +68,7 @@ onto it": every constraint is a union over the list. Two layers:
 An explicit `language` always wins (the list is ignored). An empty list changes
 nothing — transcripts are byte-identical to before (verified 35/35 + 21/21).
 
-| Family (ZER0 models)                           | Language decision                                                                          | Letters                 |
+| Family (FreeSpeech models)                     | Language decision                                                                          | Letters                 |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------- |
 | Nemotron 3.5 (offline + streaming)             | locale tags                                                                                | yes                     |
 | Parakeet TDT v3 / ultra / redux                | —                                                                                          | yes                     |
@@ -101,10 +101,10 @@ Error contract the app must respect (check before passing a list):
   languages they actually speak, to stop wrong guesses — so the default
   (letters restricted) is right for them; `Any` is for occasional foreign names.
 
-### 2.3 How to wire it into ZER0 (recipe — implement only when asked)
+### 2.3 How to wire it into FreeSpeech (recipe — implement only when asked)
 
 A prototype of exactly this was written and then reverted on 2026-11-14 because
-the user had not asked for ZER0 work yet. The design that compiled:
+the user had not asked for FreeSpeech work yet. The design that compiled:
 
 **Settings** (`src-tauri/src/settings.rs`, `AppSettings` next to
 `selected_language`, plus the `Default` impl):
@@ -173,14 +173,14 @@ Then: `bun run precommit` steps by hand (the format gate is broken tree-wide),
 
 ## 3. VAD — what actually runs today
 
-| Where                           | Detector                                                                                                                                                                                              | Status                                                                                                                                       |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| ZER0 capture                    | optional RNNoise (`nnnoiseless`, 48 kHz) → Rust `earshot` 1.2.2 + SmoothedVad (hysteresis, −45 dBFS pre-gate, 60 ms onset, 450 ms pre-roll, 450/1650 ms offline/streaming tails)                      | production; the app's VAD toggle and slider control this one                                                                                 |
-| Engine, every native ASR stream | the fork's **native C++ Earshot** (`src/transcribe-earshot.*`; at ZER0's pin scalar and bit-exact to Earshot 1.2.2, SIMD after §3.1) as a _silence fast path_, plus a fixed **−42 dBFS** energy floor | **on by default** (`transcribe_stream_params::enable_vad`); ZER0 inherits it through `StreamOptions { ..Default::default() }`; R2T2 opts out |
-| Engine, standalone              | Silero v6.2 VAD role (`transcribe_cpp::vad::VadSession`, upstream #201)                                                                                                                               | available, **not used** by ZER0                                                                                                              |
-| Engine/app                      | FireRed Stream-VAD, Smart Turn v3.2, shared native preprocessing frontend                                                                                                                             | **not implemented** anywhere — plans only                                                                                                    |
+| Where                           | Detector                                                                                                                                                                                                    | Status                                                                                                                                             |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| FreeSpeech capture              | optional RNNoise (`nnnoiseless`, 48 kHz) → Rust `earshot` 1.2.2 + SmoothedVad (hysteresis, −45 dBFS pre-gate, 60 ms onset, 450 ms pre-roll, 450/1650 ms offline/streaming tails)                            | production; the app's VAD toggle and slider control this one                                                                                       |
+| Engine, every native ASR stream | the fork's **native C++ Earshot** (`src/transcribe-earshot.*`; at FreeSpeech's pin scalar and bit-exact to Earshot 1.2.2, SIMD after §3.1) as a _silence fast path_, plus a fixed **−42 dBFS** energy floor | **on by default** (`transcribe_stream_params::enable_vad`); FreeSpeech inherits it through `StreamOptions { ..Default::default() }`; R2T2 opts out |
+| Engine, standalone              | Silero v6.2 VAD role (`transcribe_cpp::vad::VadSession`, upstream #201)                                                                                                                                     | available, **not used** by FreeSpeech                                                                                                              |
+| Engine/app                      | FireRed Stream-VAD, Smart Turn v3.2, shared native preprocessing frontend                                                                                                                                   | **not implemented** anywhere — plans only                                                                                                          |
 
-So ZER0 streams run **two Earshots in series**: the app's Rust one decides what is
+So FreeSpeech streams run **two Earshots in series**: the app's Rust one decides what is
 sent, then each engine stream runs its own C++ one, with different thresholds,
 tails and no shared state, and the app toggle does not reach the second.
 
@@ -190,7 +190,7 @@ engine gate on, and is transcribed correctly with
 `TRANSCRIBE_DISABLE_ACTIVITY_GATE=1`. The fast path skips a chunk only when the
 engine Earshot is not speaking _and_ energy is below −42 dBFS; on this clip
 Earshot never fires, so nothing ever reaches the encoder. Quiet microphones or
-far-field dictation can hit the same trap in ZER0.
+far-field dictation can hit the same trap in FreeSpeech.
 
 **Recommendation for the app (when asked):** give VAD one owner. Since the app
 already gates capture, set `StreamOptions { enable_vad: false, .. }` explicitly
@@ -201,27 +201,27 @@ silence fast path. The alternative ("EngineOwned": untrimmed capture, one
 engine-side policy) is the long-term direction in the engine plan §F.3; the
 engine work it needed is in §3.1.
 
-### 3.1 Engine replacements for ZER0's VAD and denoise layers (ready, 2026-11-14)
+### 3.1 Engine replacements for FreeSpeech's VAD and denoise layers (ready, 2026-11-14)
 
-The plan is for ZER0 to stop owning VAD and noise suppression in Rust and to
-call the engine instead (the user: "get rid of zer0 vad layers there to port
+The plan is for FreeSpeech to stop owning VAD and noise suppression in Rust and to
+call the engine instead (the user: "get rid of freespeech vad layers there to port
 them into transcribe cpp"). The engine side is done, tested, merged and
 **pushed to the engine's `main` at `cfb07a12`** (2026-11-15, branch
-`feat/vad-frontend`; public ABI hash `0c46a78d4d6646a7`), so ZER0's next
+`feat/vad-frontend`; public ABI hash `0c46a78d4d6646a7`), so FreeSpeech's next
 build pulls it in. All new Rust items are re-exported from `transcribe_cpp`:
 
-| ZER0 today (Rust)                                                                      | Engine replacement                                                                                                                                      | Notes                                                                                                                                                                                                                                                                            |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `earshot` 1.2.2 crate inside `vad/earshot.rs` (`EarshotVad`)                           | engine Earshot, SIMD (baseline / AVX2 / AVX-512 picked by cpuid)                                                                                        | 1.32 µs per 16 ms frame vs 5.33 for the crate (AVX2 machine); max score diff vs upstream 2.1e-5                                                                                                                                                                                  |
-| `EarshotVad` + `SmoothedVad` (`vad/smoothed.rs`) + `SpeechClock` (`audio/recorder.rs`) | **`VadGate`** / `VadGateParams` / `VadGateUpdate` / `VadGateTail` (`transcribe_vad_gate_*`)                                                             | port state machine for state machine: hysteresis (exit = t − 0.15, ≥ 0.01), 60 ms onset, 450 ms pre-roll that never releases twice, hangover (450 / 1650 via `set_hangover_ms`), speech clock with 500 ms hold, tail report; `set_threshold` live                                |
-| `nnnoiseless` 0.5.2 + `Gate` + `denoise_frame` (`audio/denoise.rs`)                    | **`Denoiser`** / `DenoiseParams` (`transcribe_denoise_*`), `DENOISE_FRAME_SAMPLES` = 480, `DENOISE_SAMPLE_RATE` = 48 000, `DENOISE_MAX_GRACE_MS` = 5000 | same model and algorithm (port of the crate), same wrapper math (int16 scaling, wet/dry with the dry side delayed a frame, slew 0.5 / snap 1e-3 gate, grace in 10 ms frames, clamp); output within 1 int16 step, 1.41× faster; `DenoiseParams::normalized()` is ZER0's own clamp |
-| per-frame `EarshotVad` loop in `managers/history.rs` (legacy backfill)                 | **`score_frames(pcm, n_threads)`** (`transcribe_vad_score_frames`)                                                                                      | batch scores, bit-identical to frame-by-frame; apply the 0.5 / 0.35 hysteresis to count voiced frames (a few lines), or feed a `VadGate` if the speech clock is the wanted measure                                                                                               |
+| FreeSpeech today (Rust)                                                                | Engine replacement                                                                                                                                      | Notes                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `earshot` 1.2.2 crate inside `vad/earshot.rs` (`EarshotVad`)                           | engine Earshot, SIMD (baseline / AVX2 / AVX-512 picked by cpuid)                                                                                        | 1.32 µs per 16 ms frame vs 5.33 for the crate (AVX2 machine); max score diff vs upstream 2.1e-5                                                                                                                                                                                        |
+| `EarshotVad` + `SmoothedVad` (`vad/smoothed.rs`) + `SpeechClock` (`audio/recorder.rs`) | **`VadGate`** / `VadGateParams` / `VadGateUpdate` / `VadGateTail` (`transcribe_vad_gate_*`)                                                             | port state machine for state machine: hysteresis (exit = t − 0.15, ≥ 0.01), 60 ms onset, 450 ms pre-roll that never releases twice, hangover (450 / 1650 via `set_hangover_ms`), speech clock with 500 ms hold, tail report; `set_threshold` live                                      |
+| `nnnoiseless` 0.5.2 + `Gate` + `denoise_frame` (`audio/denoise.rs`)                    | **`Denoiser`** / `DenoiseParams` (`transcribe_denoise_*`), `DENOISE_FRAME_SAMPLES` = 480, `DENOISE_SAMPLE_RATE` = 48 000, `DENOISE_MAX_GRACE_MS` = 5000 | same model and algorithm (port of the crate), same wrapper math (int16 scaling, wet/dry with the dry side delayed a frame, slew 0.5 / snap 1e-3 gate, grace in 10 ms frames, clamp); output within 1 int16 step, 1.41× faster; `DenoiseParams::normalized()` is FreeSpeech's own clamp |
+| per-frame `EarshotVad` loop in `managers/history.rs` (legacy backfill)                 | **`score_frames(pcm, n_threads)`** (`transcribe_vad_score_frames`)                                                                                      | batch scores, bit-identical to frame-by-frame; apply the 0.5 / 0.35 hysteresis to count voiced frames (a few lines), or feed a `VadGate` if the speech clock is the wanted measure                                                                                                     |
 
-**The one deliberate behaviour change:** ZER0's `EarshotVad` skipped the
+**The one deliberate behaviour change:** FreeSpeech's `EarshotVad` skipped the
 network (score 0) below −45 dBFS while not in speech; the engine scores every
 frame. On 10 min of audio that changes 0.5 % of frames, and it is what lets a
 quiet microphone reach speech at all (the B.7 trap above). Everything else
-matched a Rust re-creation of the ZER0 chain exactly (37,500 frames, same
+matched a Rust re-creation of the FreeSpeech chain exactly (37,500 frames, same
 released samples, same speech clock).
 
 **Migration recipe (do it when the user asks):**
@@ -267,11 +267,11 @@ From the engine master plan §B (sources: audio.cpp #1095, #1096, #846):
   option names). Does not affect the gate above.
 - **B.2 Earshot as a VAD-role model**: one `VadSession` API for Silero and Earshot.
 - **B.4** any VAD for long-form chunking; **B.5** FireRed only if it beats
-  Earshot on ZER0 dictation data (audio.cpp's frame F1 on the TEN VAD set:
+  Earshot on FreeSpeech dictation data (audio.cpp's frame F1 on the TEN VAD set:
   Silero 0.935, Earshot 0.926, FireRed 0.917, and Earshot ~14× faster than
   FireRed); **B.6** benchmark harness.
 - audio.cpp's RNNoise v0.2 (ggml, 11 MB weights) is not ported; the classic
-  model above is the one ZER0 ships.
+  model above is the one FreeSpeech ships.
 
 The October "three-tier super VAD" idea (Earshot → FireRed verifier → Smart Turn
 endpointing, all in the engine) was revised on 2026-10-16 (revision 9) into: one
@@ -283,10 +283,10 @@ The November measurements kept Earshot as tier 1.
 
 ## 4. Rules for whoever continues
 
-- ZER0 changes only when the user asks; this note is a map, not a work order.
+- FreeSpeech changes only when the user asks; this note is a map, not a work order.
 - The user's tree usually holds uncommitted work (typography, live canvas at the
   time of writing): never revert with checkout/restore — undo only your own hunks.
-- Engine changes land in the engine checkout and are pushed to its `main`; ZER0
+- Engine changes land in the engine checkout and are pushed to its `main`; FreeSpeech
   follows automatically on the next build.
 - Update this note, `docs/TRANSCRIBE_CPP_INTEGRATION.md` and the engine's
-  `docs/zer0-engine-integration.md` together when the boundary changes.
+  `docs/freespeech-engine-integration.md` together when the boundary changes.

@@ -36,7 +36,7 @@ from the code.
 | 4c. `build:fast` exiting 1 once bundled   | fixed: the updater signing key was rotated        | §5a, `tauri.conf.json`, `tauri-runner.ts`        |
 
 Gates run on this state, all green: `cargo check --all-targets` (no warnings),
-`cargo test -p zer0 --lib` (**415 passed**), `cargo clippy
+`cargo test -p freespeech --lib` (**415 passed**), `cargo clippy
 --all-targets` (two warnings, both pre-existing and neither in a file this
 change touched), `cargo fmt -- --check`, `bun run vite:build`,
 `bun run check:translations`, `bun run check:identity`,
@@ -52,7 +52,7 @@ when the stream goes live, the overlay renders a known slot with a `no live text
 yet` placeholder while it is empty, and `debugStream()` keys off a known slot
 rather than off text), per-slot settings were extended from the first extra to
 every extra, and a stream that runs a whole session without producing text is now
-warned about by name, slot and language hint. Its gates: `cargo test -p zer0
+warned about by name, slot and language hint. Its gates: `cargo test -p freespeech
 --lib` **416 passed** (the new one pins slot→model and model→settings against
 each other), clippy still two pre-existing warnings, `cargo fmt -- --check`
 clean, and the frontend gates above re-run green.
@@ -68,7 +68,7 @@ check the earlier state could not run at all:
   large diff of CRLF→LF churn and is deliberately not folded into this change.
 - `bun run dev:fast` — the whole-app build **and launch** — was run on this state
   and came up: native library staged (13 files), binary running, frontend served.
-  It holds `transcribe.dll` and `zer0.exe` while the app is up, so any gate that
+  It holds `transcribe.dll` and `freespeech.exe` while the app is up, so any gate that
   links needs the app closed first. Related, from that same run: the native build
   script's cache (`%LOCALAPPDATA%\handy\transcribe_cpp_cache\`) is keyed by a
   source-tree fingerprint rather than by `OUT_DIR`, so a cache entry restored into
@@ -661,10 +661,10 @@ template embedded in the installed CLI (`include_str!`'d into
 portable-mode ones, which stay, and the alpha's, of which exactly two are
 needed to build:
 
-| Edit                                    | Why it is required, not cosmetic                                                                                                                                                                                               |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `!include "Win\RestartManager.nsh"`     | Defines `RestartManager_StartSession`, `_RegisterFile` and `_EndSession`. Without it the macro expansion fails outright, which is the error above.                                                                             |
-| full path at both `CheckIfAppIsRunning` | The macro hands its first argument to `RmRegisterResources`, which resolves a bare `ZER0.exe` against the installer's own directory, fails with `ERROR_FILE_NOT_FOUND`, and makes the caller skip the running-app check whole. |
+| Edit                                    | Why it is required, not cosmetic                                                                                                                                                                                                     |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `!include "Win\RestartManager.nsh"`     | Defines `RestartManager_StartSession`, `_RegisterFile` and `_EndSession`. Without it the macro expansion fails outright, which is the error above.                                                                                   |
+| full path at both `CheckIfAppIsRunning` | The macro hands its first argument to `RmRegisterResources`, which resolves a bare `FreeSpeech.exe` against the installer's own directory, fails with `ERROR_FILE_NOT_FOUND`, and makes the caller skip the running-app check whole. |
 
 The alpha's other hunks are deliberately **not** merged: an uninstaller-icon and
 uninstaller-header-image block (cosmetic, and nothing configures those images),
@@ -679,8 +679,8 @@ about a minute, so the two edits were first applied to a copy of the _rendered_
 `nsis-output.exe`, and the only warning the long-standing one about
 `SkipIfPassiveOrPortable` being unreferenced when `STARTMENUFOLDER` is empty. The
 template was then edited and the whole `bun run build:fast` re-run: `Finished 2
-bundles at:` with `ZER0_0.9.7_x64_en-US.msi` (38.63 MiB) and
-`ZER0_0.9.7_x64-setup.exe` (29.50 MiB), and the setup was run and installed the
+bundles at:` with `FREESPEECH_0.9.7_x64_en-US.msi` (38.63 MiB) and
+`FREESPEECH_0.9.7_x64-setup.exe` (29.50 MiB), and the setup was run and installed the
 app.
 
 **The command still exits 1, one step further on, and that is not this.** After
@@ -692,12 +692,12 @@ A public key has been found, but no private key. Make sure to set `TAURI_SIGNING
 
 `bundle.createUpdaterArtifacts` is on and `plugins.updater.pubkey` is set, so
 every bundle build signs unless `TAURI_SIGNING_PRIVATE_KEY` is in the
-environment; `scripts/tauri-runner.ts` supplies it from `~/.tauri/zer0.key`, and
+environment; `scripts/tauri-runner.ts` supplies it from `~/.tauri/freespeech.key`, and
 that file is not on this machine — `%USERPROFILE%\.tauri\` exists and is empty.
 Both installers are already written by then, so a local release is usable, but
 the `.sig` artifacts are not produced. BUILD.md already
 documents this exact ending and the remedy (regenerate with `bun x tauri signer
-generate -w ~/.tauri/zer0.key`, or restore the existing private key, whose public
+generate -w ~/.tauri/freespeech.key`, or restore the existing private key, whose public
 half is pinned in the config); it is a release secret, so nothing here touches
 it.
 
@@ -714,7 +714,7 @@ signatures at:`, four artifacts: both installers and both `.sig` files. Two thin
 stood in the way, and neither was the installer work of §5.
 
 **There was no key to restore.** The repository has no Actions secrets at all
-(`gh api repos/NairoDorian/S2B2S/actions/secrets` → `total_count: 0`), so the
+(`gh api repos/<repository>/actions/secrets` → `total_count: 0`), so the
 `TAURI_SIGNING_PRIVATE_KEY` the release workflow reads has never been set, and no
 copy of the key existed on this machine either. That is what left rotation as the
 only option.
@@ -724,7 +724,7 @@ only option.
 convention but because the pinned plugin runs `base64_to_string(pub_key)` before
 `PublicKey::decode` (`plugins/updater/src/updater.rs:1537` of the
 `plugins-workspace` checkout at `2fd27c2`). The alpha CLI writes exactly that
-value into `~/.tauri/zer0.key.pub`, so the config wants that file's contents,
+value into `~/.tauri/freespeech.key.pub`, so the config wants that file's contents,
 trimmed; encoding them a second time yields something that base64-decodes without
 complaint — to base64 rather than to `untrusted comment: minisign public key: …`.
 The first splice here did that, and only reading the consumer caught it.
@@ -765,7 +765,7 @@ updated by hand once — but the app has never been released and the only instal
 existence is the developer's own, so that is one reinstall, not a migration. CI
 had the matching gap: the secret list was empty, so its bundle builds signed with
 an empty key and failed exactly where this did. That is closed —
-`gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/zer0.key` was run on
+`gh secret set TAURI_SIGNING_PRIVATE_KEY < ~/.tauri/freespeech.key` was run on
 2026-09-22 and `gh secret list` now shows the one secret, with no password secret
 needed for this pair. BUILD.md's "Updater artifact signing"
 section carries the procedure, the shape of the config value, and the warning to

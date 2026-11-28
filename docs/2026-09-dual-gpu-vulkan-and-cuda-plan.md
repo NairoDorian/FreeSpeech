@@ -1,6 +1,6 @@
-# Dual-GPU Architecture Plan: Concurrent CUDA & Vulkan (Intel & NVIDIA) Support in ZER0
+# Dual-GPU Architecture Plan: Concurrent CUDA & Vulkan (Intel & NVIDIA) Support in FreeSpeech
 
-**Target Project**: ZER0 (`Handy_V2`)  
+**Target Project**: FreeSpeech (`Handy_V2`)  
 **Companion Core**: `transcribe.cpp` (fork at `c:\Users\Z\Downloads\PROJECTS\transcribe-fork`)  
 **Date**: 2026-09-24  
 **Revision**: 2.0 (Exhaustive Architectural Specification & Edge-Case Blueprint)
@@ -39,7 +39,7 @@ Modern high-performance laptops and multi-GPU workstations feature two distinct 
 
 ### The Core Objective
 
-Transform ZER0's speech transcription engine to support **true concurrent multi-GPU execution**:
+Transform FreeSpeech's speech transcription engine to support **true concurrent multi-GPU execution**:
 
 - Run compute-heavy primary models (e.g. Whisper Large v3 Turbo, SenseVoice, Parakeet) on **CUDA (RTX 4070)**.
 - Simultaneously run auxiliary or secondary streaming models (e.g. Moonshine, extra Multi-STT lanes) on **Vulkan (Intel Iris Xe iGPU)** without allocating a single megabyte of NVIDIA VRAM or stalling the NVIDIA compute queue.
@@ -69,7 +69,7 @@ Transform ZER0's speech transcription engine to support **true concurrent multi-
 ### 2.2 Why Simultaneous Execution is Possible
 
 1. **Dynamic Backend Loading (`dynamic-backends`)**:
-   `transcribe.cpp` dynamically loads backend runtime modules via `ggml_backend_load_all()`. Both `ggml-cuda.dll` and `ggml-vulkan.dll` are loaded simultaneously into the `zer0.exe` process address space.
+   `transcribe.cpp` dynamically loads backend runtime modules via `ggml_backend_load_all()`. Both `ggml-cuda.dll` and `ggml-vulkan.dll` are loaded simultaneously into the `freespeech.exe` process address space.
 2. **Scheduler Isolation**:
    In `ggml`, each loaded model (`Model`) instantiates an independent `ggml_backend_sched_t`. Schedulers do not share state, scratch pads, or command queues.
 3. **Driver & Hardware Separation**:
@@ -81,7 +81,7 @@ Transform ZER0's speech transcription engine to support **true concurrent multi-
 
 ```
                       ┌────────────────────────────────────────────────────────┐
-                      │              ZER0 Application (Handy_V2)               │
+                      │              FreeSpeech Application (Handy_V2)               │
                       │               Tokio / Tauri Runtime Async              │
                       └───────────────────────────┬────────────────────────────┘
                                                   │
@@ -169,7 +169,7 @@ The sys crate build script inspects `CARGO_FEATURE_VULKAN` and `CARGO_FEATURE_CU
 With `vulkan` active:
 
 - `ggml-vulkan.dll` is staged into `src-tauri/transcribe-libs/`.
-- Staged DLLs are placed beside `zer0.exe` for development and packaged by `makensis` for production.
+- Staged DLLs are placed beside `freespeech.exe` for development and packaged by `makensis` for production.
 
 ---
 
