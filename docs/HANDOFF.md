@@ -48,28 +48,38 @@ are unreleased (CHANGELOG `[Unreleased]`).
 
 ### Waiting on the owner
 
-1. **Uninstall the old local build.** A folder in `%LOCALAPPDATA%` named
-   after the retired name holds a 0.9.7 build. It has a Start-menu entry and
-   an uninstall entry under Settings → Apps. Each time it starts it recreates its profile
-   folder. It was not removed for you, because it is not something an agent
-   created.
-2. **A Mac** to try the overlay ([KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
-3. **The v0.10.0 release notes on GitHub** are the generated ones and may name
+1. **A Mac** to try the overlay ([KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
+2. **The v0.10.0 release notes on GitHub** are the generated ones and may name
    the retired name. Edit them on the release page if wanted.
-4. The five `settings_store.json.*` backups in the profile folder are old
+3. **A GitHub branch named after the archived repository**,
+   `archive/<archived repo>-main`, holds that repository's own line. Rename it
+   (Settings → Branches) or delete it if wanted. Your local copy of it was
+   deleted, since nothing in it was missing from that branch.
+4. **`build/integration/baseline-src`** in the engine checkout is a
+   September source snapshot another session kept for an October comparison
+   (93 MB, ignored by git). One doc in it has the retired name. Delete
+   `build/integration` if it is no longer needed.
+5. The five `settings_store.json.*` backups in the profile folder are old
    snapshots that hold the retired name once each. Delete them if they are no
    longer wanted.
 
 ### Next
 
 - The next release: dispatch `release.yml`, check the draft, publish. The CUDA
-  add-on must be rebuilt for the pinned engine (`48bb8a18`).
+  add-on must be rebuilt for the pinned engine (`95be7850`).
 - CUDA add-on for Linux, a signature on the add-on index, ROCm
   ([GPU_BACKENDS.md](GPU_BACKENDS.md)).
 - tauri-specta PRs #293 and #294: when both merge, retire the fork.
 - The Nix check stays red until bun2nix reads Bun's current lockfile.
 
 ### Verified, and how
+
+- **The old 0.9.7 build is gone** (2026-11-28, uninstalled by the owner): no
+  install folder, profile folder, shortcut, uninstall, autostart or software
+  registry key, notification registration or process is left. Its temp logs and
+  a 719 MB Playwright download in `%TEMP%`, the engine probe's build output and
+  the archived fork's git remote were removed. The engine's probe harness was
+  renamed to match its script (transcribe.cpp `95be7850`, pinned).
 
 - **On the real profile and cache** (headless `--list-models` of a CPU-lane
   debug build): 17 model files moved into `models/<publisher>/<repo>/`, 16

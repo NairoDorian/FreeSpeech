@@ -7122,7 +7122,7 @@ dependencies = [
 [[package]]
 name = "transcribe-cpp"
 version = "0.4.2"
-source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#48bb8a183795311d7d09638890ca31659e9c83d2"
+source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#95be7850666e9e78687c194fe9a3bc5320b51ce4"
 dependencies = [
  "log",
  "thiserror 2.0.21",
@@ -7132,7 +7132,7 @@ dependencies = [
 [[package]]
 name = "transcribe-cpp-sys"
 version = "0.4.2"
-source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#48bb8a183795311d7d09638890ca31659e9c83d2"
+source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#95be7850666e9e78687c194fe9a3bc5320b51ce4"
 dependencies = [
  "cmake",
  "serde_json",

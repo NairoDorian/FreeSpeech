@@ -42,8 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and new Recall vaults use a new envelope magic and verifier. A vault
   written by 0.10.0 still opens. `check:identity` fails on the name
   anywhere in the tree.
-- **The engine moves to transcribe.cpp `48bb8a18`** (performance and docs;
-  no API change), and the Tauri plugins to `1069850e`.
+- **The engine moves to transcribe.cpp `95be7850`** (performance, docs and
+  the rename; no API change), and the Tauri plugins to `1069850e`.
 
 ### Fixed
 
