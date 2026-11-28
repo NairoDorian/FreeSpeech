@@ -55,11 +55,7 @@ are unreleased (CHANGELOG `[Unreleased]`).
    `archive/<archived repo>-main`, holds that repository's own line. Rename it
    (Settings → Branches) or delete it if wanted. Your local copy of it was
    deleted, since nothing in it was missing from that branch.
-4. **`build/integration/baseline-src`** in the engine checkout is a
-   September source snapshot another session kept for an October comparison
-   (93 MB, ignored by git). One doc in it has the retired name. Delete
-   `build/integration` if it is no longer needed.
-5. The five `settings_store.json.*` backups in the profile folder are old
+4. The five `settings_store.json.*` backups in the profile folder are old
    snapshots that hold the retired name once each. Delete them if they are no
    longer wanted.
 
@@ -80,6 +76,14 @@ are unreleased (CHANGELOG `[Unreleased]`).
   a 719 MB Playwright download in `%TEMP%`, the engine probe's build output and
   the archived fork's git remote were removed. The engine's probe harness was
   renamed to match its script (transcribe.cpp `95be7850`, pinned).
+- **Old builds deleted** at the owner's request (2026-11-28). In the engine
+  checkout: `build/integration` (862 MB of September–October integration
+  scratch, the source snapshot with it), six standalone CMake builds under
+  `build/` and four `build-*` trees untouched since October (about 3 GB). In
+  FreeSpeech: `prune:target` removed 1.4 GB of stale incremental caches. Kept:
+  the active `build/` tree, the `build-*` trees used this month, and
+  `build/diagnostics` (its `r2t2-reference` is the R2T2 checkpoint the engine's
+  docs point to).
 
 - **On the real profile and cache** (headless `--list-models` of a CPU-lane
   debug build): 17 model files moved into `models/<publisher>/<repo>/`, 16
