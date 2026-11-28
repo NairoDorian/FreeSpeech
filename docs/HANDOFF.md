@@ -3,78 +3,100 @@
 Rewritten at the end of every session (AGENTS.md, "Working as an agent
 here"); `bun run brief` prints it. The history is in git.
 
-## State on 2026-11-27
+## State on 2026-11-28
 
 **FreeSpeech v0.10.0 is released**
-(<https://github.com/NairoDorian/FreeSpeech/releases/tag/v0.10.0>): installers
-and signed update packages for Windows x64 and ARM64, Ubuntu 22.04 and 24.04
-(x64 and ARM64) and macOS (Apple Silicon and Intel), `latest.json`, and the
-CUDA add-on (modules for sm_75, sm_86, sm_89, sm_120, the CUDA 13.3.1 runtime
-and the index, rebuilt for engine `17a02066`, the engine the release shipped).
+(<https://github.com/NairoDorian/FreeSpeech/releases/tag/v0.10.0>), with its
+CUDA add-on (built for engine `17a02066`). `main` has moved on since: these
+are unreleased (CHANGELOG `[Unreleased]`).
 
-### Done in the last sessions
+### Done this session
 
-- The rename to FreeSpeech and the move to `NairoDorian/FreeSpeech` `main`.
-- CUDA as a per-architecture add-on (`gpu_addons.rs`, `CudaAddon.tsx`, the
-  onboarding step, `gpu-backends.yml`, [GPU_BACKENDS.md](GPU_BACKENDS.md)).
-- Every platform builds on CI (the macOS overlay without `tauri-nspanel`,
-  F21–F24 gated off macOS, GCC 12 on Ubuntu 22.04 with engine fix `9294084e`,
-  empty `APPLE_*` variables dropped, the `@rpath` audit, installers without a
-  key).
-- `TAURI_SIGNING_PRIVATE_KEY` set (2026-11-26); a release signature verified
-  against the updater key (key id `97D9DE5BD85CCABA`).
-- NodeVibeCode habits: `bun run ci:status`, `bun run brief`, this file, the
-  "Working as an agent here" rules.
+- **Models live in FreeSpeech's own folder:**
+  `<app data>/models/<publisher>/<repo>/<file>.gguf`. They are downloaded
+  straight from the pinned `resolve/<revision>` URL, never into the shared
+  Hugging Face cache. The `hf-hub` crate is gone.
+  - The first start moves the speech models an earlier version left in the
+    cache, and any catalog file at the top of the folder, into that layout.
+  - Other tools' files in the cache are not touched.
+- **The app's 0.9.7–0.10.0 working name is retired.** It is out of the code,
+  the docs, the release notes and the engine (transcribe.cpp `48bb8a18`,
+  pinned).
+  - No profile migration, no environment fallback and no portable marker for
+    it are left.
+  - Recall vaults get a new magic and verifier; old vaults still open (test
+    `a_vault_from_before_the_format_change_still_opens`).
+  - `check:identity` fails on it anywhere in the tree (`RETIRED_RE`, no
+    exemptions).
+- **The startup log no longer dumps the settings** (API keys included). The
+  debug-only history migration check says what it is.
+- **`check-transcribe-deps`:**
+  - points an edge cargo moved back at its old version when cargo accepts it;
+  - remembers a refused commit in `src-tauri/target/check-transcribe-deps-refused.json`
+    until the remote moves;
+  - keeps cargo's output unless it fails.
+
+  The no-downgrade check compares dependency edges only. The Tauri plugins
+  are at `1069850e`, with `iana-time-zone` → `windows-core 0.62.2` kept.
+
+- **The maintainer's machine:**
+  - The old local build's data folders are cleaned up. `%APPDATA%\com.pais.handy`
+    holds Handy's profile again: the old build had moved it away.
+  - The signing key files in `~/.tauri` are renamed to `freespeech.key*`.
+    The runner no longer looks for the old file name, so this rename was
+    required.
 
 ### Waiting on the owner
 
-1. **A Mac** to try the overlay: it compiles and bundles on CI but has not run
-   on a Mac; a click on it activates the app and its corner radius is not
-   applied ([KNOWN_ISSUES.md](KNOWN_ISSUES.md)). The macOS builds are ad-hoc
-   signed and not notarized (first launch: right-click → Open).
-2. **The release notes** of v0.10.0 are GitHub's generated ones; edit them on
-   the release page if wanted.
+1. **Uninstall the old local build.** A folder in `%LOCALAPPDATA%` named
+   after the retired name holds a 0.9.7 build. It has a Start-menu entry and
+   an uninstall entry under Settings → Apps. Each time it starts it recreates its profile
+   folder. It was not removed for you, because it is not something an agent
+   created.
+2. **A Mac** to try the overlay ([KNOWN_ISSUES.md](KNOWN_ISSUES.md)).
+3. **The v0.10.0 release notes on GitHub** are the generated ones and may name
+   the retired name. Edit them on the release page if wanted.
+4. The five `settings_store.json.*` backups in the profile folder are old
+   snapshots that hold the retired name once each. Delete them if they are no
+   longer wanted.
 
 ### Next
 
-- The next release: dispatch `release.yml`, check the draft (`gh release
-view`), publish. CUDA add-ons come with it; `gpu-backends.yml` with
-  `release-tag` rebuilds them for an existing tag.
-- Clicking through the CUDA add-on's own install on the page: verified by a
-  script doing what `install_package` does, not by the page itself (see
-  Traps).
+- The next release: dispatch `release.yml`, check the draft, publish. The CUDA
+  add-on must be rebuilt for the pinned engine (`48bb8a18`).
 - CUDA add-on for Linux, a signature on the add-on index, ROCm
-  ([GPU_BACKENDS.md](GPU_BACKENDS.md), "What is not done").
-- From NodeVibeCode, not taken yet: a rolling Dev pre-release from every green
-  `main`, and `cargo-deny`.
+  ([GPU_BACKENDS.md](GPU_BACKENDS.md)).
 - tauri-specta PRs #293 and #294: when both merge, retire the fork.
 - The Nix check stays red until bun2nix reads Bun's current lockfile.
 
 ### Verified, and how
 
-- The published v0.10.0 Windows x64 app, unpacked with 7-Zip in portable mode
-  on the maintainer's RTX 4070 Laptop GPU: CPU + two Vulkan devices out of the
-  box; with the release's sm_89 module and runtime placed and checked as the
-  app installs them, `CUDA add-on registered … (sm_89)`, a `kind=cuda` device,
-  and `jfk.wav` transcribed identically on CUDA (74 ms) and CPU (1,186 ms).
-- The updater in that app read the published `latest.json` and found no newer
-  version.
-- `FreeSpeech_0.10.0_x64-setup.exe.sig` verified (Ed25519 over BLAKE2b-512)
-  against `plugins.updater.pubkey`.
+- `managers::model` tests, 43, including adoption from a fake HF cache, a
+  spare cache copy, the top-level tidy (wrong size and taken place are left
+  alone) and delete leaving no empty folder.
+- Recall tests (15) with an old-format vault.
+- `bun run precommit` green; CPU-lane clippy `--all-targets` clean; the full
+  Rust suite 585 passed, 0 failed (two identity tests now allow a single
+  former name).
+- The pin step was run against the real lock: engine `02f030c8` → `db8c3c47` →
+  `48bb8a18`, each with "nothing else in the lock moved". The no-downgrade
+  check is clean.
+- The engine rename: 30 files, clang-format leaves them unchanged, pushed as
+  `48bb8a18`.
 
 ### Traps found
 
-- **CI used to build the remote's newest engine**, not the committed pin (the
-  tauri runner moved it): the installers and the CUDA modules then disagreed.
-  Fixed (`a73a173b5`); move the pin in a commit.
-- **The release build's WebView2 ignores `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`**
-  (its browser process runs only Tauri's own arguments), so the CDP recipe
-  works for dev builds only. The maintainer's Chrome may also hold a debugging
-  port (9333 seen): pick a free one and accept only `tauri://` targets.
-- **windows-latest is Visual Studio 2026**: CUDA 13.3's `cudafe++` crashes on
-  it, so CUDA jobs use `windows-2022`.
+- **A previous version looks for models in the HF cache only.** After this
+  build moves them, the installed v0.10.0 downloads them again until it
+  updates.
+- **Dropping a former identity drops its migration.** An identity removed
+  from `FORMER_IDENTITIES` stops being migrated and its env prefix stops being
+  read. That was deliberate here, because the name was only ever installed on
+  this machine.
+- `String.replace(str, str)` expands `$&`, `` $` `` and `$1` in the
+  replacement. Use a replacer function in patch scripts: one such script
+  pasted a file into itself.
 - `check:identity` scans tracked files only: stage new files before trusting a
   green gate.
-- `../transcribe-fork` holds another session's uncommitted work and moves fast
-  (six engine commits landed during one release). Never discard that work;
-  read `git log origin/main` before pinning.
+- The longer name changes markdown table widths, so run prettier after a
+  mechanical rename.
