@@ -25,6 +25,7 @@ export interface StreamBenchmarkSample {
   /** Audio seconds per compute second — the headline "keeps up with speech" number. */
   computeXrt: number;
   avgComputeMs: number;
+  /** p95 over busy feeds (>= 1 ms), falling back to overall feed_p95_ms. */
   feedP95Ms: number;
   feedMaxMs: number;
   avgFinalizeMs: number;
@@ -335,7 +336,10 @@ export function useQuantBenchmark(): QuantBenchmark {
         modelId: data.model_id,
         computeXrt: data.compute_xrt ?? 0,
         avgComputeMs: data.avg_compute_ms ?? 0,
-        feedP95Ms: data.feed_p95_ms ?? 0,
+        feedP95Ms:
+          data.busy_feed_p95_ms != null && data.busy_feed_p95_ms > 0
+            ? data.busy_feed_p95_ms
+            : (data.feed_p95_ms ?? 0),
         feedMaxMs: data.feed_max_ms ?? 0,
         avgFinalizeMs: data.avg_finalize_ms ?? 0,
         firstTextAudioMs: data.avg_first_text_audio_ms,

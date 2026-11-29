@@ -4200,33 +4200,64 @@ impl TranscriptionManager {
         let mut engine = self.create_engine_with_options(variant_id, model_path, model_options)?;
 
         // Warmup: the first transcription after a load is slow (cold caches,
-        // lazy initialization). Per the benchmark spec it is discarded — its
-        // timing is dropped on the floor below, never recorded.
-        let warmup = catch_unwind(AssertUnwindSafe(|| {
-            transcribe_with_engine(
-                &mut engine,
-                settings,
-                audio,
-                variant_id,
-                &self.model_manager,
-                None,
-            )
-        }));
-        match warmup {
-            Ok(Ok(_)) => debug!(
-                "Benchmark [{}] warmup run finished (discarded, not averaged)",
-                quant
-            ),
-            Ok(Err(e)) => warn!(
-                "Benchmark [{}] warmup run failed, continuing with the timed runs: {}",
-                quant, e
-            ),
-            Err(panic_payload) => warn!(
-                "Benchmark [{}] warmup run panicked, continuing with the timed runs: {}",
-                quant,
-                panic_payload_message(panic_payload.as_ref())
-            ),
+        // lazy initialization), and a single ~50 ms GPU pass can finish before
+        // laptop GPU clocks boost out of idle P8. Always run one discarded pass,
+        // and on GPU/Auto backends keep warming up to 500 ms or 6 passes so
+        // timed runs measure steady-state clocks.
+        let warmup_start = Instant::now();
+        let max_warmup_passes = if matches!(
+            model_options.backend,
+            transcribe_cpp::Backend::Cpu | transcribe_cpp::Backend::CpuAccel
+        ) {
+            1
+        } else {
+            6
+        };
+        let mut warmup_passes = 0usize;
+        loop {
+            warmup_passes += 1;
+            let warmup = catch_unwind(AssertUnwindSafe(|| {
+                transcribe_with_engine(
+                    &mut engine,
+                    settings,
+                    audio,
+                    variant_id,
+                    &self.model_manager,
+                    None,
+                )
+            }));
+            let ok = match warmup {
+                Ok(Ok(_)) => true,
+                Ok(Err(e)) => {
+                    warn!(
+                        "Benchmark [{}] warmup run {} failed, continuing with the timed runs: {}",
+                        quant, warmup_passes, e
+                    );
+                    false
+                }
+                Err(panic_payload) => {
+                    warn!(
+                        "Benchmark [{}] warmup run {} panicked, continuing with the timed runs: {}",
+                        quant,
+                        warmup_passes,
+                        panic_payload_message(panic_payload.as_ref())
+                    );
+                    false
+                }
+            };
+            if !ok
+                || warmup_passes >= max_warmup_passes
+                || warmup_start.elapsed() >= Duration::from_millis(500)
+            {
+                break;
+            }
         }
+        debug!(
+            "Benchmark [{}] warmup finished ({} discarded pass(es) in {:.0}ms)",
+            quant,
+            warmup_passes,
+            warmup_start.elapsed().as_secs_f64() * 1000.0
+        );
         self.emit_benchmark_progress(BenchmarkProgressEvent {
             event_type: BenchmarkProgressKind::WarmupCompleted,
             quant: Some(quant.to_string()),
@@ -4982,13 +5013,14 @@ impl TranscriptionManager {
 
         let result = Self::summarize_stream_benchmark(model_id, &runs, audio_secs, latency);
         info!(
-            "Streaming benchmark: {} replayed {:.2}s of audio at {:.2}x real-time (average of {} timed runs, warmup discarded, latency '{}', p95 feed {:.1}ms, first text {})",
+            "Streaming benchmark: {} replayed {:.2}s of audio at {:.2}x real-time (average of {} timed runs, warmup discarded, latency '{}', p95 feed {:.1}ms (busy {:.1}ms), first text {})",
             model_id,
             audio_secs,
             result.compute_xrt,
             result.runs,
             latency_label,
             result.feed_p95_ms,
+            result.busy_feed_p95_ms,
             result
                 .avg_first_text_audio_ms
                 .map(|ms| format!("{:.0}ms of audio", ms))
