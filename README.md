@@ -118,28 +118,6 @@ FreeSpeech is built as a Tauri application combining:
   - `handy-keys` / `tauri-plugin-global-shortcut`: Global keyboard shortcuts
   - `rubato`: Audio resampling
 
-## Sponsors (Upstream)
-
-<div align="center">
-  We're grateful for the support of the upstream project's sponsors:
-  <br><br>
-  <a href="https://wordcab.com">
-    <img src="sponsor-images/wordcab.png" alt="Wordcab" width="120" height="120">
-  </a>
-  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://github.com/epicenter-so/epicenter">
-    <img src="sponsor-images/epicenter.png" alt="Epicenter" width="120" height="120">
-  </a>
-  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://boltai.com?utm_source=handy">
-    <img src="sponsor-images/boltai.jpg" alt="Bolt AI" width="120" height="120">
-  </a>
-  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://cantydigital.com.au/">
-    <img src="sponsor-images/cantydigital.png" alt="Canty Digital" width="120" height="120">
-  </a>
-</div>
-
 ### Debug Mode
 
 FreeSpeech includes an advanced debug mode for development and troubleshooting. Access it by pressing:
