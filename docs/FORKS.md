@@ -36,11 +36,11 @@ that drifts the moment the branch moves.
 
 ## The forks
 
-| Fork                                     | Working copy                                                   | Remote (branch)                                                                    | How FreeSpeech consumes it                                                                                                                                                                           |
-| ---------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tauri-specta` (typed bindings)          | `C:\Users\Z\Downloads\PROJECTS\tauri-specta-v3`                | `NairoDorian/tauri-specta-v3` (`main`)                                             | `[patch.crates-io] tauri-specta`; the manifest asks for `tauri-specta = "2.0.0-rc.29"` with `default-features = false`, and the patch replaces that crate with the fork. Generates `src/bindings.ts` |
-| `tauri-plugin-macos-permissions`         | `C:\Users\Z\Downloads\PROJECTS\tauri-plugin-macos-permissions` | `NairoDorian/tauri-plugin-macos-permissions` (`master`)                            | Rust: `[patch.crates-io]` plus `tauri-plugin-macos-permissions = "2.3.0"`. npm: `tauri-plugin-macos-permissions-api`, a `git+https://…/NairoDorian/tauri-plugin-macos-permissions.git` dependency    |
-| `transcribe.cpp` (the inference runtime) | `C:\Users\Z\Downloads\PROJECTS\transcribe-fork`                | `NairoDorian/transcribe.cpp` (`main`); upstream is `handy-computer/transcribe.cpp` | `transcribe-cpp = { version = "*" }` in `[dependencies]` and the four platform tables, redirected to the fork's git `main` (with `transcribe-cpp-sys`) by `[patch.crates-io]`                        |
+| Fork                                     | Working copy                                                   | Remote (branch)                                                                    | How FreeSpeech consumes it                                                                                                                                                                               |
+| ---------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tauri-specta` (typed bindings)          | `C:\Users\Z\Downloads\PROJECTS\tauri-specta-v3`                | `NairoDorian/tauri-specta-v3` (`main`)                                             | `[patch.crates-io] tauri-specta`; the manifest asks for `tauri-specta = "2.0.0-rc.29"` with `default-features = false`, and the patch replaces that crate with the fork. Generates `src/bindings.ts`     |
+| `tauri-plugin-macos-permissions`         | `C:\Users\Z\Downloads\PROJECTS\tauri-plugin-macos-permissions` | `NairoDorian/tauri-plugin-macos-permissions` (`master`)                            | Rust: `[patch.crates-io]` plus `tauri-plugin-macos-permissions = "2.3.0"`. npm: `tauri-plugin-macos-permissions-api`, a `git+https://…/NairoDorian/tauri-plugin-macos-permissions.git` dependency        |
+| `transcribe.cpp` (the inference runtime) | `C:\Users\Z\Downloads\PROJECTS\transcribe-fork`                | `NairoDorian/transcribe.cpp` (`main`); upstream is `handy-computer/transcribe.cpp` | `transcribe-cpp = { version = "*" }` in `[dependencies]` and the four platform tables, redirected to the fork's git `main` (with `transcribe-cpp-sys` and `transcribe-cpp-types`) by `[patch.crates-io]` |
 
 The first two are the Tauri-adjacent ones; the local copies above are the
 folders to edit when their dependencies need bumping or their code needs a
@@ -72,13 +72,22 @@ three changes its README lists under "This fork":
    `default-features = false`, which FreeSpeech's manifest sets, so FreeSpeech no longer
    relies on this change. Sift does, until its manifest sets the same flag.
 
-The plan: keep the fork current, and close it once upstream has merged #293
-and #294 and published a release with them. FreeSpeech then takes `tauri-specta`
-from crates.io and drops the `[patch]`. Once a Tauri 3 release carries the
-command metadata, change 1 is optional: FreeSpeech can enable `introspection` and
-drop its 254 `#[specta::specta]` attributes. `bun run upstream:status` (weekly in
-CI, see `docs/upstream-watch.json`) reports both pull requests, the next
-tauri-specta release and whether Tauri's `v3` branch has the command metadata.
+The plan: keep the fork current, and close it once FreeSpeech can move to
+`tauri 3.0.0-alpha.7` (which carries command metadata) and published
+`tauri-specta 2.0.0-rc.30` (which admits `<3.0.0-beta` directly from crates.io,
+retiring all three fork changes and the 257 `#[specta::specta]` attributes).
+As of 2026-12-14, moving to `tauri 3.0.0-alpha.7` is blocked on Linux `gtk-sys`
+`0.18` vs `0.19`: `tauri 3.0.0-alpha.7` upgraded to `gtk ^0.19` (`gtk-sys 0.19`),
+while `tauri-plugin-dialog` on `plugins-workspace` `v3` (`1069850e`) still pins
+`rfd ^0.17` (`gtk-sys 0.18`, tracked by open PR
+`tauri-apps/plugins-workspace#3863`), and the deprecated `gtk-layer-shell 0.8.2`
+crate also pins `gtk ^0.18` (when `#3863` merges, replace `gtk-layer-shell` with
+direct C FFI to the 8 `libgtk-layer-shell.so.0` symbols in `src/overlay.rs` and
+bump `gtk` to `^0.19.0`). Meanwhile `specta = "=2.0.0-rc.28"`,
+`specta-typescript = "=0.0.15"`, and `tauri-specta = "=2.0.0-rc.29"` stay in
+`CARGO_VERSION_LOCKED` alongside the `alpha.6` Tauri set so `update-deps` does
+not pull crates.io `rc.30` against `alpha.6`. `bun run upstream:status` (weekly
+in CI, see `docs/upstream-watch.json`) tracks upstream progress.
 
 Upstream rc.27 made `ErrorHandlingMode::Throw` the default; FreeSpeech sets
 `ErrorHandlingMode::Result` explicitly in `lib.rs`, because every caller in
@@ -186,12 +195,20 @@ to link until it exits.
 
 ## Constraints that bite when bumping
 
-- **The Tauri family moves as one set, pinned with `=`.** Since 2026-11-15:
+- **The Tauri family moves as one set, pinned with `=`.** Since 2026-11-15
+  (still held here on 2026-12-14 while `tauri-apps/plugins-workspace#3863` moves
+  `tauri-plugin-dialog`'s `rfd` from `0.17` to `0.18` for `gtk-sys 0.19`):
   `tauri` and `tauri-runtime-wry` `3.0.0-alpha.6`, `tauri-runtime`
   `3.0.0-alpha.5`, and `tauri-build`, `tauri-utils`, `tauri-codegen`,
-  `tauri-macros`, `tauri-plugin` `3.0.0-alpha.4` — the newest of each — with the
-  plugins on `plugins-workspace` `v3` (`14ed4c4f`, which requires
-  `tauri >= 3.0.0-alpha.4`) and `@tauri-apps/cli` `3.0.0-alpha.6`.
+  `tauri-macros`, `tauri-plugin` `3.0.0-alpha.4` — with the plugins on
+  `plugins-workspace` `v3` (`1069850e`, which requires `tauri >= 3.0.0-alpha.4`),
+  `@tauri-apps/cli` `3.0.0-alpha.6`, and `specta = "=2.0.0-rc.28"` /
+  `specta-typescript = "=0.0.15"` / `tauri-specta = "=2.0.0-rc.29"` (the fork).
+  When `#3863` merges, move the whole Tauri family to `alpha.7` / `alpha.6` /
+  `alpha.5`, drop `gtk-layer-shell` in favor of direct `libgtk-layer-shell` C
+  FFI with `gtk ^0.19.0`, and retire `tauri-specta-v3` onto crates.io
+  `tauri-specta 2.0.0-rc.30` (removing `#[specta::specta]` and adding `?` to
+  `specta_builder.mount_events(app)?`).
   From alpha.3 until the plugins' `v3` branch moved on 2026-11-03 the core was
   held at alpha.2, for two reasons that are history now but show what a bump
   has to check:

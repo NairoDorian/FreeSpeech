@@ -327,3 +327,43 @@ suite (see the dependency commit).
   FreeSpeech, D2). An engine-side option to return CUDA errors as
   `TRANSCRIBE_ERR_BACKEND` instead of aborting would make CUDA, the first-
   choice backend, recoverable too; the app needs no change for it.
+
+## Update: 2026-12-14 (`transcribe.cpp` 0.6.0, R2T2 streaming fix, and `text.full` finalization)
+
+- **Engine 0.6.0 (`dcf35d6a`) and `transcribe-cpp-types`:** FreeSpeech now pins
+  `transcribe-cpp`, `transcribe-cpp-sys`, and the new pure-Rust
+  `transcribe-cpp-types` crate at `0.6.0` (`dcf35d6a`, ggml 1.2.0). Both
+  `src-tauri/Cargo.toml` (`[patch.crates-io]`) and
+  `scripts/check-transcribe-deps.ts` track all three packages.
+  `KNOWN_ARCHES` (`src-tauri/src/managers/model_capabilities.rs`) adds
+  `cohere_v2`, `granite_speech5_ctc`, `nemotron3_diar`, `ecapa_tdnn`, `sava`,
+  `silero_vad`, and `smart_turn`; `native_streaming_latency_kind`
+  (`src-tauri/src/managers/model.rs`) maps `nemotron-labs-unified-asr` to
+  `ParakeetBuffered`.
+- **R2T2 streaming fix (`transcribe.cpp` `dcf35d6a`):** fixed three bugs in
+  `src/arch/qwen3_asr/r2t2-stream.cpp` that caused dropped sentences and
+  mid-stream prefix divergence:
+  1. Warm-up ticks (`chunk_id < k_unfixed_chunk_num = 2`) no longer publish
+     non-empty `fixed_text` before `build_stream_prefix` begins conditioning on
+     the prefix.
+  2. `R2T2StreamState::locked_prefix_raw` enforces a monotonic committed-prefix
+     floor across ticks, trims trailing ASCII whitespace before committing, and
+     uses `decode_rollback_prefix`'s UTF-8 `U+FFFD` guard on `final_flush` as
+     well as non-final ticks.
+  3. `drain_chunks` passes `max_new_tokens = 0` (full dynamic decode budget) on
+     `final_flush` and scales non-final ticks covering `> 800 ms` of coalesced
+     audio up to 256 tokens instead of truncating at 32 tokens.
+- **App-side authoritative finalization and live display reconciliation
+  (`src-tauri/src/managers/transcription.rs`):**
+  - `StreamCmd::Finalize` now reads `final_stream_text(&text)` (`&text.full`),
+    not `text.display()`, and delivers `(&finalized_text, "")` to
+    `notify_stream_text_sink` and `DirectStreamWriter`. Because
+    `committed_text` is strictly append-only and can freeze if any re-attending
+    model revises an earlier byte while `finalize()` clears `tentative_text`,
+    reading `text.display()` dropped every sentence after that point from
+    pasted text, history, Multi-STT, and Live Mode.
+  - `StreamCmd::Feed` also wakes on `update.result_changed` and reconciles
+    `(text.committed, text.tentative)` against `text.full` via
+    `reconcile_stream_display` (splitting on the longest common UTF-8
+    char-aligned prefix when diverged) so the live overlay and direct writer
+    never show a seam glitch or drop a revised tail.
