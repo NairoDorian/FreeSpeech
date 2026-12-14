@@ -1643,14 +1643,22 @@ impl TranscriptionManager {
                                     update.audio_committed_ms,
                                     update.buffered_ms,
                                 );
-                                if update.committed_changed || update.tentative_changed {
+                                if update.committed_changed
+                                    || update.tentative_changed
+                                    || update.result_changed
+                                {
                                     let text = stream.text();
                                     perf.record_emit();
+                                    let (raw_committed, raw_tentative) = reconcile_stream_display(
+                                        &text.committed,
+                                        &text.tentative,
+                                        &text.full,
+                                    );
                                     // The script is decided once per update over
                                     // the whole text, so both halves agree.
                                     let (committed, tentative) = chinese_stream_text(
-                                        &text.committed,
-                                        &text.tentative,
+                                        raw_committed,
+                                        raw_tentative,
                                         &output_language,
                                         settings.chinese_script,
                                     );
@@ -1693,8 +1701,12 @@ impl TranscriptionManager {
                             stream.finalize().map_err(|e| e.to_string())
                         };
                         let result = match finalized {
-                            // After finalize the committed prefix holds the full
-                            // text; display() = committed + tentative is the safe read.
+                            // `text.full` is the authoritative final hypothesis
+                            // (see `transcribe.h`). `committed` is strictly
+                            // append-only and can freeze if a re-attending
+                            // model revises an earlier byte while `finalize()`
+                            // clears `tentative`; reading `text.display()`
+                            // would drop every sentence after that point.
                             Ok(update) => {
                                 perf.record_compute(finalize_start.elapsed());
                                 perf.record_update(
@@ -1704,23 +1716,25 @@ impl TranscriptionManager {
                                     update.buffered_ms,
                                 );
                                 let text = stream.text();
+                                let raw_final = final_stream_text(&text);
                                 let finalized_text = crate::chinese_script::apply_chinese_script(
-                                    &text.display(),
+                                    raw_final,
                                     &output_language,
                                     settings.chinese_script,
                                 )
-                                .unwrap_or_else(|| text.display());
-                                // After finalize the committed prefix holds the
-                                // whole text, so a sink that has been tracking
-                                // the chunk boundaries gets its last words here.
+                                .unwrap_or_else(|| raw_final.to_string());
+                                // Deliver the authoritative finalized text to
+                                // any active stream sink (Multi-STT, Live Mode)
+                                // as fully committed so no tail is lost when
+                                // `committed` diverged earlier in the stream.
                                 // Named by slot: every live stream in the
                                 // session finalizes, and a coordinator that
                                 // watches more than one has to be able to tell
                                 // which of them just delivered its tail.
                                 self.notify_stream_text_sink(
                                     slot,
-                                    &text.committed,
-                                    &text.tentative,
+                                    &finalized_text,
+                                    "",
                                     update.audio_committed_ms,
                                     update.input_received_ms,
                                 );
@@ -3270,6 +3284,41 @@ fn with_model_detected_language(
         }
         (evidence, _) => evidence,
     }
+}
+
+/// Reconcile a live stream update's `(committed, tentative)` against the
+/// engine's authoritative `full` hypothesis.
+///
+/// On the normal path `full` starts with `committed` and the pair passes
+/// through untouched. If a re-attending model ever revises an earlier byte so
+/// append-only `committed` diverges from `full`, split `full` at the longest
+/// common UTF-8 char-aligned prefix with `committed` so the overlay and direct
+/// writer always display the complete `full` text without a seam glitch or
+/// dropped tail.
+fn reconcile_stream_display<'a>(
+    committed: &'a str,
+    tentative: &'a str,
+    full: &'a str,
+) -> (&'a str, &'a str) {
+    if full.starts_with(committed) {
+        return (committed, tentative);
+    }
+    let common_bytes: usize = committed
+        .chars()
+        .zip(full.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+    (&full[..common_bytes], &full[common_bytes..])
+}
+
+/// Authoritative finalized text of a completed stream.
+///
+/// `StreamText::full` always carries the engine's complete final transcript,
+/// whereas `StreamText::committed` is strictly append-only and can remain
+/// frozen at an earlier divergence point after `finalize()` clears `tentative`.
+fn final_stream_text(text: &transcribe_cpp::StreamText) -> &str {
+    &text.full
 }
 
 /// A live update's two halves in the chosen Chinese script, borrowed as they
@@ -6986,5 +7035,55 @@ mod tests {
             .insert(q4.to_string(), 80);
         assert_eq!(get_effective_r2t2_chunk_ms(&settings, q4), 80);
         assert_eq!(get_effective_r2t2_chunk_ms(&settings, q8), 160);
+    }
+
+    #[test]
+    fn reconcile_stream_display_preserves_normal_prefix() {
+        let full = "Hello world, this is live.";
+        let (committed, tentative) =
+            reconcile_stream_display("Hello world,", " this is live.", full);
+        assert_eq!(committed, "Hello world,");
+        assert_eq!(tentative, " this is live.");
+        assert_eq!(format!("{committed}{tentative}"), full);
+    }
+
+    #[test]
+    fn reconcile_stream_display_recovers_from_diverged_committed_utf8_and_cjk() {
+        // ASCII divergence (e.g. punctuation/casing refined mid-stream)
+        let ascii_full = "Hello, world! Second sentence here.";
+        let (c, t) = reconcile_stream_display("Hello world", " Second sentence here.", ascii_full);
+        assert_eq!(c, "Hello");
+        assert_eq!(t, ", world! Second sentence here.");
+        assert_eq!(format!("{c}{t}"), ascii_full);
+
+        // French accented UTF-8 boundary (multi-byte char differs after shared prefix)
+        let fr_full = "L'accident a été causé par un incendie.";
+        let (c, t) = reconcile_stream_display("L'accident a ete", " cause", fr_full);
+        assert_eq!(c, "L'accident a ");
+        assert_eq!(t, "été causé par un incendie.");
+        assert_eq!(format!("{c}{t}"), fr_full);
+
+        // CJK multi-byte UTF-8 boundary
+        let cjk_full = "今天天气真好，我们去公园散步吧。";
+        let (c, t) = reconcile_stream_display("今天天气不错", "我们去", cjk_full);
+        assert_eq!(c, "今天天气");
+        assert_eq!(t, "真好，我们去公园散步吧。");
+        assert_eq!(format!("{c}{t}"), cjk_full);
+    }
+
+    #[test]
+    fn final_stream_text_returns_full_when_committed_froze_and_tentative_cleared() {
+        let text = transcribe_cpp::StreamText {
+            committed: "First sentence.".to_string(),
+            tentative: String::new(),
+            full: "First sentence revised. Second sentence. Third sentence.".to_string(),
+        };
+        // `display()` would drop the second and third sentences because
+        // `committed` froze on divergence and `finalize()` cleared `tentative`.
+        assert_eq!(text.display(), "First sentence.");
+        assert_eq!(
+            final_stream_text(&text),
+            "First sentence revised. Second sentence. Third sentence."
+        );
     }
 }
