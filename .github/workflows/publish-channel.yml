@@ -1,0 +1,143 @@
+name: "Publish Rolling Channel"
+
+# Reusable workflow that promotes the latest signed `latest-dev` release into a
+# slower rolling lane (`latest-nightly` or `latest-weekly`) without rebuilding
+# identical commits across 7 runners.
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: "Rolling channel to promote (nightly or weekly)"
+        required: true
+        type: string
+      force:
+        description: "Publish even if the target channel already matches latest-dev"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  promote:
+    name: "Promote latest-dev to latest-${{ inputs.channel }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Check whether latest-dev is newer than latest-${{ inputs.channel }}
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: latest-${{ inputs.channel }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          bun -e '
+            import { appendFileSync } from "node:fs";
+            import { extractShaFromVersion } from "./scripts/release/manifest-lib";
+
+            const repo = process.env.GITHUB_REPOSITORY!;
+            const targetTag = process.env.TARGET_TAG!;
+            const force = process.env.FORCE === "true";
+
+            async function fetchManifest(tag: string): Promise<{ version: string } | null> {
+              const res = await fetch(`https://github.com/${repo}/releases/download/${tag}/latest.json`);
+              if (!res.ok) return null;
+              return (await res.json()) as { version: string };
+            }
+
+            const devManifest = await fetchManifest("latest-dev");
+            if (!devManifest) {
+              console.log("No latest-dev release published yet; skipping promotion.");
+              appendFileSync(process.env.GITHUB_OUTPUT!, "should_publish=false\n");
+              process.exit(0);
+            }
+
+            const devSha = extractShaFromVersion(devManifest.version);
+            if (!devSha) {
+              console.error(`latest-dev manifest version "${devManifest.version}" has no commit SHA`);
+              process.exit(1);
+            }
+
+            const targetManifest = await fetchManifest(targetTag);
+            const targetSha = targetManifest ? extractShaFromVersion(targetManifest.version) : null;
+
+            if (!force && targetSha && targetSha === devSha) {
+              console.log(`${targetTag} is already at ${devSha}; nothing to promote.`);
+              appendFileSync(process.env.GITHUB_OUTPUT!, "should_publish=false\n");
+              process.exit(0);
+            }
+
+            const countMatch = devManifest.version.match(/-\w+\.(\d+)/);
+            const commitCount = countMatch ? countMatch[1] : "0";
+            console.log(`Promoting latest-dev (${devSha}, count=${commitCount}) -> ${targetTag}`);
+            appendFileSync(
+              process.env.GITHUB_OUTPUT!,
+              `should_publish=true\ndev_sha=${devSha}\ncommit_count=${commitCount}\n`,
+            );
+          '
+
+      - name: Download signed assets from latest-dev
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p ./dev-assets
+          gh release download latest-dev --repo "$GITHUB_REPOSITORY" --dir ./dev-assets
+          rm -f ./dev-assets/latest.json ./dev-assets/SHA256SUMS.txt
+
+      - name: Rebuild channel latest.json and SHA256SUMS.txt
+        if: steps.check.outputs.should_publish == 'true'
+        run: |
+          set -euo pipefail
+          FULL_SHA="$(git rev-parse "${{ steps.check.outputs.dev_sha }}" 2>/dev/null || echo "${{ steps.check.outputs.dev_sha }}")"
+          echo "FULL_SHA=$FULL_SHA" >> "$GITHUB_ENV"
+          bun scripts/release/build-updater-manifest.ts \
+            --input-dir ./dev-assets \
+            --out-dir ./release-assets \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "latest-${{ inputs.channel }}" \
+            --channel "${{ inputs.channel }}" \
+            --sha "$FULL_SHA" \
+            --commit-count "${{ steps.check.outputs.commit_count }}"
+
+      - name: Attest build provenance
+        if: steps.check.outputs.should_publish == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: ./release-assets/*
+
+      - name: Publish rolling latest-${{ inputs.channel }} release
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bun scripts/release/publish-rolling-release.ts \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "latest-${{ inputs.channel }}" \
+            --sha "$FULL_SHA" \
+            --assets-dir ./release-assets
+
+      - name: Verify published release
+        if: steps.check.outputs.should_publish == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bun scripts/release/verify-published.ts \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "latest-${{ inputs.channel }}" \
+            --expected-sha "$FULL_SHA" \
+            --verify-attestations

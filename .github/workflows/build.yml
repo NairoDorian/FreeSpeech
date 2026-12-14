@@ -47,9 +47,14 @@ on:
         required: false
         type: boolean
         default: false
+      channel:
+        required: false
+        type: string
+        default: "local"
 
 jobs:
   build:
+    timeout-minutes: 90
     permissions:
       contents: write
     runs-on: ${{ inputs.platform }}
@@ -482,6 +487,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ env.APPLE_SIGNING == 'true' && env.CERT_ID || '-' }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign-binaries && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign-binaries && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          FREESPEECH_RELEASE_CHANNEL: ${{ inputs.channel }}
           # Without a key the tauri runner builds the installers and skips the
           # updater artifacts; a release must not, so it fails instead.
           FREESPEECH_REQUIRE_UPDATER_SIGNATURE: ${{ inputs.release-id && '1' || '' }}
@@ -578,6 +584,8 @@ jobs:
           path: |
             src-tauri/target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/dmg/*.dmg
             src-tauri/target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/macos/*.app
+            src-tauri/target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/macos/*.app.tar.gz
+            src-tauri/target/${{ inputs.target }}/${{ steps.build-profile.outputs.profile }}/bundle/macos/*.app.tar.gz.sig
           retention-days: 30
 
       - name: Audit Linux package runtime contents
@@ -754,8 +762,11 @@ jobs:
           name: ${{ inputs.asset-prefix }}-${{ inputs.platform }}-${{ inputs.target }}
           path: |
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/deb/*.deb
+            src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/deb/*.deb.sig
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage
+            src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/appimage/*.AppImage.sig
             src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/rpm/*.rpm
+            src-tauri/target/${{ steps.build-profile.outputs.profile }}/bundle/rpm/*.rpm.sig
           retention-days: 30
 
       # Run on Windows releases too; upload-artifacts only controls retention.
@@ -868,5 +879,7 @@ jobs:
           name: ${{ inputs.asset-prefix }}-${{ inputs.target }}
           path: |
             src-tauri/target/${{ inputs.target != '' && inputs.target != 'x86_64-pc-windows-msvc' && format('{0}/{1}', inputs.target, steps.build-profile.outputs.profile) || steps.build-profile.outputs.profile }}/bundle/msi/*.msi
+            src-tauri/target/${{ inputs.target != '' && inputs.target != 'x86_64-pc-windows-msvc' && format('{0}/{1}', inputs.target, steps.build-profile.outputs.profile) || steps.build-profile.outputs.profile }}/bundle/msi/*.msi.sig
             src-tauri/target/${{ inputs.target != '' && inputs.target != 'x86_64-pc-windows-msvc' && format('{0}/{1}', inputs.target, steps.build-profile.outputs.profile) || steps.build-profile.outputs.profile }}/bundle/nsis/*.exe
+            src-tauri/target/${{ inputs.target != '' && inputs.target != 'x86_64-pc-windows-msvc' && format('{0}/{1}', inputs.target, steps.build-profile.outputs.profile) || steps.build-profile.outputs.profile }}/bundle/nsis/*.exe.sig
           retention-days: 30

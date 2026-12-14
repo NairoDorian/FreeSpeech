@@ -39,6 +39,8 @@
     "meta:sync": "bun scripts/app-meta.ts",
     "meta:check": "bun scripts/app-meta.ts --check",
     "meta:set": "bun scripts/app-meta.ts --set",
+    "release:check": "bun scripts/release.ts check",
+    "release:prepare": "bun scripts/release.ts prepare",
     "meta:bump": "bun scripts/app-meta.ts --bump",
     "icons:generate": "bun scripts/gen-icons.ts",
     "prune:target": "bun scripts/prune-target.ts",

@@ -1,0 +1,28 @@
+name: "Channel: Weekly"
+
+on:
+  schedule:
+    - cron: "30 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Republish even if latest-weekly already matches latest-dev"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: channel-weekly
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/publish-channel.yml
+    with:
+      channel: "weekly"
+      force: ${{ inputs.force || false }}
+    secrets: inherit

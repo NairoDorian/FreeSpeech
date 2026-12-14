@@ -1,25 +1,74 @@
 name: "Release"
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the release automatically after verification (leave false for draft review)"
+        required: false
+        type: boolean
+        default: false
+      skip_ci_check:
+        description: "Skip checking that CI checks passed on HEAD"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   create-release:
     permissions:
       contents: write
+      actions: read
     runs-on: ubuntu-latest
     outputs:
       release-id: ${{ steps.create-release.outputs.result }}
       version: ${{ steps.get-version.outputs.version }}
+      notes-present: ${{ steps.get-version.outputs.notes-present }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - name: Get version from tauri.conf.json
+      - name: Get version and validate release preconditions
         id: get-version
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           VERSION=$(grep -o '"version": "[^"]*"' src-tauri/tauri.conf.json | cut -d'"' -f4)
           echo "Application version from tauri.conf.json: $VERSION"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: version '$VERSION' must be strict numeric X.Y.Z for OS installers" >&2
+            exit 1
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
+            echo "ERROR: tag v${VERSION} already exists on origin; bump version first (bun run release:prepare)" >&2
+            exit 1
+          fi
+
+          if [ "${{ inputs.skip_ci_check }}" != "true" ]; then
+            echo "Checking CI status for $GITHUB_SHA..."
+            FAILED=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs" \
+              --jq '[.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | select(.name != "nix build check") | .name] | join(", ")')
+            if [ -n "$FAILED" ]; then
+              echo "ERROR: failing CI checks on $GITHUB_SHA: $FAILED (pass skip_ci_check=true to override)" >&2
+              exit 1
+            fi
+          fi
+
+          NOTES_FILE="src/content/release-notes/${VERSION}.md"
+          if [ -f "$NOTES_FILE" ]; then
+            echo "notes-present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "notes-present=false" >> "$GITHUB_OUTPUT"
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Create Draft Release
@@ -27,16 +76,24 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
+            const fs = require("node:fs");
+            const version = "${{ steps.get-version.outputs.version }}";
+            const notesPath = `src/content/release-notes/${version}.md`;
+            const hasNotes = fs.existsSync(notesPath);
+            const body = hasNotes ? fs.readFileSync(notesPath, "utf8").trim() : undefined;
+
             const { data } = await github.rest.repos.createRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              tag_name: `v${{ steps.get-version.outputs.version }}`,
-              name: `v${{ steps.get-version.outputs.version }}`,
+              tag_name: `v${version}`,
+              target_commitish: context.sha,
+              name: `v${version}`,
+              body,
               draft: true,
               prerelease: false,
-              generate_release_notes: true
-            })
-            return data.id
+              generate_release_notes: !hasNotes,
+            });
+            return data.id;
 
   publish-tauri:
     permissions:
@@ -73,6 +130,7 @@ jobs:
       platform: ${{ matrix.platform }}
       target: ${{ matrix.target }}
       build-args: ${{ matrix.args }}
+      channel: "stable"
       sign-binaries: true
       asset-prefix: "freespeech"
       upload-artifacts: false
@@ -92,3 +150,155 @@ jobs:
     uses: ./.github/workflows/gpu-backends.yml
     with:
       release-tag: v${{ needs.create-release.outputs.version }}
+    secrets: inherit
+
+  finalize-release:
+    name: "Checksum, attest, and verify release"
+    needs: [create-release, publish-tauri, cuda-addons]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Download draft release assets, enrich latest.json, and generate SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release-id }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p ./draft-assets
+          bun -e '
+            import { createHash } from "node:crypto";
+            import { existsSync, readFileSync, writeFileSync } from "node:fs";
+            import { join } from "node:path";
+            import { formatSha256Sums } from "./scripts/release/manifest-lib";
+
+            const token = process.env.GH_TOKEN!;
+            const repo = process.env.GITHUB_REPOSITORY!;
+            const releaseId = process.env.RELEASE_ID!;
+            const version = process.env.VERSION!;
+            const headers = {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+            };
+
+            const relRes = await fetch(`https://api.github.com/repos/${repo}/releases/${releaseId}`, { headers });
+            if (!relRes.ok) throw new Error(`Failed to fetch draft release (${relRes.status})`);
+            const rel = (await relRes.json()) as {
+              upload_url: string;
+              assets: Array<{ id: number; name: string; url: string }>;
+            };
+
+            const dir = "./draft-assets";
+            const checksumEntries: Array<{ filename: string; sha256: string }> = [];
+
+            for (const asset of rel.assets) {
+              if (asset.name === "SHA256SUMS.txt") continue;
+              const dl = await fetch(asset.url, {
+                headers: { Authorization: `Bearer ${token}`, Accept: "application/octet-stream" },
+                redirect: "follow",
+              });
+              if (!dl.ok) throw new Error(`Failed to download ${asset.name} (${dl.status})`);
+              const buf = Buffer.from(await dl.arrayBuffer());
+              writeFileSync(join(dir, asset.name), buf);
+            }
+
+            // Inject shipped release notes into latest.json so the in-app updater dialog shows them.
+            const notesPath = `src/content/release-notes/${version}.md`;
+            const manifestPath = join(dir, "latest.json");
+            if (existsSync(manifestPath) && existsSync(notesPath)) {
+              const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
+              const notes = readFileSync(notesPath, "utf8").trim();
+              if (notes) {
+                manifest.notes = notes;
+                writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+                const oldAsset = rel.assets.find((a) => a.name === "latest.json");
+                if (oldAsset) {
+                  await fetch(`https://api.github.com/repos/${repo}/releases/assets/${oldAsset.id}`, {
+                    method: "DELETE",
+                    headers,
+                  });
+                }
+                const uploadBase = rel.upload_url.replace(/\{.*$/, "");
+                const up = await fetch(`${uploadBase}?name=latest.json`, {
+                  method: "POST",
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    Accept: "application/vnd.github+json",
+                    "Content-Type": "application/json",
+                  },
+                  body: readFileSync(manifestPath),
+                });
+                if (!up.ok) throw new Error(`Failed to re-upload latest.json (${up.status})`);
+              }
+            }
+
+            for (const asset of rel.assets) {
+              if (asset.name === "SHA256SUMS.txt") continue;
+              const p = join(dir, asset.name);
+              if (!existsSync(p)) continue;
+              const sha256 = createHash("sha256").update(readFileSync(p)).digest("hex");
+              checksumEntries.push({ filename: asset.name, sha256 });
+            }
+
+            const sumsPath = join(dir, "SHA256SUMS.txt");
+            writeFileSync(sumsPath, formatSha256Sums(checksumEntries), "utf8");
+
+            const oldSums = rel.assets.find((a) => a.name === "SHA256SUMS.txt");
+            if (oldSums) {
+              await fetch(`https://api.github.com/repos/${repo}/releases/assets/${oldSums.id}`, {
+                method: "DELETE",
+                headers,
+              });
+            }
+            const uploadBase = rel.upload_url.replace(/\{.*$/, "");
+            const upSums = await fetch(`${uploadBase}?name=SHA256SUMS.txt`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/vnd.github+json",
+                "Content-Type": "text/plain; charset=utf-8",
+              },
+              body: readFileSync(sumsPath),
+            });
+            if (!upSums.ok) throw new Error(`Failed to upload SHA256SUMS.txt (${upSums.status})`);
+            console.log(`Uploaded SHA256SUMS.txt (${checksumEntries.length} assets)`);
+          '
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: ./draft-assets/*
+
+      - name: Publish release (when publish=true)
+        if: ${{ inputs.publish }}
+        uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: Number("${{ needs.create-release.outputs.release-id }}"),
+              draft: false,
+            });
+
+      - name: Verify published stable release
+        if: ${{ inputs.publish }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bun scripts/release/verify-published.ts \
+            --repo "$GITHUB_REPOSITORY" \
+            --tag "v${{ needs.create-release.outputs.version }}" \
+            --verify-attestations
