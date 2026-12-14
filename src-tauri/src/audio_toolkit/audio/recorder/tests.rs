@@ -644,3 +644,50 @@ fn a_second_of_exact_zeros_is_a_silent_input_and_one_sample_is_not() {
     processor.process_raw_chunk(&[0.0; 16_000], ChunkDisposition::Capture);
     assert!(silent.load(Ordering::Relaxed));
 }
+
+#[test]
+fn names_wasapi_codes_in_hex_or_decimal() {
+    assert_eq!(
+        super::describe_audio_error("Failed to build input stream: 0x8889000A"),
+        "Failed to build input stream: 0x8889000A: another application has exclusive use of the device (AUDCLNT_E_DEVICE_IN_USE)"
+    );
+    assert!(
+        super::describe_audio_error("stream failed (os error -2147023728)")
+            .ends_with("(ERROR_NOT_FOUND)")
+    );
+    assert_eq!(
+        super::describe_audio_error("Device not available"),
+        "Device not available"
+    );
+}
+
+#[test]
+fn device_in_use_opens_with_an_actionable_message() {
+    let message = super::normalize_capture_open_error(
+        "Failed to build input stream: Device in use. (0x8889000A)".to_string(),
+    );
+    assert!(message.starts_with("Another application has exclusive control"));
+    assert!(!super::is_device_in_use_error(
+        "Failed to build input stream: 0x88890004"
+    ));
+}
+
+#[test]
+fn build_with_rdp_headroom_falls_back_to_default() {
+    let mut attempts = Vec::new();
+    let result: Result<&str, &str> = super::build_with_rdp_headroom(48_000, |buf| {
+        attempts.push(buf);
+        match buf {
+            cpal::BufferSize::Fixed(_) => Err("0x80070057"),
+            cpal::BufferSize::Default => Ok("default-stream"),
+        }
+    });
+    assert_eq!(result, Ok("default-stream"));
+    #[cfg(target_os = "windows")]
+    assert_eq!(
+        attempts,
+        vec![cpal::BufferSize::Fixed(24_000), cpal::BufferSize::Default]
+    );
+    #[cfg(not(target_os = "windows"))]
+    assert_eq!(attempts, vec![cpal::BufferSize::Default]);
+}

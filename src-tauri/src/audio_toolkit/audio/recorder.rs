@@ -95,6 +95,8 @@ const AUDIO_RING_SECONDS: usize = 2;
 const CONSUMER_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_DRAIN_CHUNK: Duration = Duration::from_millis(50);
 const PAUSE_ACK_TIMEOUT: Duration = Duration::from_secs(2);
+/// Bluetooth headsets can take several seconds to switch profiles and open a stream.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Atomics shared by the callback and consumer; audio uses a wait-free SPSC ring.
 /// The callback must remain allocation-, lock-, logging-, and blocking-free.
@@ -105,6 +107,8 @@ struct CaptureTransportState {
     /// remain silent until the consumer clears the request.
     pause_acknowledged: AtomicBool,
     overrun_samples: AtomicU64,
+    /// First error cpal reported for this stream, logged once by the consumer.
+    stream_error_detail: Mutex<Option<String>>,
 }
 
 /// How 16 kHz mono frames should be filtered for one recording session.
@@ -610,7 +614,20 @@ impl AudioRecorder {
                     }
 
                     let build_started = Instant::now();
-                    let (stream, sample_consumer) = match config.sample_format() {
+                    if !matches!(
+                        config.sample_format(),
+                        cpal::SampleFormat::U8
+                            | cpal::SampleFormat::I8
+                            | cpal::SampleFormat::I16
+                            | cpal::SampleFormat::I32
+                            | cpal::SampleFormat::F32
+                    ) {
+                        return Err(format!(
+                            "Unsupported sample format: {:?}",
+                            config.sample_format()
+                        ));
+                    }
+                    let build = |buffer_size: cpal::BufferSize| match config.sample_format() {
                         cpal::SampleFormat::U8 => AudioRecorder::build_stream::<u8>(
                             &thread_device,
                             &config,
@@ -618,6 +635,7 @@ impl AudioRecorder {
                             usable_channel,
                             Arc::clone(&transport),
                             Arc::clone(&stream_error),
+                            buffer_size,
                         ),
                         cpal::SampleFormat::I8 => AudioRecorder::build_stream::<i8>(
                             &thread_device,
@@ -626,6 +644,7 @@ impl AudioRecorder {
                             usable_channel,
                             Arc::clone(&transport),
                             Arc::clone(&stream_error),
+                            buffer_size,
                         ),
                         cpal::SampleFormat::I16 => AudioRecorder::build_stream::<i16>(
                             &thread_device,
@@ -634,6 +653,7 @@ impl AudioRecorder {
                             usable_channel,
                             Arc::clone(&transport),
                             Arc::clone(&stream_error),
+                            buffer_size,
                         ),
                         cpal::SampleFormat::I32 => AudioRecorder::build_stream::<i32>(
                             &thread_device,
@@ -642,6 +662,7 @@ impl AudioRecorder {
                             usable_channel,
                             Arc::clone(&transport),
                             Arc::clone(&stream_error),
+                            buffer_size,
                         ),
                         cpal::SampleFormat::F32 => AudioRecorder::build_stream::<f32>(
                             &thread_device,
@@ -650,18 +671,24 @@ impl AudioRecorder {
                             usable_channel,
                             Arc::clone(&transport),
                             Arc::clone(&stream_error),
+                            buffer_size,
                         ),
-                        sample_format => {
-                            return Err(format!("Unsupported sample format: {sample_format:?}"));
-                        }
-                    }
-                    .map_err(|e| format!("Failed to build input stream: {e}"))?;
+                        _ => unreachable!("sample format validated above"),
+                    };
+                    let (stream, sample_consumer) = build_with_rdp_headroom(sample_rate, build)
+                        .map_err(|e| {
+                            normalize_capture_open_error(format!(
+                                "Failed to build input stream: {e}"
+                            ))
+                        })?;
                     let build_elapsed = build_started.elapsed();
 
                     let play_started = Instant::now();
-                    stream
-                        .play()
-                        .map_err(|e| format!("Failed to start microphone stream: {e}"))?;
+                    stream.play().map_err(|e| {
+                        normalize_capture_open_error(format!(
+                            "Failed to start microphone stream: {e}"
+                        ))
+                    })?;
                     log::debug!(
                         "mic worker init: fetch_config={:?} (cached={}) build_stream={:?} play={:?}",
                         config_elapsed,
@@ -715,7 +742,7 @@ impl AudioRecorder {
             }
         });
 
-        match init_rx.recv() {
+        match init_rx.recv_timeout(OPEN_TIMEOUT) {
             Ok(Ok(())) => {
                 self.device = Some(device);
                 self.cmd_tx = Some(cmd_tx);
@@ -731,11 +758,24 @@ impl AudioRecorder {
                 };
                 Err(Box::new(Error::new(kind, error_message)))
             }
-            Err(recv_error) => {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                log::error!(
+                    "Timed out after {}s waiting for microphone stream to open",
+                    OPEN_TIMEOUT.as_secs()
+                );
+                Err(Box::new(Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "Timed out after {}s waiting for microphone to open",
+                        OPEN_TIMEOUT.as_secs()
+                    ),
+                )))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = worker.join();
-                Err(Box::new(Error::other(format!(
-                    "Failed to initialize microphone worker: {recv_error}"
-                ))))
+                Err(Box::new(Error::other(
+                    "Failed to initialize microphone worker: channel disconnected",
+                )))
             }
         }
     }
@@ -814,6 +854,7 @@ impl AudioRecorder {
         selected_channel: Option<usize>,
         transport: Arc<CaptureTransportState>,
         stream_error: Arc<AtomicBool>,
+        buffer_size: cpal::BufferSize,
     ) -> Result<(cpal::Stream, Consumer<f32>), cpal::Error>
     where
         T: Sample + SizedSample + Copy + Send + 'static,
@@ -837,8 +878,11 @@ impl AudioRecorder {
             chunk.commit_all();
         }
 
+        let error_transport = Arc::clone(&transport);
+        let mut stream_config: cpal::StreamConfig = (*config).into();
+        stream_config.buffer_size = buffer_size;
         let stream = device.build_input_stream(
-            (*config).into(),
+            stream_config,
             move |data: &[T], _: &_| {
                 AudioRecorder::write_input_to_ring(
                     data,
@@ -848,9 +892,15 @@ impl AudioRecorder {
                     &transport,
                 );
             },
-            move |_err| {
-                // Error callbacks may share the platform audio thread. Defer
-                // logging and recovery to the consumer/manager path.
+            move |err| {
+                // Error callbacks may share the platform audio thread. Never
+                // block here: capture only the first error when uncontended and
+                // defer logging and recovery to the consumer/manager path.
+                if let Ok(mut detail) = error_transport.stream_error_detail.try_lock()
+                    && detail.is_none()
+                {
+                    *detail = Some(describe_audio_error(&err.to_string()));
+                }
                 stream_error.store(true, Ordering::Release);
             },
             None,
@@ -989,6 +1039,98 @@ fn acknowledge_pause_after_write(transport: &CaptureTransportState) {
     if transport.pause_requested.load(Ordering::Acquire) {
         transport.pause_acknowledged.store(true, Ordering::Release);
     }
+}
+
+/// Builds a microphone stream with a 500 ms WASAPI capture buffer on Windows
+/// (prevents Remote Desktop audio overruns) and falls back to the default
+/// buffer when a device rejects the fixed size (e.g. `E_INVALIDARG`, upstream
+/// #2613 / AIVORelay `3619105c`).
+#[cfg(target_os = "windows")]
+fn build_with_rdp_headroom<S, E: std::fmt::Display>(
+    sample_rate: u32,
+    mut build: impl FnMut(cpal::BufferSize) -> Result<S, E>,
+) -> Result<S, E> {
+    match build(cpal::BufferSize::Fixed(sample_rate / 2)) {
+        Ok(stream) => Ok(stream),
+        Err(error) => {
+            log::warn!(
+                "WASAPI rejected the 500 ms capture buffer ({error}); using the default buffer"
+            );
+            build(cpal::BufferSize::Default)
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn build_with_rdp_headroom<S, E: std::fmt::Display>(
+    _sample_rate: u32,
+    mut build: impl FnMut(cpal::BufferSize) -> Result<S, E>,
+) -> Result<S, E> {
+    build(cpal::BufferSize::Default)
+}
+
+/// WASAPI codes whose system text is missing or localized: (HRESULT, name, meaning).
+const WASAPI_ERRORS: &[(u32, &str, &str)] = &[
+    (
+        0x8889_0004,
+        "AUDCLNT_E_DEVICE_INVALIDATED",
+        "the device was removed or disabled",
+    ),
+    (
+        0x8889_000A,
+        "AUDCLNT_E_DEVICE_IN_USE",
+        "another application has exclusive use of the device",
+    ),
+    (
+        0x8889_0010,
+        "AUDCLNT_E_SERVICE_NOT_RUNNING",
+        "the Windows Audio service is not running",
+    ),
+    (
+        0x8889_0026,
+        "AUDCLNT_E_RESOURCES_INVALIDATED",
+        "the stream's resources were invalidated",
+    ),
+    (
+        0x8007_0490,
+        "ERROR_NOT_FOUND",
+        "the audio endpoint is gone (the Windows Audio service restarted?)",
+    ),
+    (
+        0x8007_0057,
+        "E_INVALIDARG",
+        "the device rejected the stream parameters",
+    ),
+];
+
+/// Finds a known WASAPI HRESULT, written as hex or as cpal's decimal "os error".
+fn wasapi_error(message: &str) -> Option<(u32, &'static str, &'static str)> {
+    let normalized = message.to_lowercase();
+    WASAPI_ERRORS.iter().copied().find(|(code, _, _)| {
+        normalized.contains(&format!("0x{code:08x}"))
+            || normalized.contains(&format!("os error {}", *code as i32))
+    })
+}
+
+fn is_device_in_use_error(message: &str) -> bool {
+    wasapi_error(message).is_some_and(|(code, _, _)| code == 0x8889_000A)
+}
+
+/// Names a known WASAPI code in an audio error so logs explain it in English.
+fn describe_audio_error(message: &str) -> String {
+    match wasapi_error(message) {
+        Some((_, name, meaning)) if !message.contains(name) => {
+            format!("{message}: {meaning} ({name})")
+        }
+        _ => message.to_string(),
+    }
+}
+
+fn normalize_capture_open_error(error_message: String) -> String {
+    if is_device_in_use_error(&error_message) {
+        return "Another application has exclusive control of the microphone. Close it, or turn off \"Allow applications to take exclusive control of this device\" in the microphone's Windows Sound properties, then try again.".to_string();
+    }
+    describe_audio_error(&error_message)
 }
 
 pub fn is_microphone_access_denied(error_message: &str) -> bool {
@@ -1735,9 +1877,15 @@ fn run_consumer(
         }
 
         if stream_error.load(Ordering::Acquire) && !stream_error_logged {
+            let detail = transport
+                .stream_error_detail
+                .lock()
+                .ok()
+                .and_then(|detail| detail.clone())
+                .unwrap_or_else(|| "no details".to_string());
             log::error!(
                 "Microphone backend reported a stream error; the stream is rebuilt when the next \
-                 recording starts"
+                 recording starts: {detail}"
             );
             stream_error_logged = true;
         }
