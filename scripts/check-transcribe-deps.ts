@@ -129,7 +129,7 @@ const TRACKED_GIT_DEPS: GitDep[] = [
     name: "transcribe-cpp",
     repoUrl: "https://github.com/NairoDorian/transcribe.cpp",
     branch: "main",
-    packages: ["transcribe-cpp", "transcribe-cpp-sys"],
+    packages: ["transcribe-cpp", "transcribe-cpp-sys", "transcribe-cpp-types"],
   },
   {
     name: "tauri plugins-workspace",

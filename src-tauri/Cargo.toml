@@ -30,7 +30,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # `@tauri-apps/cli` in package.json is the same release as `tauri` for the same
 # reason: it validates `tauri.conf.json` before cargo runs.
 #
-# Current set (2026-11-15, the newest published): `tauri` / `tauri-runtime-wry`
+# Current set (2026-11-15, held at alpha.6 while plugins-workspace#3863 moves
+# tauri-plugin-dialog/rfd to gtk-sys 0.19): `tauri` / `tauri-runtime-wry`
 # alpha.6, `tauri-runtime` alpha.5, `tauri-build` / `tauri-codegen` /
 # `tauri-utils` / `tauri-macros` / `tauri-plugin` alpha.4. The `v3` plugins
 # branch requires `tauri >= 3.0.0-alpha.4`, so plugins and core agree again
@@ -41,7 +42,7 @@ tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 # Pulled by tauri-build; pinned here for the same reason (it is what carries the
 # config schema tauri-build validates against).
 tauri-codegen = "=3.0.0-alpha.4"
-serde_json = "^1.0.154"
+serde_json = "^1.0.157"
 
 [dependencies]
 once_cell = "1.21.4"
@@ -90,12 +91,12 @@ tauri-plugin-clipboard-manager = { git = "https://github.com/tauri-apps/plugins-
 tauri-plugin-process = { git = "https://github.com/tauri-apps/plugins-workspace", branch = "v3" }
 rusqlite_migration = "^2.9.0"
 tauri-plugin-fs = { git = "https://github.com/tauri-apps/plugins-workspace", branch = "v3" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "^1.0.154"
+serde = { version = "^1.0.230", features = ["derive"] }
+serde_json = "^1.0.157"
 cpal = "^0.18.2"
 rtrb = "^0.4.1"
 anyhow = "^1.0.105"
-rubato = "^5.1.0"
+rubato = "^5.1.1"
 hound = "3.5.1"
 # Decodes MP3 / M4A / FLAC / OGG / multi-channel WAV for the "Transcribe Files"
 # page. Same crate + features rodio already pulls in, so no new transitive deps.
@@ -108,13 +109,13 @@ symphonia-adapter-libopus = "^0.3.0"
 log = "^0.4.35"
 # process: the transcription hook (transcription_hook.rs); io-util and time
 # are what it uses beside it, named so it does not lean on another crate's.
-tokio = { version = "^1.54.1", features = ["process", "io-util", "time"] }
+tokio = { version = "^1.54.2", features = ["process", "io-util", "time"] }
 # In-app llama.cpp server manager: release archives are unpacked with the
 # pure-Rust zip crate (no PowerShell / tar shell-outs).
-zip = { version = "^9.8.2", default-features = false, features = ["deflate"] }
+zip = { version = "^9.9.0", default-features = false, features = ["deflate"] }
 # Status-bar meters: one sampler thread, CPU + RAM from sysinfo, GPU from NVML
 # when the NVIDIA driver library is present (loaded at runtime, optional).
-sysinfo = { version = "^0.40.4", default-features = false, features = ["system"] }
+sysinfo = { version = "^0.40.5", default-features = false, features = ["system"] }
 nvml-wrapper = "0.13"
 enigo = "0.6.1"
 rodio = { git = "https://github.com/RustAudio/rodio" }
@@ -130,29 +131,31 @@ regex = "^1.13.2"
 # ISO 639-1 codes in model metadata to whatlang's 639-3 codes.
 whatlang = "^0.18.0"
 isolang = "^2.4.0"
-chrono = "0.4.45"
+chrono = "^0.4.46"
 rusqlite = { version = "^0.43.0", features = ["bundled"] }
-sha2 = "^0.11.2"
+sha2 = "^0.11.3"
 # Every model (Whisper family, Parakeet, Moonshine, Canary, … as GGUF) runs
 # through transcribe-cpp (ggml, native backends). Per-platform backend features
 # are added in the target tables below.
 transcribe-cpp = { version = "*", default-features = false }
-handy-keys = "^0.3.5"
+handy-keys = "^0.3.6"
 ferrous-opencc = "0.4.0"
 clap = { version = "^4.6.10", features = ["derive"] }
-specta = "2.0.0-rc.28"
-specta-typescript = "0.0.15"
+specta = "=2.0.0-rc.28"
+specta-typescript = "=0.0.15"
 # No default features: upstream's default `v2` feature pins `tauri = "2"`, which a
 # Tauri 3 graph cannot resolve (both majors declare `links = "Tauri"`). The fork
 # has `default = []`; this keeps the app correct on upstream too (docs/FORKS.md).
-tauri-specta = { version = "2.0.0-rc.29", default-features = false, features = ["derive", "typescript"] }
+# Pinned with `=` alongside `tauri = "=3.0.0-alpha.6"`: published `rc.30` needs
+# `tauri::ipc::CommandMetadata` from `tauri 3.0.0-alpha.7`.
+tauri-specta = { version = "=2.0.0-rc.29", default-features = false, features = ["derive", "typescript"] }
 tauri-plugin-macos-permissions = "2.3.0"
 tauri-plugin-dialog = { git = "https://github.com/tauri-apps/plugins-workspace", branch = "v3" }
 tokio-util = "^0.7.20"
 dirs = "^7.0.0"
 chacha20poly1305 = "0.11.0"
 argon2 = "0.6.0"
-rand = "^0.10.4"
+rand = "^0.10.5"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "^0.4.6"
@@ -220,7 +223,7 @@ transcribe-cpp = { version = "*", default-features = false }
 # and calls MSVC's __emit, which clang lacks; presuming NEON instead trips a
 # libopus CMake bug (celt_inner_prod_neon left undeclared). Plain C, as
 # upstream builds it (2696c49, 1472087): decoding Opus files is cheap.
-opusic-sys = { version = "^0.7.7", features = ["no-simd"] }
+opusic-sys = { version = "^0.7.9", features = ["no-simd"] }
 
 # The engine per macOS arch (upstream 7bfb2e2). Apple Silicon links the Metal
 # build. Intel Macs are CPU-only: ggml-metal compiles its embedded shader
@@ -279,12 +282,13 @@ tauri-specta = { git = "https://github.com/NairoDorian/tauri-specta-v3" }
 tauri-plugin-macos-permissions = { git = "https://github.com/NairoDorian/tauri-plugin-macos-permissions" }
 transcribe-cpp = { git = "https://github.com/NairoDorian/transcribe.cpp", branch = "main" }
 transcribe-cpp-sys = { git = "https://github.com/NairoDorian/transcribe.cpp", branch = "main" }
+transcribe-cpp-types = { git = "https://github.com/NairoDorian/transcribe.cpp", branch = "main" }
 
 [dev-dependencies]
 tempfile = "3.27.0"
 # Test-only tokio features for the local socket servers exercising the
 # resumable HTTP downloader; normal builds keep the leaner feature set.
-tokio = { version = "^1.54.1", features = ["macros", "net", "io-util", "sync", "time", "rt-multi-thread"] }
+tokio = { version = "^1.54.2", features = ["macros", "net", "io-util", "sync", "time", "rt-multi-thread"] }
 
 [profile.release]
 lto = "thin"

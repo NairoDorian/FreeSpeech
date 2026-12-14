@@ -21,9 +21,12 @@
 // although nothing that stayed moved back. Anything that stayed and did move
 // back is an edge, and the edge check reports it.
 //
-// A bun.lock is checked at the first level, the newest version of each
-// package. Versions that are not semver (a git commit, a workspace) are not
-// compared, so moving a git pin forward never counts as a downgrade.
+// A bun.lock is checked per `packages` entry key (its install-tree path, e.g.
+// `@emnapi/core` or `@rolldown/binding-wasm32-wasi/@emnapi/core`) for the same
+// reason: when a parent upgrades and drops a nested sub-tree that carried a
+// newer copy, an untouched top-level entry is not a downgrade. Versions that
+// are not semver (a git commit, a workspace) are not compared, so moving a git
+// pin forward never counts as a downgrade.
 //
 // Used by the pre-commit gate (`scripts/check-no-downgrade.ts`: HEAD against
 // the working tree) and by `scripts/check-transcribe-deps.ts` (the lock before
@@ -194,24 +197,26 @@ export function restoreCargoEdges(
   return out;
 }
 
-/** bun.lock is JSON with trailing commas; its packages map name → [spec, …]. */
-function bunNewest(lock: string): Map<string, string> {
+/** bun.lock is JSON with trailing commas; its packages map install-key → [spec, …]. */
+function bunPackages(lock: string): Map<string, string> {
   const parsed = JSON.parse(lock.replace(/,(\s*[}\]])/g, "$1")) as {
     packages?: Record<string, unknown>;
   };
-  const specs: [string, string][] = [];
-  for (const entry of Object.values(parsed.packages ?? {})) {
+  const versions = new Map<string, string>();
+  for (const [key, entry] of Object.entries(parsed.packages ?? {})) {
     const spec: unknown = Array.isArray(entry) ? entry[0] : undefined;
     if (typeof spec !== "string") continue;
     // `name@version`, `@scope/name@version`: the version follows the last `@`.
     const at = spec.lastIndexOf("@");
-    if (at > 0) specs.push([spec.slice(0, at), spec.slice(at + 1)]);
+    if (at <= 0) continue;
+    const version = spec.slice(at + 1);
+    if (SEMVER.test(version)) versions.set(key, version);
   }
-  return newestByName(specs);
+  return versions;
 }
 
 export function bunLockDowngrades(before: string, after: string): Downgrade[] {
-  return lowered(bunNewest(before), bunNewest(after));
+  return lowered(bunPackages(before), bunPackages(after));
 }
 
 export function formatDowngrades(found: readonly Downgrade[]): string {

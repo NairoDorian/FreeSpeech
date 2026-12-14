@@ -77,7 +77,7 @@ pub fn native_streaming_latency_kind(hint: &str) -> Option<NativeStreamingLatenc
     let hint = hint.to_ascii_lowercase();
     if hint.contains("confucius4-r2t2") {
         Some(NativeStreamingLatencyKind::R2T2ChunkMs)
-    } else if hint.contains("parakeet-unified") {
+    } else if hint.contains("parakeet-unified") || hint.contains("nemotron-labs-unified-asr") {
         Some(NativeStreamingLatencyKind::ParakeetBuffered)
     } else if hint.contains("nemotron-3.5-asr-streaming") {
         Some(NativeStreamingLatencyKind::Nemotron35CacheAware)
@@ -3617,6 +3617,16 @@ mod tests {
         assert!(
             !models.contains_key("someone/llama-7b/llama-q8.gguf"),
             "non-ASR gguf must be ignored"
+        );
+    }
+
+    #[test]
+    fn nemotron_labs_unified_asr_maps_to_parakeet_buffered() {
+        assert_eq!(
+            native_streaming_latency_kind(
+                "handy-computer/nemotron-labs-unified-asr-0.6b-gguf/nemotron-labs-unified-asr-0.6b-Q8_0.gguf"
+            ),
+            Some(NativeStreamingLatencyKind::ParakeetBuffered)
         );
     }
 }

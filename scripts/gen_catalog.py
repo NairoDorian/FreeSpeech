@@ -56,9 +56,16 @@ CURATION = {
     "Fun-ASR-MLT-Nano-2512":           {"rank": 10, "desc": "A tiny multilingual model"},
     # description-only (unranked, not recommended) — carried over from the legacy .bin entry
     "Breeze-ASR-25":                   {"desc": "Optimized for Taiwanese Mandarin. Code-switching support."},
-    # Sortformer emits speaker segments only; this catalog is for models
-    # that produce transcription text.
+    # Non-ASR auxiliary models (diarization, language ID, VAD, turn detection):
+    # this catalog is for models that produce transcription text.
     "diar_streaming_sortformer_4spk-v2.1": {"hidden": True},
+    "Nemotron-3-Diarization":              {"hidden": True},
+    "lang-id-voxlingua107-ecapa":          {"hidden": True},
+    "sava":                                {"hidden": True},
+    "silero-vad-v6.2":                     {"hidden": True},
+    "smart-turn-v3.2":                     {"hidden": True},
+    # Duplicate of the authored `Nairod785/parakeet-ultra-gguf` entry below.
+    "parakeet-ultra":                      {"hidden": True},
 }
 # temporary capability corrections pending a card re-push (remove once cards fixed)
 OVERRIDES = {

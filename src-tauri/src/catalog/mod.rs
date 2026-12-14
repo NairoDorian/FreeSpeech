@@ -243,11 +243,23 @@ mod tests {
 
     #[test]
     fn pure_diarization_models_are_not_downloadable() {
+        const NON_ASR_ARCHES: &[&str] = &[
+            "sortformer",
+            "nemotron3_diar",
+            "silero_vad",
+            "smart_turn",
+            "ecapa_tdnn",
+            "sava",
+        ];
         assert!(
-            CATALOG
-                .iter()
-                .all(|model| model.caps.architecture.as_deref() != Some("sortformer")),
-            "Sortformer produces speaker segments, not transcription text"
+            CATALOG.iter().all(|model| {
+                model
+                    .caps
+                    .architecture
+                    .as_deref()
+                    .is_none_or(|arch| !NON_ASR_ARCHES.contains(&arch))
+            }),
+            "Non-ASR auxiliary models (diarization, VAD, turn detection, language ID) must stay hidden from the transcription catalog"
         );
     }
 

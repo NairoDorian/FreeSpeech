@@ -142,6 +142,8 @@ const CARGO_STABLE_ONLY: ReadonlySet<string> = new Set(["libc"]);
  * moves the family itself — a new alpha is a reviewed change, not a refresh.
  */
 const CARGO_VERSION_LOCKED: ReadonlySet<string> = new Set([
+  "specta",
+  "specta-typescript",
   "tauri",
   "tauri-build",
   "tauri-codegen",
@@ -149,6 +151,7 @@ const CARGO_VERSION_LOCKED: ReadonlySet<string> = new Set([
   "tauri-plugin",
   "tauri-runtime",
   "tauri-runtime-wry",
+  "tauri-specta",
   "tauri-utils",
 ]);
 
@@ -205,6 +208,13 @@ const CARGO_MAJOR_LOCKED: ReadonlyMap<string, string> = new Map([
       "real published version, ~38 minors of breaking changes away from the " +
       "one the webview stack links, and a compile failure rather than a silent " +
       "one only because the cast stops resolving.",
+  ],
+  [
+    "windows",
+    "Must stay on 0.62 alongside `tauri-runtime-wry`, `webview2-com 0.39` and " +
+      "`windows-core 0.62`. Unheld, --prerelease jumps to `0.101.0` (~39 minors " +
+      "of breaking Win32 API changes and a second `windows-core` instance in " +
+      "the Windows COM graph).",
   ],
 ]);
 

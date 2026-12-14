@@ -35,6 +35,7 @@ pub const KNOWN_ARCHES: &[&str] = &[
     "voxtral_realtime",
     "cohere",
     "cohere_asr",
+    "cohere_v2",
     "canary",
     "canary_qwen",
     "moonshine",
@@ -45,10 +46,16 @@ pub const KNOWN_ARCHES: &[&str] = &[
     "granite_speech",
     "granite_nar",
     "granite_speech_nar",
+    "granite_speech5_ctc",
     "funasr_nano",
     "medasr",
     "moss",
     "sortformer",
+    "nemotron3_diar",
+    "ecapa_tdnn",
+    "sava",
+    "silero_vad",
+    "smart_turn",
 ];
 
 // GGUF metadata keys transcribe-cpp writes for ASR models.
