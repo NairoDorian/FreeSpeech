@@ -386,3 +386,26 @@ suite (see the dependency commit).
     `reconcile_stream_display` (splitting on the longest common UTF-8
     char-aligned prefix when diverged) so the live overlay and direct writer
     never show a seam glitch or drop a revised tail.
+
+## Update: 2026-12-14 (`transcribe.cpp` `48f4fd70`: Earshot 2.0.0 VAD, frontend & Parakeet CPU perf, CUDA pool-trim lock)
+
+- **Engine pin updated (`c5d6ebe0` → `48f4fd70`):**
+  - **Earshot 2.0.0 default VAD (`5515d09c`):** `transcribe.cpp` now ships
+    Earshot 2.0.0 (`Version::V2`, 0 Q15 LSB diff vs upstream Rust, 0.946 vs
+    0.923 F1, 1.45×–1.74× faster streaming & batch) behind the unchanged
+    `transcribe_vad_*`, `transcribe_vad_gate_*`, and
+    `transcribe_vad_score_frames` C ABI. `TRANSCRIBE_EARSHOT_VERSION=1` selects
+    the bundled Earshot 1.2.2 network for A/B comparison. FreeSpeech needs no
+    API changes and immediately uses Earshot 2.0.0 for capture gating and
+    history re-analysis.
+  - **Mel & Kaldi-Fbank frontends (`33b4f56e`):** precomputed `RealFftPow2`,
+    fused single-pass pow2 mel + AVX2/NEON filterbank dot, radix-5 non-pow2
+    `n_fft=400` DFT, and SIMD/threaded `KaldiFbank` (1.5×–3.4× faster mel).
+  - **Parakeet TDT & streaming RNN-T CPU decoder (`dc9ca65b`):** packed
+    `g_Wxh` + fused `ggml_custom_4d` LSTM cell, hoisted `pred_proj`, 1-node
+    `JointGraph`/`JointGraphBatch`, adaptive streaming RNN-T joint batching +
+    cross-chunk predictor state cache, and cutoff-pruned `token_confidence`.
+  - **CUDA pool-trim safety (`2041d6fc`):** `ggml_backend_cuda_trim_pools` now
+    waits on `ggml_cuda_lock` / `ggml_cuda_lock_counter == 0` before
+    synchronizing and unmapping VMM pools (ported from `audio.cpp#1598`),
+    preventing Multi-STT CUDA graph capture races.
