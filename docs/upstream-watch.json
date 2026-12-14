@@ -8,8 +8,8 @@
     "remote": "aivorelay",
     "url": "https://github.com/MaxITService/AIVORelay.git",
     "branch": "main",
-    "reviewed": "0778a78aa71ec954f0a9bd16c218b50d714115ba",
-    "reviewedOn": "2026-10-02"
+    "reviewed": "3ec9e481e6cfc4ccb0f24a88e722e8b328bcda92",
+    "reviewedOn": "2026-12-14"
   },
   "watch": {
     "pulls": [

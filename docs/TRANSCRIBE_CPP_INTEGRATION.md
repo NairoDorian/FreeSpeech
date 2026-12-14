@@ -328,11 +328,11 @@ suite (see the dependency commit).
   `TRANSCRIBE_ERR_BACKEND` instead of aborting would make CUDA, the first-
   choice backend, recoverable too; the app needs no change for it.
 
-## Update: 2026-12-14 (`transcribe.cpp` 0.6.0, R2T2 streaming fix, and `text.full` finalization)
+## Update: 2026-12-14 (`transcribe.cpp` 0.6.0, R2T2 streaming fix, `audio.cpp` ports, and `text.full` finalization)
 
-- **Engine 0.6.0 (`dcf35d6a`) and `transcribe-cpp-types`:** FreeSpeech now pins
+- **Engine 0.6.0 (`c5d6ebe0`) and `transcribe-cpp-types`:** FreeSpeech now pins
   `transcribe-cpp`, `transcribe-cpp-sys`, and the new pure-Rust
-  `transcribe-cpp-types` crate at `0.6.0` (`dcf35d6a`, ggml 1.2.0). Both
+  `transcribe-cpp-types` crate at `0.6.0` (`c5d6ebe0`, ggml 1.2.0). Both
   `src-tauri/Cargo.toml` (`[patch.crates-io]`) and
   `scripts/check-transcribe-deps.ts` track all three packages.
   `KNOWN_ARCHES` (`src-tauri/src/managers/model_capabilities.rs`) adds
@@ -340,6 +340,25 @@ suite (see the dependency commit).
   `silero_vad`, and `smart_turn`; `native_streaming_latency_kind`
   (`src-tauri/src/managers/model.rs`) maps `nemotron-labs-unified-asr` to
   `ParakeetBuffered`.
+- **`audio.cpp` ports in the engine (`transcribe.cpp` `309734eb`, deps `c5d6ebe0`):**
+  - `patches/ggml/0105-vulkan-uma-prefer-host-cached.patch`: on UMA Vulkan
+    devices, prefer `eDeviceLocal | eHostVisible | eHostCoherent | eHostCached`
+    first so ggml 1.2.0's `ggml_vk_buffer_host_read_direct` takes the zero-copy
+    cached path instead of staging copies (`audio.cpp #1616`).
+  - `src/arch/cohere_v2/{align.h,align.cpp,model.cpp}`: parallelized host CTC
+    `log_softmax_stats` normalization across `s->n_threads` (`audio.cpp #1654`),
+    cutting host word-timestamp cost with bit-identical output.
+  - Bumped engine Rust (`serde* 1.0.230`, `cc 1.14.0`, `find-msvc-tools 1.18`)
+    and TypeScript (`koffi 3.5.0`, `@types/node 26.6.12`, `typescript`
+    `7.2.0-dev.20261214.1`) dependencies.
+- **RNNoise & VAD verification:** confirmed FreeSpeech already runs both in
+  `transcribe.cpp` — `src-tauri/src/audio_toolkit/audio/denoise.rs` uses
+  `transcribe_cpp::Denoiser` (no `nnnoiseless` crate),
+  `src-tauri/src/audio_toolkit/vad/{gate,mod}.rs` uses `transcribe_cpp::VadGate`
+  and `score_frames` (no Rust `earshot` crate), and `transcription.rs` sets
+  `enable_vad: false` in all 3 engine stream/run configs so VAD runs once in
+  capture. Engine embeds Earshot 1.2.2; `audio.cpp`'s Earshot 2.0.0 (`#1519`)
+  is tracked as a dedicated future follow-up.
 - **R2T2 streaming fix (`transcribe.cpp` `dcf35d6a`):** fixed three bugs in
   `src/arch/qwen3_asr/r2t2-stream.cpp` that caused dropped sentences and
   mid-stream prefix divergence:
