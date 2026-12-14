@@ -19,10 +19,10 @@
     "postProcessing": "पोस्ट प्रोसेस",
     "history": "इतिहास",
     "recall": "Recall",
+    "statistics": "Statistics",
     "debug": "डिबग",
     "about": "के बारे में",
     "multiStt": "Multi STT",
-    "statistics": "Statistics",
     "fileTranscription": "Transcribe Files",
     "liveMode": "Live Mode",
     "liveFft": "Live FFT",
@@ -349,12 +349,12 @@
       "rescan": {
         "tooltip": "{{app}} के बाहर, मॉडल फ़ोल्डर या Hugging Face कैश में जोड़े गए मॉडल के लिए फिर से स्कैन करें"
       },
-      "noModelsMatch": "इस फ़िल्टर से मेल खाने वाला कोई मॉडल नहीं है.",
       "openFolder": "Open Models Folder",
       "openPluginsFolder": "Open Architecture Plugins Folder",
       "openPluginsFolderEmpty": "Open the architecture plugins folder (transcribe-arch-*.dll)",
       "openPluginsFolderLoaded_one": "Open the architecture plugins folder ({{count}} external plugin loaded)",
-      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)"
+      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)",
+      "noModelsMatch": "इस फ़िल्टर से मेल खाने वाला कोई मॉडल नहीं है."
     },
     "sound": {
       "title": "आवाज़",
@@ -396,6 +396,10 @@
       "experimentalToggle": {
         "label": "प्रायोगिक सुविधाएं",
         "description": "ऐसी प्रायोगिक सुविधाएं चालू करें जो अभी बन रही हैं."
+      },
+      "saveRawAudio": {
+        "label": "Save Raw Uncompressed Audio",
+        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
       },
       "lazyStreamClose": {
         "label": "ट्रांसक्रिप्शन के बीच माइक खुला रखें",
@@ -493,15 +497,15 @@
           "clipboardCtrlShiftV": "क्लिपबोर्ड (Ctrl+Shift+V)",
           "clipboardShiftInsert": "क्लिपबोर्ड (Shift+Insert)",
           "direct": "डायरेक्ट",
+          "directStreaming": "Direct Streaming",
           "none": "कोई नहीं",
-          "externalScript": "बाहरी स्क्रिप्ट",
-          "directStreaming": "Direct Streaming"
+          "externalScript": "बाहरी स्क्रिप्ट"
         },
-        "externalScriptPlaceholder": "/path/to/your/script.sh",
         "directStreamingSpeed": {
           "label": "Direct Streaming Speed",
           "description": "Speed at which characters are typed directly into the active application (in characters per second)."
-        }
+        },
+        "externalScriptPlaceholder": "/path/to/your/script.sh"
       },
       "typingTool": {
         "title": "टाइपिंग टूल",
@@ -578,6 +582,14 @@
         "title": "वॉइस एक्टिविटी डिटेक्शन",
         "description": "रिकॉर्डिंग से बिना आवाज़ वाले हिस्से हटाएं. स्ट्रीमिंग वाले मॉडल लंबी VAD टेल इस्तेमाल करते हैं; VAD बंद करने पर कच्चा ऑडियो रिकॉर्ड होता है."
       },
+      "speechStats": {
+        "title": "Speech Stats in Overlay",
+        "description": "Show live speech statistics in the recording overlay: whether you are speaking or paused, a timer that counts only while you are actually talking, and your running average words per minute. Words per minute needs a streaming-capable model, since it is measured from the live transcription.",
+        "pauseHold": {
+          "label": "Pause Tolerance",
+          "description": "How long silence must last before the speech timer stops counting. Shorter gaps are treated as part of the same sentence, so the timer does not stall between words."
+        }
+      },
       "fillerWordRemoval": {
         "title": "फिलर शब्द हटाएं",
         "description": "ट्रांसक्रिप्शन से आम हिचकिचाहट वाले शब्द हटाता है। उन्हें बनाए रखने के लिए इसे बंद करें।"
@@ -592,18 +604,6 @@
         "unitDescription": "Seconds or minutes for the timeout value.",
         "seconds": "Seconds",
         "minutes": "Minutes"
-      },
-      "saveRawAudio": {
-        "label": "Save Raw Uncompressed Audio",
-        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
-      },
-      "speechStats": {
-        "title": "Speech Stats in Overlay",
-        "description": "Show live speech statistics in the recording overlay: whether you are speaking or paused, a timer that counts only while you are actually talking, and your running average words per minute. Words per minute needs a streaming-capable model, since it is measured from the live transcription.",
-        "pauseHold": {
-          "label": "Pause Tolerance",
-          "description": "How long silence must last before the speech timer stops counting. Shorter gaps are treated as part of the same sentence, so the timer does not stall between words."
-        }
       },
       "vadSensitivity": {
         "label": "VAD Threshold",
@@ -708,6 +708,13 @@
     "history": {
       "title": "इतिहास",
       "openFolder": "रिकॉर्डिंग फ़ोल्डर खोलें",
+      "deleteRecordings": "Delete Recordings",
+      "deleteRecordingsConfirmTitle": "Delete All Recordings",
+      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
+      "deleteRecordingsConfirmButton": "Delete Everything",
+      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
+      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
+      "deleting": "Deleting...",
       "loading": "इतिहास लोड हो रहा है...",
       "empty": "अभी तक कोई ट्रांसक्रिप्शन नहीं है. अपना इतिहास बनाने के लिए रिकॉर्डिंग शुरू करें!",
       "copyToClipboard": "ट्रांसक्रिप्शन क्लिपबोर्ड पर कॉपी करें",
@@ -723,13 +730,6 @@
       "retranscribeSuccess": "Transcription updated",
       "transcribing": "ट्रांसक्राइब हो रहा है...",
       "transcriptionFailed": "ट्रांसक्रिप्शन नहीं हो सका. आप रीट्राई आइकन से फिर से ट्रांसक्राइब कर सकते हैं.",
-      "deleteRecordings": "Delete Recordings",
-      "deleteRecordingsConfirmTitle": "Delete All Recordings",
-      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
-      "deleteRecordingsConfirmButton": "Delete Everything",
-      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
-      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
-      "deleting": "Deleting...",
       "searchPlaceholder": "Search history...",
       "filterAll": "All",
       "filterSaved": "Saved",
@@ -776,204 +776,6 @@
         "model": "Transcribed in {{language}}, as the model detected it",
         "detected": "Transcribed in {{language}}, picked by the language detector from the languages you speak",
         "fallback": "Transcribed in {{language}} as a fallback: your choice did not fit this model, or the language could not be detected"
-      }
-    },
-    "debug": {
-      "title": "डिबग",
-      "logDirectory": {
-        "title": "लॉग फ़ोल्डर",
-        "description": "वह जगह जहां लॉग फ़ाइलें सेव होती हैं"
-      },
-      "liveLogs": {
-        "title": "लाइव लॉग",
-        "description": "लॉग फ़ाइल खोले बिना समस्याओं का पता लगाने के लिए, ऐप्लिकेशन लॉग रीयल टाइम में स्ट्रीम करें. केवल वही लॉग दिखते हैं जो यह पैनल खुला होने के दौरान बनते हैं; यह ऊपर दी गई लॉग लेवल सेटिंग के हिसाब से काम करता है.",
-        "live": "लाइव",
-        "paused": "रोका गया",
-        "pause": "रोकें",
-        "resume": "फिर से शुरू करें",
-        "copied": "कॉपी हो गया",
-        "lineCount": "{{count}} लाइनें",
-        "empty": "लॉग का इंतज़ार है… ऐप से लॉग आते ही एंट्री यहां दिखेंगी.",
-        "noFilterMatch": "No lines match this tag.",
-        "allTags": "ALL"
-      },
-      "updateChecks": {
-        "label": "अपडेट जांचें",
-        "description": "{{app}} के नए वर्शन की अपने आप जांच करें",
-        "lockedDescription": "सिस्टम कॉन्फ़िगरेशन द्वारा अक्षम ({{envVar}})"
-      },
-      "whatsNewPreview": {
-        "title": "'नया क्या है' की झलक देखें",
-        "description": "बंडल की गई सबसे नई रिलीज़ नोट को 'देखा गया' मार्क किए बिना खोलें",
-        "button": "झलक देखें",
-        "noNotes": "बंडल की गई कोई रिलीज़ नोट नहीं मिली",
-        "error": "रिलीज़ नोट की झलक नहीं दिखाई जा सकी"
-      },
-      "onboardingPreview": {
-        "gpuButton": "GPU",
-        "title": "शुरुआती सेटअप की झलक",
-        "description": "अनुमतियों, मॉडल या पूर्णता स्थिति को बदले बिना शुरुआती सेटअप स्क्रीन की झलक देखें",
-        "permissionsButton": "अनुमतियाँ",
-        "modelsButton": "मॉडल चयन",
-        "exitButton": "झलक से बाहर निकलें",
-        "languagesButton": "Languages"
-      },
-      "soundTheme": {
-        "label": "साउंड थीम",
-        "description": "रिकॉर्डिंग शुरू और बंद होने के फ़ीडबैक के लिए कोई साउंड थीम चुनें",
-        "options": {
-          "marimba": "Marimba",
-          "pop": "Pop",
-          "custom": "Custom"
-        },
-        "preview": "Preview sound theme (plays start then stop)"
-      },
-      "wordCorrectionThreshold": {
-        "title": "शब्द सुधार की सीमा",
-        "description": "कस्टम शब्द सुधार की संवेदनशीलता"
-      },
-      "historyLimit": {
-        "title": "इतिहास की सीमा",
-        "description": "ज़्यादा से ज़्यादा कितनी इतिहास एंट्री रखी जाएं",
-        "entries": "एंट्री"
-      },
-      "recordingRetention": {
-        "title": "रिकॉर्डिंग अपने आप हटाएं",
-        "description": "जगह बचाने के लिए पुरानी रिकॉर्डिंग अपने आप हटाएं",
-        "never": "कभी नहीं",
-        "preserveLimit": "सबसे नई {{count}} रखें",
-        "days3": "3 दिन बाद",
-        "weeks2": "2 हफ़्ते बाद",
-        "months3": "3 महीने बाद",
-        "placeholder": "कितने समय तक रखें, यह चुनें..."
-      },
-      "alwaysOnMicrophone": {
-        "label": "हमेशा चालू माइक्रोफ़ोन",
-        "description": "तेज़ी से काम करने के लिए माइक्रोफ़ोन चालू रखें"
-      },
-      "clamshellMicrophone": {
-        "title": "क्लैमशेल माइक्रोफ़ोन",
-        "description": "लैपटॉप का ढक्कन बंद होने पर इस्तेमाल होने वाला माइक्रोफ़ोन"
-      },
-      "postProcessingToggle": {
-        "label": "पोस्ट प्रोसेसिंग",
-        "description": "ट्रांसक्रिप्शन के बाद AI की मदद से टेक्स्ट सुधारने की सुविधा चालू करें"
-      },
-      "muteWhileRecording": {
-        "label": "रिकॉर्डिंग के दौरान म्यूट करें",
-        "description": "रिकॉर्डिंग के दौरान सिस्टम ऑडियो म्यूट करें"
-      },
-      "appendTrailingSpace": {
-        "label": "आखिर में स्पेस जोड़ें",
-        "description": "पेस्ट किए गए ट्रांसक्रिप्शन के बाद एक स्पेस जोड़ें"
-      },
-      "keyboardImplementation": {
-        "title": "कीबोर्ड बैकएंड",
-        "description": "कीबोर्ड शॉर्टकट का बैकएंड चुनें.",
-        "bindingsReset": "कीबोर्ड शॉर्टकट संगत नहीं थे, इसलिए उन्हें डिफ़ॉल्ट पर रीसेट कर दिया गया"
-      },
-      "pasteDelay": {
-        "title": "पेस्ट में देरी (पहले)",
-        "description": "टेक्स्ट कॉपी होने के बाद और पेस्ट कीस्ट्रोक भेजने से पहले की देरी (मिलीसेकंड में). अगर कुछ भी पेस्ट न हो रहा हो, तो इसे बढ़ाएं."
-      },
-      "pasteDelayAfter": {
-        "title": "पेस्ट में देरी (बाद में)",
-        "description": "पेस्ट कीस्ट्रोक के बाद और आपका पिछला क्लिपबोर्ड वापस लाने से पहले की देरी (मिलीसेकंड में). अगर ट्रांसक्रिप्शन की जगह आपके क्लिपबोर्ड का पुराना कॉन्टेंट पेस्ट हो रहा हो, तो इसे बढ़ाएं."
-      },
-      "holdThreshold": {
-        "title": "दबाए रखने की सीमा",
-        "description": "केवल स्वचालित मोड में: शॉर्टकट को कितनी देर (मिलीसेकंड में) दबाए रखना होगा ताकि उसे टैप के बजाय दबाए रखना माना जाए। यदि थोड़ी देर दबाए रखने के बाद भी रिकॉर्डिंग चलती रह जाती है तो इसे कम करें; यदि जानबूझकर किए गए टैप को दबाए रखना मान लिया जाता है तो इसे बढ़ाएँ।"
-      },
-      "reliablePaste": {
-        "title": "भरोसेमंद पेस्ट (Beta)",
-        "description": "क्लिपबोर्ड को तय देरी के बाद नहीं, बल्कि टारगेट ऐप असल में ट्रांसक्रिप्शन पढ़ लेने के बाद ही वापस लाएं. यह सिस्टम पर लोड होने के दौरान पुराना क्लिपबोर्ड कॉन्टेंट पेस्ट होने की समस्या ठीक करने के लिए है. इसके लिए क्लिपबोर्ड वाला पेस्ट तरीका ज़रूरी है; सिर्फ़ macOS और Windows पर."
-      },
-      "recordingBuffer": {
-        "title": "अतिरिक्त रिकॉर्डिंग बफ़र",
-        "description": "बटन छोड़ने के बाद भी रिकॉर्डिंग जारी रखने का अतिरिक्त समय (मिलीसेकंड में), ताकि आखिरी हिस्से का ऑडियो कैप्चर हो सके. 0 = कोई अतिरिक्त बफ़र नहीं."
-      },
-      "keyboardDiagnostic": {
-        "title": "कीबोर्ड डायग्नोस्टिक",
-        "description": "जाँचता है कि कीबोर्ड इवेंट {{app}} तक पहुँच रहे हैं या नहीं. सिर्फ़ इवेंट की गिनती रिकॉर्ड होती है — कभी नहीं कि आपने कौन-सी कुंजियाँ दबाईं.",
-        "run": "10 सेकंड का डायग्नोस्टिक चलाएँ",
-        "running": "सुन रहे हैं… अपना शॉर्टकट कुछ बार दबाएँ (जैसे Option+Space)",
-        "secureInputLabel": "Secure Input",
-        "enabled": "चालू",
-        "disabled": "बंद",
-        "holder": "{{name}} (pid {{pid}}) ने रोका हुआ है",
-        "holderUnknown": "कोई दिखने वाला ऐप नहीं",
-        "keyDown": "कुंजी दबाई",
-        "keyUp": "कुंजी छोड़ी",
-        "flagsChanged": "मॉडिफ़ायर",
-        "mouse": "माउस",
-        "verdictBlocked": "Secure Input कुंजी इवेंट ब्लॉक कर रहा है — जब तक यह हल नहीं होता, सामान्य कुंजी वाले शॉर्टकट काम नहीं कर सकते.",
-        "verdictSuspicious": "मॉडिफ़ायर इवेंट आए, लेकिन कोई कुंजी इवेंट नहीं — Secure Input के बंद दिखने के बावजूद कुछ कुंजियों को दबा रहा है. कृपया इसकी रिपोर्ट GitHub पर करें.",
-        "verdictOk": "कुंजी इवेंट {{app}} तक सामान्य रूप से पहुँच रहे हैं.",
-        "verdictNoEvents": "कोई इवेंट कैप्चर नहीं हुआ — क्या आपने टेस्ट के दौरान कोई कुंजी दबाई थी?",
-        "failed": "डायग्नोस्टिक विफल: {{error}}"
-      },
-      "appendTrailingNewline": {
-        "label": "Append Trailing New Line",
-        "description": "Add a newline after pasted transcription"
-      },
-      "sessionToasts": {
-        "title": "Recent errors and warnings ({{count}})",
-        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
-        "filters": {
-          "errors": "Show errors ({{count}})",
-          "errorsDescription": "Include error toasts in the list.",
-          "warnings": "Show warnings ({{count}})",
-          "warningsDescription": "Include warning toasts in the list."
-        },
-        "levels": {
-          "error": "Error",
-          "warning": "Warning"
-        },
-        "empty": "No errors or warnings this session.",
-        "filteredEmpty": "Hidden by the filters above.",
-        "action": "Action offered: {{label}}"
-      },
-      "interfaceScale": {
-        "label": "Interface scale",
-        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
-      }
-    },
-    "about": {
-      "title": "के बारे में",
-      "version": {
-        "title": "वर्शन",
-        "description": "{{app}} का मौजूदा वर्शन"
-      },
-      "whatsNewUpdates": {
-        "label": "'नया क्या है' दिखाएं",
-        "description": "{{app}} अपडेट होने के बाद रिलीज़ नोट दिखाएं"
-      },
-      "appDataDirectory": {
-        "title": "ऐप डेटा फ़ोल्डर",
-        "description": "वह जगह जहां {{app}} अपना डेटा सेव करता है"
-      },
-      "sourceCode": {
-        "title": "सोर्स कोड",
-        "description": "सोर्स कोड देखें और योगदान दें",
-        "button": "GitHub पर देखें"
-      },
-      "acknowledgments": {
-        "title": "आभार",
-        "ggml": {
-          "title": "ggml",
-          "description": "डिवाइस पर ही मशीन लर्निंग इन्फ़रेंस के लिए हाई-परफ़ॉर्मेंस टेंसर लाइब्रेरी",
-          "details": "{{app}} का लोकल स्पीच-टू-टेक्स्ट transcribe.cpp और ggml पर आधारित है. Georgi Gerganov और योगदान देने वालों के शानदार काम के लिए धन्यवाद."
-        },
-        "rnnoise": {
-          "title": "RNNoise / nnnoiseless",
-          "description": "Recurrent-network noise suppression, pure Rust",
-          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
-        },
-        "handy": {
-          "title": "Handy",
-          "description": "The project {{app}} is forked from",
-          "details": "{{app}} began as a fork of Handy by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the Handy contributors."
-        }
       }
     },
     "statistics": {
@@ -1069,6 +871,246 @@
         "error": {
           "description": "Failed to load statistics summary.",
           "retry": "Retry"
+        }
+      }
+    },
+    "debug": {
+      "title": "डिबग",
+      "logDirectory": {
+        "title": "लॉग फ़ोल्डर",
+        "description": "वह जगह जहां लॉग फ़ाइलें सेव होती हैं"
+      },
+      "liveLogs": {
+        "title": "लाइव लॉग",
+        "description": "लॉग फ़ाइल खोले बिना समस्याओं का पता लगाने के लिए, ऐप्लिकेशन लॉग रीयल टाइम में स्ट्रीम करें. केवल वही लॉग दिखते हैं जो यह पैनल खुला होने के दौरान बनते हैं; यह ऊपर दी गई लॉग लेवल सेटिंग के हिसाब से काम करता है.",
+        "live": "लाइव",
+        "paused": "रोका गया",
+        "pause": "रोकें",
+        "resume": "फिर से शुरू करें",
+        "copied": "कॉपी हो गया",
+        "lineCount": "{{count}} लाइनें",
+        "empty": "लॉग का इंतज़ार है… ऐप से लॉग आते ही एंट्री यहां दिखेंगी.",
+        "noFilterMatch": "No lines match this tag.",
+        "allTags": "ALL"
+      },
+      "updateChecks": {
+        "label": "अपडेट जांचें",
+        "description": "{{app}} के नए वर्शन की अपने आप जांच करें",
+        "lockedDescription": "सिस्टम कॉन्फ़िगरेशन द्वारा अक्षम ({{envVar}})"
+      },
+      "whatsNewPreview": {
+        "title": "'नया क्या है' की झलक देखें",
+        "description": "बंडल की गई सबसे नई रिलीज़ नोट को 'देखा गया' मार्क किए बिना खोलें",
+        "button": "झलक देखें",
+        "noNotes": "बंडल की गई कोई रिलीज़ नोट नहीं मिली",
+        "error": "रिलीज़ नोट की झलक नहीं दिखाई जा सकी"
+      },
+      "onboardingPreview": {
+        "gpuButton": "GPU",
+        "title": "शुरुआती सेटअप की झलक",
+        "description": "अनुमतियों, मॉडल या पूर्णता स्थिति को बदले बिना शुरुआती सेटअप स्क्रीन की झलक देखें",
+        "permissionsButton": "अनुमतियाँ",
+        "modelsButton": "मॉडल चयन",
+        "exitButton": "झलक से बाहर निकलें",
+        "languagesButton": "Languages"
+      },
+      "soundTheme": {
+        "label": "साउंड थीम",
+        "description": "रिकॉर्डिंग शुरू और बंद होने के फ़ीडबैक के लिए कोई साउंड थीम चुनें",
+        "options": {
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Custom"
+        },
+        "preview": "Preview sound theme (plays start then stop)"
+      },
+      "wordCorrectionThreshold": {
+        "title": "शब्द सुधार की सीमा",
+        "description": "कस्टम शब्द सुधार की संवेदनशीलता"
+      },
+      "historyLimit": {
+        "title": "इतिहास की सीमा",
+        "description": "ज़्यादा से ज़्यादा कितनी इतिहास एंट्री रखी जाएं",
+        "entries": "एंट्री"
+      },
+      "recordingRetention": {
+        "title": "रिकॉर्डिंग अपने आप हटाएं",
+        "description": "जगह बचाने के लिए पुरानी रिकॉर्डिंग अपने आप हटाएं",
+        "never": "कभी नहीं",
+        "preserveLimit": "सबसे नई {{count}} रखें",
+        "days3": "3 दिन बाद",
+        "weeks2": "2 हफ़्ते बाद",
+        "months3": "3 महीने बाद",
+        "placeholder": "कितने समय तक रखें, यह चुनें..."
+      },
+      "alwaysOnMicrophone": {
+        "label": "हमेशा चालू माइक्रोफ़ोन",
+        "description": "तेज़ी से काम करने के लिए माइक्रोफ़ोन चालू रखें"
+      },
+      "clamshellMicrophone": {
+        "title": "क्लैमशेल माइक्रोफ़ोन",
+        "description": "लैपटॉप का ढक्कन बंद होने पर इस्तेमाल होने वाला माइक्रोफ़ोन"
+      },
+      "postProcessingToggle": {
+        "label": "पोस्ट प्रोसेसिंग",
+        "description": "ट्रांसक्रिप्शन के बाद AI की मदद से टेक्स्ट सुधारने की सुविधा चालू करें"
+      },
+      "muteWhileRecording": {
+        "label": "रिकॉर्डिंग के दौरान म्यूट करें",
+        "description": "रिकॉर्डिंग के दौरान सिस्टम ऑडियो म्यूट करें"
+      },
+      "appendTrailingSpace": {
+        "label": "आखिर में स्पेस जोड़ें",
+        "description": "पेस्ट किए गए ट्रांसक्रिप्शन के बाद एक स्पेस जोड़ें"
+      },
+      "appendTrailingNewline": {
+        "label": "Append Trailing New Line",
+        "description": "Add a newline after pasted transcription"
+      },
+      "keyboardImplementation": {
+        "title": "कीबोर्ड बैकएंड",
+        "description": "कीबोर्ड शॉर्टकट का बैकएंड चुनें.",
+        "bindingsReset": "कीबोर्ड शॉर्टकट संगत नहीं थे, इसलिए उन्हें डिफ़ॉल्ट पर रीसेट कर दिया गया"
+      },
+      "pasteDelay": {
+        "title": "पेस्ट में देरी (पहले)",
+        "description": "टेक्स्ट कॉपी होने के बाद और पेस्ट कीस्ट्रोक भेजने से पहले की देरी (मिलीसेकंड में). अगर कुछ भी पेस्ट न हो रहा हो, तो इसे बढ़ाएं."
+      },
+      "pasteDelayAfter": {
+        "title": "पेस्ट में देरी (बाद में)",
+        "description": "पेस्ट कीस्ट्रोक के बाद और आपका पिछला क्लिपबोर्ड वापस लाने से पहले की देरी (मिलीसेकंड में). अगर ट्रांसक्रिप्शन की जगह आपके क्लिपबोर्ड का पुराना कॉन्टेंट पेस्ट हो रहा हो, तो इसे बढ़ाएं."
+      },
+      "holdThreshold": {
+        "title": "दबाए रखने की सीमा",
+        "description": "केवल स्वचालित मोड में: शॉर्टकट को कितनी देर (मिलीसेकंड में) दबाए रखना होगा ताकि उसे टैप के बजाय दबाए रखना माना जाए। यदि थोड़ी देर दबाए रखने के बाद भी रिकॉर्डिंग चलती रह जाती है तो इसे कम करें; यदि जानबूझकर किए गए टैप को दबाए रखना मान लिया जाता है तो इसे बढ़ाएँ।"
+      },
+      "reliablePaste": {
+        "title": "भरोसेमंद पेस्ट (Beta)",
+        "description": "क्लिपबोर्ड को तय देरी के बाद नहीं, बल्कि टारगेट ऐप असल में ट्रांसक्रिप्शन पढ़ लेने के बाद ही वापस लाएं. यह सिस्टम पर लोड होने के दौरान पुराना क्लिपबोर्ड कॉन्टेंट पेस्ट होने की समस्या ठीक करने के लिए है. इसके लिए क्लिपबोर्ड वाला पेस्ट तरीका ज़रूरी है; सिर्फ़ macOS और Windows पर."
+      },
+      "recordingBuffer": {
+        "title": "अतिरिक्त रिकॉर्डिंग बफ़र",
+        "description": "बटन छोड़ने के बाद भी रिकॉर्डिंग जारी रखने का अतिरिक्त समय (मिलीसेकंड में), ताकि आखिरी हिस्से का ऑडियो कैप्चर हो सके. 0 = कोई अतिरिक्त बफ़र नहीं."
+      },
+      "keyboardDiagnostic": {
+        "title": "कीबोर्ड डायग्नोस्टिक",
+        "description": "जाँचता है कि कीबोर्ड इवेंट {{app}} तक पहुँच रहे हैं या नहीं. सिर्फ़ इवेंट की गिनती रिकॉर्ड होती है — कभी नहीं कि आपने कौन-सी कुंजियाँ दबाईं.",
+        "run": "10 सेकंड का डायग्नोस्टिक चलाएँ",
+        "running": "सुन रहे हैं… अपना शॉर्टकट कुछ बार दबाएँ (जैसे Option+Space)",
+        "secureInputLabel": "Secure Input",
+        "enabled": "चालू",
+        "disabled": "बंद",
+        "holder": "{{name}} (pid {{pid}}) ने रोका हुआ है",
+        "holderUnknown": "कोई दिखने वाला ऐप नहीं",
+        "keyDown": "कुंजी दबाई",
+        "keyUp": "कुंजी छोड़ी",
+        "flagsChanged": "मॉडिफ़ायर",
+        "mouse": "माउस",
+        "verdictBlocked": "Secure Input कुंजी इवेंट ब्लॉक कर रहा है — जब तक यह हल नहीं होता, सामान्य कुंजी वाले शॉर्टकट काम नहीं कर सकते.",
+        "verdictSuspicious": "मॉडिफ़ायर इवेंट आए, लेकिन कोई कुंजी इवेंट नहीं — Secure Input के बंद दिखने के बावजूद कुछ कुंजियों को दबा रहा है. कृपया इसकी रिपोर्ट GitHub पर करें.",
+        "verdictOk": "कुंजी इवेंट {{app}} तक सामान्य रूप से पहुँच रहे हैं.",
+        "verdictNoEvents": "कोई इवेंट कैप्चर नहीं हुआ — क्या आपने टेस्ट के दौरान कोई कुंजी दबाई थी?",
+        "failed": "डायग्नोस्टिक विफल: {{error}}"
+      },
+      "sessionToasts": {
+        "title": "Recent errors and warnings ({{count}})",
+        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
+        "filters": {
+          "errors": "Show errors ({{count}})",
+          "errorsDescription": "Include error toasts in the list.",
+          "warnings": "Show warnings ({{count}})",
+          "warningsDescription": "Include warning toasts in the list."
+        },
+        "levels": {
+          "error": "Error",
+          "warning": "Warning"
+        },
+        "empty": "No errors or warnings this session.",
+        "filteredEmpty": "Hidden by the filters above.",
+        "action": "Action offered: {{label}}"
+      },
+      "interfaceScale": {
+        "label": "Interface scale",
+        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
+      }
+    },
+    "about": {
+      "title": "के बारे में",
+      "version": {
+        "title": "वर्शन",
+        "description": "{{app}} का मौजूदा वर्शन",
+        "portableBadge": "Portable",
+        "copyTooltip": "Copy build and engine diagnostics",
+        "copied": "Copied"
+      },
+      "updates": {
+        "title": "Updates",
+        "channel": {
+          "title": "Release Channel",
+          "description": "Choose how frequently {{app}} receives updates"
+        },
+        "channels": {
+          "stable": {
+            "label": "Stable",
+            "description": "Tested official releases"
+          },
+          "weekly": {
+            "label": "Weekly",
+            "description": "Weekly rolling preview builds"
+          },
+          "nightly": {
+            "label": "Nightly",
+            "description": "Daily rolling preview builds"
+          },
+          "dev": {
+            "label": "Dev",
+            "description": "Latest commit builds from main"
+          }
+        },
+        "statusTitle": "Update Status",
+        "checkNow": "Check for Updates",
+        "retry": "Retry",
+        "installAndRestart": "Install & Restart",
+        "openRelease": "Open Release",
+        "status": {
+          "idle": "Ready to check for updates",
+          "checking": "Checking {{channel}} channel...",
+          "upToDate": "Up to date (v{{version}})",
+          "ahead": "Ahead of channel (running v{{current}}, channel is {{remote}})",
+          "available": "Update available: {{version}}",
+          "devBuild": "Local development build (latest on channel: {{version}})",
+          "failed": "Update check failed"
+        }
+      },
+      "whatsNewUpdates": {
+        "label": "'नया क्या है' दिखाएं",
+        "description": "{{app}} अपडेट होने के बाद रिलीज़ नोट दिखाएं"
+      },
+      "appDataDirectory": {
+        "title": "ऐप डेटा फ़ोल्डर",
+        "description": "वह जगह जहां {{app}} अपना डेटा सेव करता है"
+      },
+      "sourceCode": {
+        "title": "सोर्स कोड",
+        "description": "सोर्स कोड देखें और योगदान दें",
+        "button": "GitHub पर देखें"
+      },
+      "acknowledgments": {
+        "title": "आभार",
+        "ggml": {
+          "title": "ggml",
+          "description": "डिवाइस पर ही मशीन लर्निंग इन्फ़रेंस के लिए हाई-परफ़ॉर्मेंस टेंसर लाइब्रेरी",
+          "details": "{{app}} का लोकल स्पीच-टू-टेक्स्ट transcribe.cpp और ggml पर आधारित है. Georgi Gerganov और योगदान देने वालों के शानदार काम के लिए धन्यवाद."
+        },
+        "rnnoise": {
+          "title": "RNNoise / nnnoiseless",
+          "description": "Recurrent-network noise suppression, pure Rust",
+          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
+        },
+        "handy": {
+          "title": "Handy",
+          "description": "The project {{app}} is forked from",
+          "details": "{{app}} began as a fork of Handy by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the Handy contributors."
         }
       }
     },
@@ -1317,13 +1359,92 @@
       }
     },
     "overlay": {
+      "preview": {
+        "title": "Preview",
+        "description": "Runs a real recording of the primary model — streaming live text when it can — whose only output is the overlay itself: nothing is typed or pasted anywhere, and no audio is kept. Watch the card and change its settings while it runs; it stops when you stop it, on the cancel hotkey, and at a 10-minute cap.",
+        "start": "Start overlay preview",
+        "stop": "Stop preview",
+        "runningNote": "Preview running — the transcription hotkeys are busy until you stop it. Changes below apply as the card re-reads its settings."
+      },
       "groups": {
         "appearance": "Appearance",
-        "stats": "Speech stats",
-        "window": "Window"
+        "window": "Window",
+        "stats": "Speech stats"
+      },
+      "window": {
+        "fadeMs": {
+          "label": "Fade duration",
+          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
+        },
+        "cornerRadius": {
+          "label": "Corner radius",
+          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
+        },
+        "resetPosition": {
+          "label": "Reset position",
+          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
+        },
+        "resetPositionButton": "Reset position",
+        "noManualPosition": "The overlay is at its default position"
       },
       "hiddenNote": "The overlay is off. Choose Minimal or Live above to configure what it shows.",
       "scope": {
+        "showCircular": {
+          "label": "Circular spectrum",
+          "description": "A third view beside the spectrum and the waveform: the analyser's bins, with their inversion appended and prepended, are added into one symmetric signal that wraps once around a full circle — two branches at radius 1+s and 1-s, the whole figure rotated 90° so the seam sits at the side of the ring."
+        },
+        "circularBars": {
+          "label": "Radial bars",
+          "description": "Draw radial bars between the inner and outer ring instead of the two loops drawn as joined lines, with the band between them filled."
+        },
+        "circularBins": {
+          "label": "Circular bins",
+          "description": "How many display bins the loop has (12–240). The analyser's bins are peak-pooled down to this many, so fewer means chunkier bars."
+        },
+        "circularGain": {
+          "label": "Circular gain",
+          "description": "Fixed display gain of the loop: the bins are scaled by this and clamped — never normalised dynamically, so the ring breathes with the signal instead of always filling."
+        },
+        "circularSignalScale": {
+          "label": "Circular intensity",
+          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
+        },
+        "circularFloor": {
+          "label": "Circular floor",
+          "description": "Bars below this fraction of full scale are not drawn. Raise it until the room's ambient tone stops painting the ring — without a floor the loop reads as a filled disc."
+        },
+        "circularSize": {
+          "label": "Circular size",
+          "description": "Side of the square circular-spectrum view, in pixels. Make it much larger than the other views — the window grows to fit."
+        },
+        "circularBackground": {
+          "label": "Full-window background",
+          "description": "Draw the circular spectrum behind the whole overlay window, as a background layer under the card, instead of as its own view."
+        },
+        "spectrumScale": {
+          "label": "Spectrum size",
+          "description": "Scales the linear spectrum view up or down, in percent of its base size. The overlay window grows to fit."
+        },
+        "spectrumSignalScale": {
+          "label": "Spectrum intensity",
+          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
+        },
+        "waveScale": {
+          "label": "Waveform size",
+          "description": "Scales the raw-audio waveform view up or down, in percent of its base size. The overlay window grows to fit."
+        },
+        "waveSignalScale": {
+          "label": "Waveform intensity",
+          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
+        },
+        "waveInsideCircular": {
+          "label": "Waveform inside ring",
+          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
+        },
+        "circularShowInner": {
+          "label": "Show inner loop",
+          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
+        },
         "title": "Analyser",
         "description": "The picture of the microphone the overlay draws while you record: a spectrum and a trace of the raw audio, both computed with the Live FFT page's analysis settings.",
         "showSpectrum": {
@@ -1372,86 +1493,7 @@
           "description": "Height of the views; above 22 px the control row grows to fit."
         },
         "analysisNote": "Scale, window, EQ, weighting, dB range, ballistics and update rate are the Live FFT page's settings.",
-        "openLiveFft": "Open Live FFT",
-        "showCircular": {
-          "label": "Circular spectrum",
-          "description": "A third view beside the spectrum and the waveform: the analyser's bins, with their inversion appended and prepended, are added into one symmetric signal that wraps once around a full circle — two branches at radius 1+s and 1-s, the whole figure rotated 90° so the seam sits at the side of the ring."
-        },
-        "circularBars": {
-          "label": "Radial bars",
-          "description": "Draw radial bars between the inner and outer ring instead of the two loops drawn as joined lines, with the band between them filled."
-        },
-        "circularBins": {
-          "label": "Circular bins",
-          "description": "How many display bins the loop has (12–240). The analyser's bins are peak-pooled down to this many, so fewer means chunkier bars."
-        },
-        "circularGain": {
-          "label": "Circular gain",
-          "description": "Fixed display gain of the loop: the bins are scaled by this and clamped — never normalised dynamically, so the ring breathes with the signal instead of always filling."
-        },
-        "circularFloor": {
-          "label": "Circular floor",
-          "description": "Bars below this fraction of full scale are not drawn. Raise it until the room's ambient tone stops painting the ring — without a floor the loop reads as a filled disc."
-        },
-        "circularSize": {
-          "label": "Circular size",
-          "description": "Side of the square circular-spectrum view, in pixels. Make it much larger than the other views — the window grows to fit."
-        },
-        "circularBackground": {
-          "label": "Full-window background",
-          "description": "Draw the circular spectrum behind the whole overlay window, as a background layer under the card, instead of as its own view."
-        },
-        "spectrumScale": {
-          "label": "Spectrum size",
-          "description": "Scales the linear spectrum view up or down, in percent of its base size. The overlay window grows to fit."
-        },
-        "waveScale": {
-          "label": "Waveform size",
-          "description": "Scales the raw-audio waveform view up or down, in percent of its base size. The overlay window grows to fit."
-        },
-        "circularSignalScale": {
-          "label": "Circular intensity",
-          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
-        },
-        "spectrumSignalScale": {
-          "label": "Spectrum intensity",
-          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
-        },
-        "waveSignalScale": {
-          "label": "Waveform intensity",
-          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
-        },
-        "waveInsideCircular": {
-          "label": "Waveform inside ring",
-          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
-        },
-        "circularShowInner": {
-          "label": "Show inner loop",
-          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
-        }
-      },
-      "preview": {
-        "title": "Preview",
-        "description": "Runs a real recording of the primary model — streaming live text when it can — whose only output is the overlay itself: nothing is typed or pasted anywhere, and no audio is kept. Watch the card and change its settings while it runs; it stops when you stop it, on the cancel hotkey, and at a 10-minute cap.",
-        "start": "Start overlay preview",
-        "stop": "Stop preview",
-        "runningNote": "Preview running — the transcription hotkeys are busy until you stop it. Changes below apply as the card re-reads its settings."
-      },
-      "window": {
-        "fadeMs": {
-          "label": "Fade duration",
-          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
-        },
-        "cornerRadius": {
-          "label": "Corner radius",
-          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
-        },
-        "resetPosition": {
-          "label": "Reset position",
-          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
-        },
-        "resetPositionButton": "Reset position",
-        "noManualPosition": "The overlay is at its default position"
+        "openLiveFft": "Open Live FFT"
       }
     },
     "liveFft": {
@@ -1988,6 +2030,12 @@
     "installing": "इंस्टॉल हो रहा है...",
     "preparing": "तैयारी हो रही है...",
     "checkForUpdates": "अपडेट जांचें",
+    "updateFailed": "Update failed",
+    "aheadOfChannel": "Ahead of channel",
+    "devBuildLatest": "Dev · {{version}}",
+    "updateDialogTitle": "Update available",
+    "devBuildDialogTitle": "Local development build",
+    "devBuildDialogMessage": "This is a local development build and will not self-update. You can inspect or download the published build on GitHub Releases.",
     "portableUpdateTitle": "मैन्युअल अपडेट ज़रूरी है",
     "portableUpdateMessage": "पोर्टेबल इंस्टॉल अपने आप अपडेट नहीं हो सकते. नीचे से अपने सिस्टम के लिए इंस्टॉलर डाउनलोड करें, उसे चलाएँ और उसी फ़ोल्डर में इंस्टॉल करें — आपका Data/ फ़ोल्डर (सेटिंग, मॉडल, रिकॉर्डिंग) जहाँ है वहीं बना रहता है.",
     "portableUpdateButton": "इंस्टॉलर डाउनलोड करें",
@@ -2010,16 +2058,16 @@
   },
   "common": {
     "loading": "लोड हो रहा है...",
+    "downloading": "Downloading...",
+    "downloadingCount": "{{count}} downloading...",
+    "downloadSpeed": "{{speed}} MB/s",
     "delete": "हटाएं",
+    "cancel": "Cancel",
     "close": "बंद करें",
     "open": "खोलें",
     "copy": "कॉपी करें",
     "clear": "मिटाएं",
     "noOptionsFound": "कोई विकल्प नहीं मिला",
-    "downloadSpeed": "{{speed}} MB/s",
-    "downloading": "Downloading...",
-    "downloadingCount": "{{count}} downloading...",
-    "cancel": "Cancel",
     "play": "चलाएँ",
     "pause": "रोकें",
     "moreInformation": "अधिक जानकारी",
@@ -2097,6 +2145,25 @@
       "dark": "डार्क"
     }
   },
+  "accentColor": {
+    "title": "Accent Color",
+    "description": "Choose a custom color for the interface, icons, and recording overlay",
+    "custom": "Custom Color",
+    "reset": "Reset to Default",
+    "presets": {
+      "cyan": "Neon Cyan",
+      "magenta": "Neon Magenta",
+      "lime": "Terminal Green",
+      "gold": "Gold",
+      "pink": "Rose",
+      "amber": "Amber",
+      "emerald": "Emerald",
+      "sky": "Sky Blue",
+      "indigo": "Indigo",
+      "crimson": "Crimson",
+      "purple": "Purple"
+    }
+  },
   "overlay": {
     "transcribing": "ट्रांसक्राइब हो रहा है...",
     "processing": "प्रोसेस हो रहा है...",
@@ -2140,13 +2207,13 @@
       "unloadModel": "Unload Model",
       "loadingModel": "Loading...",
       "unloadingModel": "Unloading...",
-      "languageNotApplicable": "This model does not support language selection",
-      "disableModel": "Disable",
-      "translateToEnglish": "Translate to English",
       "loadedSuccessfully": "Model loaded successfully",
       "unloadedSuccessfully": "Model unloaded successfully",
       "loadFailed": "Failed to load model",
       "unloadFailed": "Failed to unload model",
+      "languageNotApplicable": "This model does not support language selection",
+      "disableModel": "Disable",
+      "translateToEnglish": "Translate to English",
       "count": {
         "label": "Number of extra models",
         "description": "How many models run alongside the primary model, up to {{max}}. Each one adds a transcription of every recording (and a live stream in Multi Streaming STT), so more models means more work for your GPU and CPU."
@@ -2157,6 +2224,10 @@
       "latency": "Model {{number}} streaming latency",
       "latencyHint": "Used when this model streams live beside the primary (Multi Streaming STT), for this slot only.",
       "latencyFollowModel": "Use model setting"
+    },
+    "keepModelsLoaded": {
+      "label": "Keep Extra Models Loaded",
+      "description": "Keep the 2nd, 3rd, and 4th models in memory between multi-STT uses for faster subsequent transcriptions (uses more memory)"
     },
     "mergePrompt": {
       "title": "Merge Prompt",
@@ -2200,10 +2271,6 @@
       "noModels": "No additional models loaded",
       "primary": "Primary"
     },
-    "keepModelsLoaded": {
-      "label": "Keep Extra Models Loaded",
-      "description": "Keep the 2nd, 3rd, and 4th models in memory between multi-STT uses for faster subsequent transcriptions (uses more memory)"
-    },
     "performanceMode": {
       "title": "Performance Mode",
       "fullPowerLabel": "Full Power Shortcut",
@@ -2218,25 +2285,6 @@
         "label": "Trigger Performance Mode at 1st Keybind",
         "description": "Trigger the Full Power shortcut immediately upon starting Multi-STT recording instead of waiting until recording ends"
       }
-    }
-  },
-  "accentColor": {
-    "title": "Accent Color",
-    "description": "Choose a custom color for the interface, icons, and recording overlay",
-    "custom": "Custom Color",
-    "reset": "Reset to Default",
-    "presets": {
-      "cyan": "Neon Cyan",
-      "magenta": "Neon Magenta",
-      "lime": "Terminal Green",
-      "gold": "Gold",
-      "pink": "Rose",
-      "amber": "Amber",
-      "emerald": "Emerald",
-      "sky": "Sky Blue",
-      "indigo": "Indigo",
-      "crimson": "Crimson",
-      "purple": "Purple"
     }
   },
   "hotkeySidebar": {

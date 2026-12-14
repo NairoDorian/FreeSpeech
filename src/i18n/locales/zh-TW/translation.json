@@ -19,10 +19,10 @@
     "postProcessing": "後處理",
     "history": "歷史紀錄",
     "recall": "Recall",
+    "statistics": "Statistics",
     "debug": "偵錯",
     "about": "關於",
     "multiStt": "Multi STT",
-    "statistics": "Statistics",
     "fileTranscription": "Transcribe Files",
     "liveMode": "Live Mode",
     "liveFft": "Live FFT",
@@ -160,6 +160,7 @@
   },
   "modelSelector": {
     "custom": "自訂",
+    "legacy": "舊版",
     "streaming": "串流",
     "active": "使用中",
     "switching": "切換中...",
@@ -187,7 +188,6 @@
       "translate": "翻譯為英語",
       "streaming": "在您說話時即時顯示轉錄"
     },
-    "legacy": "舊版",
     "backend": {
       "title": "Backend",
       "auto": "Auto",
@@ -335,6 +335,7 @@
     "models": {
       "title": "轉錄模型",
       "description": "選擇轉錄模型或下載其他模型。不同模型提供不同的準確度和速度",
+      "searchPlaceholder": "依名稱搜尋模型…",
       "yourModels": "已下載的模型",
       "availableModels": "可供下載",
       "deleteConfirm": "確定要刪除 {{modelName}} 嗎？刪除後須重新下載才能使用",
@@ -345,8 +346,6 @@
         "streaming": "篩選支援即時轉錄的模型",
         "translation": "篩選支援翻譯為英語的模型"
       },
-      "noModelsMatch": "沒有符合此篩選條件的模型",
-      "searchPlaceholder": "依名稱搜尋模型…",
       "rescan": {
         "tooltip": "重新掃描在 {{app}} 之外新增到模型資料夾或 Hugging Face 快取中的模型"
       },
@@ -354,7 +353,8 @@
       "openPluginsFolder": "Open Architecture Plugins Folder",
       "openPluginsFolderEmpty": "Open the architecture plugins folder (transcribe-arch-*.dll)",
       "openPluginsFolderLoaded_one": "Open the architecture plugins folder ({{count}} external plugin loaded)",
-      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)"
+      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)",
+      "noModelsMatch": "沒有符合此篩選條件的模型"
     },
     "sound": {
       "title": "聲音",
@@ -396,6 +396,10 @@
       "experimentalToggle": {
         "label": "實驗性功能",
         "description": "啟用仍在開發中的實驗性功能"
+      },
+      "saveRawAudio": {
+        "label": "Save Raw Uncompressed Audio",
+        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
       },
       "lazyStreamClose": {
         "label": "在轉錄之間保持麥克風開啟",
@@ -493,15 +497,15 @@
           "clipboardCtrlShiftV": "剪貼簿 (Ctrl+Shift+V)",
           "clipboardShiftInsert": "剪貼簿 (Shift+Insert)",
           "direct": "直接",
+          "directStreaming": "Direct Streaming",
           "none": "無",
-          "externalScript": "外部腳本",
-          "directStreaming": "Direct Streaming"
+          "externalScript": "外部腳本"
         },
-        "externalScriptPlaceholder": "/path/to/your/script.sh",
         "directStreamingSpeed": {
           "label": "Direct Streaming Speed",
           "description": "Speed at which characters are typed directly into the active application (in characters per second)."
-        }
+        },
+        "externalScriptPlaceholder": "/path/to/your/script.sh"
       },
       "typingTool": {
         "title": "輸入工具",
@@ -578,6 +582,14 @@
         "title": "語音活動偵測",
         "description": "過濾錄音中的靜音。支援串流的模型會使用較長的 VAD 尾段；停用 VAD 則會錄製原始音訊"
       },
+      "speechStats": {
+        "title": "Speech Stats in Overlay",
+        "description": "Show live speech statistics in the recording overlay: whether you are speaking or paused, a timer that counts only while you are actually talking, and your running average words per minute. Words per minute needs a streaming-capable model, since it is measured from the live transcription.",
+        "pauseHold": {
+          "label": "Pause Tolerance",
+          "description": "How long silence must last before the speech timer stops counting. Shorter gaps are treated as part of the same sentence, so the timer does not stall between words."
+        }
+      },
       "fillerWordRemoval": {
         "title": "移除語助詞",
         "description": "從轉錄中移除常見的語助詞。關閉此選項即可保留這些詞。"
@@ -592,18 +604,6 @@
         "unitDescription": "Seconds or minutes for the timeout value.",
         "seconds": "Seconds",
         "minutes": "Minutes"
-      },
-      "saveRawAudio": {
-        "label": "Save Raw Uncompressed Audio",
-        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
-      },
-      "speechStats": {
-        "title": "Speech Stats in Overlay",
-        "description": "Show live speech statistics in the recording overlay: whether you are speaking or paused, a timer that counts only while you are actually talking, and your running average words per minute. Words per minute needs a streaming-capable model, since it is measured from the live transcription.",
-        "pauseHold": {
-          "label": "Pause Tolerance",
-          "description": "How long silence must last before the speech timer stops counting. Shorter gaps are treated as part of the same sentence, so the timer does not stall between words."
-        }
       },
       "vadSensitivity": {
         "label": "VAD Threshold",
@@ -708,6 +708,13 @@
     "history": {
       "title": "歷史紀錄",
       "openFolder": "開啟錄音資料夾",
+      "deleteRecordings": "Delete Recordings",
+      "deleteRecordingsConfirmTitle": "Delete All Recordings",
+      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
+      "deleteRecordingsConfirmButton": "Delete Everything",
+      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
+      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
+      "deleting": "Deleting...",
       "loading": "載入歷史紀錄中...",
       "empty": "還沒有轉錄紀錄。開始錄製以建立您的歷史紀錄！",
       "copyToClipboard": "複製轉錄到剪貼簿",
@@ -723,13 +730,6 @@
       "retranscribeSuccess": "Transcription updated",
       "transcribing": "轉錄中...",
       "transcriptionFailed": "轉錄失敗。您可以使用重試圖示重新轉錄。",
-      "deleteRecordings": "Delete Recordings",
-      "deleteRecordingsConfirmTitle": "Delete All Recordings",
-      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
-      "deleteRecordingsConfirmButton": "Delete Everything",
-      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
-      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
-      "deleting": "Deleting...",
       "searchPlaceholder": "Search history...",
       "filterAll": "All",
       "filterSaved": "Saved",
@@ -776,204 +776,6 @@
         "model": "Transcribed in {{language}}, as the model detected it",
         "detected": "Transcribed in {{language}}, picked by the language detector from the languages you speak",
         "fallback": "Transcribed in {{language}} as a fallback: your choice did not fit this model, or the language could not be detected"
-      }
-    },
-    "debug": {
-      "title": "偵錯",
-      "logDirectory": {
-        "title": "日誌目錄",
-        "description": "日誌檔案的儲存位置"
-      },
-      "liveLogs": {
-        "title": "即時日誌",
-        "description": "即時串流應用程式日誌，無需開啟日誌檔即可診斷問題。僅顯示此面板開啟期間產生的日誌；遵循上方的「日誌等級」設定。",
-        "live": "即時",
-        "paused": "已暫停",
-        "pause": "暫停",
-        "resume": "繼續",
-        "copied": "已複製",
-        "lineCount": "{{count}} 行",
-        "empty": "正在等待日誌…… 應用程式產生日誌時會顯示於此。",
-        "noFilterMatch": "No lines match this tag.",
-        "allTags": "ALL"
-      },
-      "updateChecks": {
-        "label": "檢查更新",
-        "description": "自動檢查 {{app}} 的新版本",
-        "lockedDescription": "已被系統設定停用 ({{envVar}})"
-      },
-      "soundTheme": {
-        "label": "聲音主題",
-        "description": "選擇錄製開始和停止回饋的聲音主題",
-        "options": {
-          "marimba": "Marimba",
-          "pop": "Pop",
-          "custom": "Custom"
-        },
-        "preview": "Preview sound theme (plays start then stop)"
-      },
-      "wordCorrectionThreshold": {
-        "title": "詞彙修正閾值",
-        "description": "自訂詞彙修正的靈敏度"
-      },
-      "historyLimit": {
-        "title": "歷史紀錄上限",
-        "description": "歷史紀錄的最大保留筆數",
-        "entries": "筆"
-      },
-      "recordingRetention": {
-        "title": "自動刪除錄音",
-        "description": "自動刪除舊錄音以節省空間",
-        "never": "從不",
-        "preserveLimit": "保留最新 {{count}} 筆",
-        "days3": "3 天後",
-        "weeks2": "2 週後",
-        "months3": "3 個月後",
-        "placeholder": "選擇保留期限..."
-      },
-      "alwaysOnMicrophone": {
-        "label": "麥克風常開",
-        "description": "保持麥克風啟用以獲得更快的回應"
-      },
-      "clamshellMicrophone": {
-        "title": "闔蓋麥克風",
-        "description": "筆記型電腦闔蓋時使用的麥克風"
-      },
-      "postProcessingToggle": {
-        "label": "後處理",
-        "description": "啟用轉錄後的 AI 文字最佳化"
-      },
-      "muteWhileRecording": {
-        "label": "錄製時靜音",
-        "description": "錄製期間靜音系統音訊"
-      },
-      "appendTrailingSpace": {
-        "label": "附加尾部空格",
-        "description": "在貼上的轉錄後新增空格"
-      },
-      "keyboardImplementation": {
-        "title": "鍵盤實作",
-        "description": "選擇鍵盤快捷鍵的後端",
-        "bindingsReset": "鍵盤快捷鍵不相容，已重設為預設值"
-      },
-      "pasteDelay": {
-        "title": "貼上延遲（前）",
-        "description": "複製文字後、發送貼上按鍵前的延遲（毫秒）。如果沒有貼上任何內容，請增加此值。"
-      },
-      "pasteDelayAfter": {
-        "title": "貼上延遲（後）",
-        "description": "發送貼上按鍵後、還原先前剪貼簿前的延遲（毫秒）。如果貼上的是舊的剪貼簿內容而非轉錄文字，請增加此值。"
-      },
-      "holdThreshold": {
-        "title": "長按判定時長",
-        "description": "僅適用於「自動」模式：快捷鍵需要按住多久（毫秒）才算作按住而不是輕按。如果短暫按住後錄音仍持續，請調低；如果刻意的輕按被視為按住，請調高。"
-      },
-      "reliablePaste": {
-        "title": "可靠貼上（Beta）",
-        "description": "在目標應用程式真正讀取轉錄文字之後才還原剪貼簿，而不是等待固定延遲。用於解決系統負載較高時貼上舊剪貼簿內容的問題。需要使用剪貼簿類的貼上方式；僅支援 macOS 與 Windows。"
-      },
-      "recordingBuffer": {
-        "title": "額外錄音緩衝",
-        "description": "放開按鍵後繼續錄音的額外時間（毫秒），以捕捉尾音。0 = 無額外緩衝。"
-      },
-      "keyboardDiagnostic": {
-        "title": "鍵盤診斷",
-        "description": "檢查鍵盤事件是否能送達 {{app}}。只會記錄事件數量，絕不記錄您按了哪些按鍵。",
-        "run": "執行 10 秒診斷",
-        "running": "正在監聽… 請按幾次您的快捷鍵（例如 Option+Space）",
-        "secureInputLabel": "Secure Input",
-        "enabled": "已啟用",
-        "disabled": "已停用",
-        "holder": "被 {{name}}（pid {{pid}}）占用",
-        "holderUnknown": "找不到占用的程式",
-        "keyDown": "按鍵按下",
-        "keyUp": "按鍵放開",
-        "flagsChanged": "修飾鍵",
-        "mouse": "滑鼠",
-        "verdictBlocked": "Secure Input 正在阻擋按鍵事件——在問題解決前，包含一般按鍵的快捷鍵無法運作。",
-        "verdictSuspicious": "收到了修飾鍵事件，但沒有按鍵事件——即使 Secure Input 回報為已停用，仍有程式在抑制按鍵。請在 GitHub 上回報此問題。",
-        "verdictOk": "按鍵事件正常送達 {{app}}。",
-        "verdictNoEvents": "未擷取到任何事件——測試期間您有按鍵嗎？",
-        "failed": "診斷失敗：{{error}}"
-      },
-      "whatsNewPreview": {
-        "title": "預覽新功能",
-        "description": "開啟最新內建版本資訊，且不標記為已看過",
-        "button": "預覽",
-        "noNotes": "找不到內建版本資訊",
-        "error": "無法預覽版本資訊"
-      },
-      "onboardingPreview": {
-        "gpuButton": "GPU",
-        "title": "預覽新手引導",
-        "description": "預覽新手引導畫面，而不變更權限、模型或完成狀態",
-        "permissionsButton": "權限",
-        "modelsButton": "模型選擇",
-        "exitButton": "結束預覽",
-        "languagesButton": "Languages"
-      },
-      "appendTrailingNewline": {
-        "label": "Append Trailing New Line",
-        "description": "Add a newline after pasted transcription"
-      },
-      "sessionToasts": {
-        "title": "Recent errors and warnings ({{count}})",
-        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
-        "filters": {
-          "errors": "Show errors ({{count}})",
-          "errorsDescription": "Include error toasts in the list.",
-          "warnings": "Show warnings ({{count}})",
-          "warningsDescription": "Include warning toasts in the list."
-        },
-        "levels": {
-          "error": "Error",
-          "warning": "Warning"
-        },
-        "empty": "No errors or warnings this session.",
-        "filteredEmpty": "Hidden by the filters above.",
-        "action": "Action offered: {{label}}"
-      },
-      "interfaceScale": {
-        "label": "Interface scale",
-        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
-      }
-    },
-    "about": {
-      "title": "關於",
-      "version": {
-        "title": "版本",
-        "description": "{{app}} 的目前版本"
-      },
-      "appDataDirectory": {
-        "title": "應用程式資料目錄",
-        "description": "{{app}} 儲存資料的位置"
-      },
-      "sourceCode": {
-        "title": "原始碼",
-        "description": "檢視原始碼並參與貢獻",
-        "button": "在 GitHub 上檢視"
-      },
-      "acknowledgments": {
-        "title": "致謝",
-        "ggml": {
-          "title": "ggml",
-          "description": "針對 OpenAI Whisper 自動語音辨識模型的高效能推理引擎",
-          "details": "{{app}} 使用 ggml 進行快速的本機語音轉文字處理。感謝 Georgi Gerganov 和貢獻者們的傑出工作"
-        },
-        "rnnoise": {
-          "title": "RNNoise / nnnoiseless",
-          "description": "Recurrent-network noise suppression, pure Rust",
-          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
-        },
-        "handy": {
-          "title": "Handy",
-          "description": "The project {{app}} is forked from",
-          "details": "{{app}} began as a fork of Handy by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the Handy contributors."
-        }
-      },
-      "whatsNewUpdates": {
-        "label": "顯示新功能",
-        "description": "{{app}} 更新後顯示版本資訊"
       }
     },
     "statistics": {
@@ -1069,6 +871,246 @@
         "error": {
           "description": "Failed to load statistics summary.",
           "retry": "Retry"
+        }
+      }
+    },
+    "debug": {
+      "title": "偵錯",
+      "logDirectory": {
+        "title": "日誌目錄",
+        "description": "日誌檔案的儲存位置"
+      },
+      "liveLogs": {
+        "title": "即時日誌",
+        "description": "即時串流應用程式日誌，無需開啟日誌檔即可診斷問題。僅顯示此面板開啟期間產生的日誌；遵循上方的「日誌等級」設定。",
+        "live": "即時",
+        "paused": "已暫停",
+        "pause": "暫停",
+        "resume": "繼續",
+        "copied": "已複製",
+        "lineCount": "{{count}} 行",
+        "empty": "正在等待日誌…… 應用程式產生日誌時會顯示於此。",
+        "noFilterMatch": "No lines match this tag.",
+        "allTags": "ALL"
+      },
+      "updateChecks": {
+        "label": "檢查更新",
+        "description": "自動檢查 {{app}} 的新版本",
+        "lockedDescription": "已被系統設定停用 ({{envVar}})"
+      },
+      "whatsNewPreview": {
+        "title": "預覽新功能",
+        "description": "開啟最新內建版本資訊，且不標記為已看過",
+        "button": "預覽",
+        "noNotes": "找不到內建版本資訊",
+        "error": "無法預覽版本資訊"
+      },
+      "onboardingPreview": {
+        "gpuButton": "GPU",
+        "title": "預覽新手引導",
+        "description": "預覽新手引導畫面，而不變更權限、模型或完成狀態",
+        "permissionsButton": "權限",
+        "modelsButton": "模型選擇",
+        "exitButton": "結束預覽",
+        "languagesButton": "Languages"
+      },
+      "soundTheme": {
+        "label": "聲音主題",
+        "description": "選擇錄製開始和停止回饋的聲音主題",
+        "options": {
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Custom"
+        },
+        "preview": "Preview sound theme (plays start then stop)"
+      },
+      "wordCorrectionThreshold": {
+        "title": "詞彙修正閾值",
+        "description": "自訂詞彙修正的靈敏度"
+      },
+      "historyLimit": {
+        "title": "歷史紀錄上限",
+        "description": "歷史紀錄的最大保留筆數",
+        "entries": "筆"
+      },
+      "recordingRetention": {
+        "title": "自動刪除錄音",
+        "description": "自動刪除舊錄音以節省空間",
+        "never": "從不",
+        "preserveLimit": "保留最新 {{count}} 筆",
+        "days3": "3 天後",
+        "weeks2": "2 週後",
+        "months3": "3 個月後",
+        "placeholder": "選擇保留期限..."
+      },
+      "alwaysOnMicrophone": {
+        "label": "麥克風常開",
+        "description": "保持麥克風啟用以獲得更快的回應"
+      },
+      "clamshellMicrophone": {
+        "title": "闔蓋麥克風",
+        "description": "筆記型電腦闔蓋時使用的麥克風"
+      },
+      "postProcessingToggle": {
+        "label": "後處理",
+        "description": "啟用轉錄後的 AI 文字最佳化"
+      },
+      "muteWhileRecording": {
+        "label": "錄製時靜音",
+        "description": "錄製期間靜音系統音訊"
+      },
+      "appendTrailingSpace": {
+        "label": "附加尾部空格",
+        "description": "在貼上的轉錄後新增空格"
+      },
+      "appendTrailingNewline": {
+        "label": "Append Trailing New Line",
+        "description": "Add a newline after pasted transcription"
+      },
+      "keyboardImplementation": {
+        "title": "鍵盤實作",
+        "description": "選擇鍵盤快捷鍵的後端",
+        "bindingsReset": "鍵盤快捷鍵不相容，已重設為預設值"
+      },
+      "pasteDelay": {
+        "title": "貼上延遲（前）",
+        "description": "複製文字後、發送貼上按鍵前的延遲（毫秒）。如果沒有貼上任何內容，請增加此值。"
+      },
+      "pasteDelayAfter": {
+        "title": "貼上延遲（後）",
+        "description": "發送貼上按鍵後、還原先前剪貼簿前的延遲（毫秒）。如果貼上的是舊的剪貼簿內容而非轉錄文字，請增加此值。"
+      },
+      "holdThreshold": {
+        "title": "長按判定時長",
+        "description": "僅適用於「自動」模式：快捷鍵需要按住多久（毫秒）才算作按住而不是輕按。如果短暫按住後錄音仍持續，請調低；如果刻意的輕按被視為按住，請調高。"
+      },
+      "reliablePaste": {
+        "title": "可靠貼上（Beta）",
+        "description": "在目標應用程式真正讀取轉錄文字之後才還原剪貼簿，而不是等待固定延遲。用於解決系統負載較高時貼上舊剪貼簿內容的問題。需要使用剪貼簿類的貼上方式；僅支援 macOS 與 Windows。"
+      },
+      "recordingBuffer": {
+        "title": "額外錄音緩衝",
+        "description": "放開按鍵後繼續錄音的額外時間（毫秒），以捕捉尾音。0 = 無額外緩衝。"
+      },
+      "keyboardDiagnostic": {
+        "title": "鍵盤診斷",
+        "description": "檢查鍵盤事件是否能送達 {{app}}。只會記錄事件數量，絕不記錄您按了哪些按鍵。",
+        "run": "執行 10 秒診斷",
+        "running": "正在監聽… 請按幾次您的快捷鍵（例如 Option+Space）",
+        "secureInputLabel": "Secure Input",
+        "enabled": "已啟用",
+        "disabled": "已停用",
+        "holder": "被 {{name}}（pid {{pid}}）占用",
+        "holderUnknown": "找不到占用的程式",
+        "keyDown": "按鍵按下",
+        "keyUp": "按鍵放開",
+        "flagsChanged": "修飾鍵",
+        "mouse": "滑鼠",
+        "verdictBlocked": "Secure Input 正在阻擋按鍵事件——在問題解決前，包含一般按鍵的快捷鍵無法運作。",
+        "verdictSuspicious": "收到了修飾鍵事件，但沒有按鍵事件——即使 Secure Input 回報為已停用，仍有程式在抑制按鍵。請在 GitHub 上回報此問題。",
+        "verdictOk": "按鍵事件正常送達 {{app}}。",
+        "verdictNoEvents": "未擷取到任何事件——測試期間您有按鍵嗎？",
+        "failed": "診斷失敗：{{error}}"
+      },
+      "sessionToasts": {
+        "title": "Recent errors and warnings ({{count}})",
+        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
+        "filters": {
+          "errors": "Show errors ({{count}})",
+          "errorsDescription": "Include error toasts in the list.",
+          "warnings": "Show warnings ({{count}})",
+          "warningsDescription": "Include warning toasts in the list."
+        },
+        "levels": {
+          "error": "Error",
+          "warning": "Warning"
+        },
+        "empty": "No errors or warnings this session.",
+        "filteredEmpty": "Hidden by the filters above.",
+        "action": "Action offered: {{label}}"
+      },
+      "interfaceScale": {
+        "label": "Interface scale",
+        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
+      }
+    },
+    "about": {
+      "title": "關於",
+      "version": {
+        "title": "版本",
+        "description": "{{app}} 的目前版本",
+        "portableBadge": "Portable",
+        "copyTooltip": "Copy build and engine diagnostics",
+        "copied": "Copied"
+      },
+      "updates": {
+        "title": "Updates",
+        "channel": {
+          "title": "Release Channel",
+          "description": "Choose how frequently {{app}} receives updates"
+        },
+        "channels": {
+          "stable": {
+            "label": "Stable",
+            "description": "Tested official releases"
+          },
+          "weekly": {
+            "label": "Weekly",
+            "description": "Weekly rolling preview builds"
+          },
+          "nightly": {
+            "label": "Nightly",
+            "description": "Daily rolling preview builds"
+          },
+          "dev": {
+            "label": "Dev",
+            "description": "Latest commit builds from main"
+          }
+        },
+        "statusTitle": "Update Status",
+        "checkNow": "Check for Updates",
+        "retry": "Retry",
+        "installAndRestart": "Install & Restart",
+        "openRelease": "Open Release",
+        "status": {
+          "idle": "Ready to check for updates",
+          "checking": "Checking {{channel}} channel...",
+          "upToDate": "Up to date (v{{version}})",
+          "ahead": "Ahead of channel (running v{{current}}, channel is {{remote}})",
+          "available": "Update available: {{version}}",
+          "devBuild": "Local development build (latest on channel: {{version}})",
+          "failed": "Update check failed"
+        }
+      },
+      "whatsNewUpdates": {
+        "label": "顯示新功能",
+        "description": "{{app}} 更新後顯示版本資訊"
+      },
+      "appDataDirectory": {
+        "title": "應用程式資料目錄",
+        "description": "{{app}} 儲存資料的位置"
+      },
+      "sourceCode": {
+        "title": "原始碼",
+        "description": "檢視原始碼並參與貢獻",
+        "button": "在 GitHub 上檢視"
+      },
+      "acknowledgments": {
+        "title": "致謝",
+        "ggml": {
+          "title": "ggml",
+          "description": "針對 OpenAI Whisper 自動語音辨識模型的高效能推理引擎",
+          "details": "{{app}} 使用 ggml 進行快速的本機語音轉文字處理。感謝 Georgi Gerganov 和貢獻者們的傑出工作"
+        },
+        "rnnoise": {
+          "title": "RNNoise / nnnoiseless",
+          "description": "Recurrent-network noise suppression, pure Rust",
+          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
+        },
+        "handy": {
+          "title": "Handy",
+          "description": "The project {{app}} is forked from",
+          "details": "{{app}} began as a fork of Handy by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the Handy contributors."
         }
       }
     },
@@ -1317,13 +1359,92 @@
       }
     },
     "overlay": {
+      "preview": {
+        "title": "Preview",
+        "description": "Runs a real recording of the primary model — streaming live text when it can — whose only output is the overlay itself: nothing is typed or pasted anywhere, and no audio is kept. Watch the card and change its settings while it runs; it stops when you stop it, on the cancel hotkey, and at a 10-minute cap.",
+        "start": "Start overlay preview",
+        "stop": "Stop preview",
+        "runningNote": "Preview running — the transcription hotkeys are busy until you stop it. Changes below apply as the card re-reads its settings."
+      },
       "groups": {
         "appearance": "Appearance",
-        "stats": "Speech stats",
-        "window": "Window"
+        "window": "Window",
+        "stats": "Speech stats"
+      },
+      "window": {
+        "fadeMs": {
+          "label": "Fade duration",
+          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
+        },
+        "cornerRadius": {
+          "label": "Corner radius",
+          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
+        },
+        "resetPosition": {
+          "label": "Reset position",
+          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
+        },
+        "resetPositionButton": "Reset position",
+        "noManualPosition": "The overlay is at its default position"
       },
       "hiddenNote": "The overlay is off. Choose Minimal or Live above to configure what it shows.",
       "scope": {
+        "showCircular": {
+          "label": "Circular spectrum",
+          "description": "A third view beside the spectrum and the waveform: the analyser's bins, with their inversion appended and prepended, are added into one symmetric signal that wraps once around a full circle — two branches at radius 1+s and 1-s, the whole figure rotated 90° so the seam sits at the side of the ring."
+        },
+        "circularBars": {
+          "label": "Radial bars",
+          "description": "Draw radial bars between the inner and outer ring instead of the two loops drawn as joined lines, with the band between them filled."
+        },
+        "circularBins": {
+          "label": "Circular bins",
+          "description": "How many display bins the loop has (12–240). The analyser's bins are peak-pooled down to this many, so fewer means chunkier bars."
+        },
+        "circularGain": {
+          "label": "Circular gain",
+          "description": "Fixed display gain of the loop: the bins are scaled by this and clamped — never normalised dynamically, so the ring breathes with the signal instead of always filling."
+        },
+        "circularSignalScale": {
+          "label": "Circular intensity",
+          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
+        },
+        "circularFloor": {
+          "label": "Circular floor",
+          "description": "Bars below this fraction of full scale are not drawn. Raise it until the room's ambient tone stops painting the ring — without a floor the loop reads as a filled disc."
+        },
+        "circularSize": {
+          "label": "Circular size",
+          "description": "Side of the square circular-spectrum view, in pixels. Make it much larger than the other views — the window grows to fit."
+        },
+        "circularBackground": {
+          "label": "Full-window background",
+          "description": "Draw the circular spectrum behind the whole overlay window, as a background layer under the card, instead of as its own view."
+        },
+        "spectrumScale": {
+          "label": "Spectrum size",
+          "description": "Scales the linear spectrum view up or down, in percent of its base size. The overlay window grows to fit."
+        },
+        "spectrumSignalScale": {
+          "label": "Spectrum intensity",
+          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
+        },
+        "waveScale": {
+          "label": "Waveform size",
+          "description": "Scales the raw-audio waveform view up or down, in percent of its base size. The overlay window grows to fit."
+        },
+        "waveSignalScale": {
+          "label": "Waveform intensity",
+          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
+        },
+        "waveInsideCircular": {
+          "label": "Waveform inside ring",
+          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
+        },
+        "circularShowInner": {
+          "label": "Show inner loop",
+          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
+        },
         "title": "Analyser",
         "description": "The picture of the microphone the overlay draws while you record: a spectrum and a trace of the raw audio, both computed with the Live FFT page's analysis settings.",
         "showSpectrum": {
@@ -1372,86 +1493,7 @@
           "description": "Height of the views; above 22 px the control row grows to fit."
         },
         "analysisNote": "Scale, window, EQ, weighting, dB range, ballistics and update rate are the Live FFT page's settings.",
-        "openLiveFft": "Open Live FFT",
-        "showCircular": {
-          "label": "Circular spectrum",
-          "description": "A third view beside the spectrum and the waveform: the analyser's bins, with their inversion appended and prepended, are added into one symmetric signal that wraps once around a full circle — two branches at radius 1+s and 1-s, the whole figure rotated 90° so the seam sits at the side of the ring."
-        },
-        "circularBars": {
-          "label": "Radial bars",
-          "description": "Draw radial bars between the inner and outer ring instead of the two loops drawn as joined lines, with the band between them filled."
-        },
-        "circularBins": {
-          "label": "Circular bins",
-          "description": "How many display bins the loop has (12–240). The analyser's bins are peak-pooled down to this many, so fewer means chunkier bars."
-        },
-        "circularGain": {
-          "label": "Circular gain",
-          "description": "Fixed display gain of the loop: the bins are scaled by this and clamped — never normalised dynamically, so the ring breathes with the signal instead of always filling."
-        },
-        "circularFloor": {
-          "label": "Circular floor",
-          "description": "Bars below this fraction of full scale are not drawn. Raise it until the room's ambient tone stops painting the ring — without a floor the loop reads as a filled disc."
-        },
-        "circularSize": {
-          "label": "Circular size",
-          "description": "Side of the square circular-spectrum view, in pixels. Make it much larger than the other views — the window grows to fit."
-        },
-        "circularBackground": {
-          "label": "Full-window background",
-          "description": "Draw the circular spectrum behind the whole overlay window, as a background layer under the card, instead of as its own view."
-        },
-        "spectrumScale": {
-          "label": "Spectrum size",
-          "description": "Scales the linear spectrum view up or down, in percent of its base size. The overlay window grows to fit."
-        },
-        "waveScale": {
-          "label": "Waveform size",
-          "description": "Scales the raw-audio waveform view up or down, in percent of its base size. The overlay window grows to fit."
-        },
-        "circularSignalScale": {
-          "label": "Circular intensity",
-          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
-        },
-        "spectrumSignalScale": {
-          "label": "Spectrum intensity",
-          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
-        },
-        "waveSignalScale": {
-          "label": "Waveform intensity",
-          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
-        },
-        "waveInsideCircular": {
-          "label": "Waveform inside ring",
-          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
-        },
-        "circularShowInner": {
-          "label": "Show inner loop",
-          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
-        }
-      },
-      "preview": {
-        "title": "Preview",
-        "description": "Runs a real recording of the primary model — streaming live text when it can — whose only output is the overlay itself: nothing is typed or pasted anywhere, and no audio is kept. Watch the card and change its settings while it runs; it stops when you stop it, on the cancel hotkey, and at a 10-minute cap.",
-        "start": "Start overlay preview",
-        "stop": "Stop preview",
-        "runningNote": "Preview running — the transcription hotkeys are busy until you stop it. Changes below apply as the card re-reads its settings."
-      },
-      "window": {
-        "fadeMs": {
-          "label": "Fade duration",
-          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
-        },
-        "cornerRadius": {
-          "label": "Corner radius",
-          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
-        },
-        "resetPosition": {
-          "label": "Reset position",
-          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
-        },
-        "resetPositionButton": "Reset position",
-        "noManualPosition": "The overlay is at its default position"
+        "openLiveFft": "Open Live FFT"
       }
     },
     "liveFft": {
@@ -1988,6 +2030,12 @@
     "installing": "安裝中...",
     "preparing": "準備中...",
     "checkForUpdates": "檢查更新",
+    "updateFailed": "Update failed",
+    "aheadOfChannel": "Ahead of channel",
+    "devBuildLatest": "Dev · {{version}}",
+    "updateDialogTitle": "Update available",
+    "devBuildDialogTitle": "Local development build",
+    "devBuildDialogMessage": "This is a local development build and will not self-update. You can inspect or download the published build on GitHub Releases.",
     "portableUpdateTitle": "需要手動更新",
     "portableUpdateMessage": "可攜式安裝無法自動更新。請透過下方按鈕下載適用於你的系統的安裝程式，執行後安裝到相同資料夾，你的 Data/ 資料夾（設定、模型、錄音）會保留在原處。",
     "portableUpdateButton": "下載安裝程式",
@@ -2005,18 +2053,21 @@
       "vramTitle": "VRAM {{used}} of {{total}}"
     }
   },
+  "whatsNew": {
+    "title": "{{app}} v{{version}} 新功能"
+  },
   "common": {
     "loading": "載入中...",
+    "downloading": "Downloading...",
+    "downloadingCount": "{{count}} downloading...",
+    "downloadSpeed": "{{speed}} MB/s",
     "delete": "刪除",
+    "cancel": "Cancel",
     "close": "關閉",
     "open": "開啟",
     "copy": "複製",
     "clear": "清除",
     "noOptionsFound": "未找到選項",
-    "downloadSpeed": "{{speed}} MB/s",
-    "downloading": "Downloading...",
-    "downloadingCount": "{{count}} downloading...",
-    "cancel": "Cancel",
     "play": "播放",
     "pause": "暫停",
     "moreInformation": "更多資訊",
@@ -2094,6 +2145,25 @@
       "dark": "深色"
     }
   },
+  "accentColor": {
+    "title": "Accent Color",
+    "description": "Choose a custom color for the interface, icons, and recording overlay",
+    "custom": "Custom Color",
+    "reset": "Reset to Default",
+    "presets": {
+      "cyan": "Neon Cyan",
+      "magenta": "Neon Magenta",
+      "lime": "Terminal Green",
+      "gold": "Gold",
+      "pink": "Rose",
+      "amber": "Amber",
+      "emerald": "Emerald",
+      "sky": "Sky Blue",
+      "indigo": "Indigo",
+      "crimson": "Crimson",
+      "purple": "Purple"
+    }
+  },
   "overlay": {
     "transcribing": "正在轉錄...",
     "processing": "處理中...",
@@ -2105,9 +2175,6 @@
     "awaitingText": "no live text yet",
     "dragGripTooltip": "Drag to reposition the overlay",
     "loadingModel": "正在載入模型..."
-  },
-  "whatsNew": {
-    "title": "{{app}} v{{version}} 新功能"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} 可能正在阻擋 1 個快捷鍵",
@@ -2140,13 +2207,13 @@
       "unloadModel": "Unload Model",
       "loadingModel": "Loading...",
       "unloadingModel": "Unloading...",
-      "languageNotApplicable": "This model does not support language selection",
-      "disableModel": "Disable",
-      "translateToEnglish": "Translate to English",
       "loadedSuccessfully": "Model loaded successfully",
       "unloadedSuccessfully": "Model unloaded successfully",
       "loadFailed": "Failed to load model",
       "unloadFailed": "Failed to unload model",
+      "languageNotApplicable": "This model does not support language selection",
+      "disableModel": "Disable",
+      "translateToEnglish": "Translate to English",
       "count": {
         "label": "Number of extra models",
         "description": "How many models run alongside the primary model, up to {{max}}. Each one adds a transcription of every recording (and a live stream in Multi Streaming STT), so more models means more work for your GPU and CPU."
@@ -2157,6 +2224,10 @@
       "latency": "Model {{number}} streaming latency",
       "latencyHint": "Used when this model streams live beside the primary (Multi Streaming STT), for this slot only.",
       "latencyFollowModel": "Use model setting"
+    },
+    "keepModelsLoaded": {
+      "label": "Keep Extra Models Loaded",
+      "description": "Keep the 2nd, 3rd, and 4th models in memory between multi-STT uses for faster subsequent transcriptions (uses more memory)"
     },
     "mergePrompt": {
       "title": "Merge Prompt",
@@ -2200,10 +2271,6 @@
       "noModels": "No additional models loaded",
       "primary": "Primary"
     },
-    "keepModelsLoaded": {
-      "label": "Keep Extra Models Loaded",
-      "description": "Keep the 2nd, 3rd, and 4th models in memory between multi-STT uses for faster subsequent transcriptions (uses more memory)"
-    },
     "performanceMode": {
       "title": "Performance Mode",
       "fullPowerLabel": "Full Power Shortcut",
@@ -2218,25 +2285,6 @@
         "label": "Trigger Performance Mode at 1st Keybind",
         "description": "Trigger the Full Power shortcut immediately upon starting Multi-STT recording instead of waiting until recording ends"
       }
-    }
-  },
-  "accentColor": {
-    "title": "Accent Color",
-    "description": "Choose a custom color for the interface, icons, and recording overlay",
-    "custom": "Custom Color",
-    "reset": "Reset to Default",
-    "presets": {
-      "cyan": "Neon Cyan",
-      "magenta": "Neon Magenta",
-      "lime": "Terminal Green",
-      "gold": "Gold",
-      "pink": "Rose",
-      "amber": "Amber",
-      "emerald": "Emerald",
-      "sky": "Sky Blue",
-      "indigo": "Indigo",
-      "crimson": "Crimson",
-      "purple": "Purple"
     }
   },
   "hotkeySidebar": {

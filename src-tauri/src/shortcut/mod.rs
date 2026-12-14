@@ -1176,10 +1176,47 @@ pub fn change_update_checks_setting(app: AppHandle, enabled: bool) -> Result<(),
     settings.update_checks_enabled = enabled;
     settings::write_settings(&app, settings);
 
+    if !enabled {
+        if let Some(mgr) = app.try_state::<crate::updater::UpdaterManager>() {
+            mgr.clear_pending(&app);
+        }
+    }
+
     let _ = app.emit(
         crate::settings::SettingsChanged::NAME,
         crate::settings::SettingsChanged {
             setting: "update_checks_enabled".into(),
+        },
+    );
+
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn change_update_channel_setting(
+    app: AppHandle,
+    channel: settings::UpdateChannel,
+) -> Result<(), String> {
+    if settings::update_checks_forced_disabled() {
+        return Err(format!(
+            "Update checks are disabled by system configuration ({}DISABLE_UPDATER)",
+            app_identity::ENV_PREFIX
+        ));
+    }
+
+    let mut settings = settings::get_settings(&app);
+    settings.update_channel = channel;
+    settings::write_settings(&app, settings);
+
+    if let Some(mgr) = app.try_state::<crate::updater::UpdaterManager>() {
+        mgr.clear_pending(&app);
+    }
+
+    let _ = app.emit(
+        crate::settings::SettingsChanged::NAME,
+        crate::settings::SettingsChanged {
+            setting: "update_channel".into(),
         },
     );
 

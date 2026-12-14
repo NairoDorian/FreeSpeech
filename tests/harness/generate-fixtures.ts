@@ -114,6 +114,7 @@ const IPC_PAYLOADS: Record<string, string> = {
   get_secure_input_status: "SecureInputStatus",
   get_windows_microphone_permission_status: "WindowsMicrophonePermissionStatus",
   check_custom_sounds: "CustomSounds",
+  get_build_info: "BuildInfo",
 
   // History and statistics.
   get_history_entries: "PaginatedHistory",

@@ -19,10 +19,10 @@
     "postProcessing": "後処理",
     "history": "履歴",
     "recall": "Recall",
+    "statistics": "Statistics",
     "debug": "デバッグ",
     "about": "概要",
     "multiStt": "Multi STT",
-    "statistics": "Statistics",
     "fileTranscription": "Transcribe Files",
     "liveMode": "Live Mode",
     "liveFft": "Live FFT",
@@ -160,6 +160,7 @@
   },
   "modelSelector": {
     "custom": "カスタム",
+    "legacy": "旧式",
     "streaming": "ストリーミング",
     "active": "アクティブ",
     "switching": "切替中…",
@@ -176,18 +177,17 @@
     "noModelDownloadRequired": "モデルなし - ダウンロードが必要",
     "statusTitle": "Model status: {{status}}",
     "deleteModel": "{{modelName}}を削除",
-    "capabilities": {
-      "languageSelection": "複数の入力言語をサポート",
-      "languageCount": "{{total}}言語",
-      "translation": "英語への翻訳が可能",
-      "translate": "英語に翻訳",
-      "singleLanguage": "この言語のみ対応",
-      "languageOnly": "{{language}}のみ",
-      "streaming": "話しながらリアルタイムで文字起こしを表示"
-    },
     "cancel": "キャンセル",
     "cancelDownload": "ダウンロードをキャンセル",
-    "legacy": "旧式",
+    "capabilities": {
+      "languageSelection": "複数の入力言語をサポート",
+      "singleLanguage": "この言語のみ対応",
+      "languageCount": "{{total}}言語",
+      "languageOnly": "{{language}}のみ",
+      "translation": "英語への翻訳が可能",
+      "translate": "英語に翻訳",
+      "streaming": "話しながらリアルタイムで文字起こしを表示"
+    },
     "backend": {
       "title": "Backend",
       "auto": "Auto",
@@ -255,30 +255,6 @@
   "settings": {
     "modelSettings": {
       "title": "{{model}} の設定"
-    },
-    "models": {
-      "title": "文字起こしのモデル",
-      "description": "文字起こしのモデルを選択するか、追加のモデルをダウンロードします。異なるモデルは精度と速度のレベルが異なります。",
-      "deleteConfirm": "{{modelName}}を削除してもよろしいですか? 再度使用するにはダウンロードが必要です。",
-      "deleteActiveConfirm": "{{modelName}}は現在使用中のモデルです。削除すると、新しいモデルを選択するまで文字起こしが停止します。本当に削除しますか?",
-      "deleteTitle": "モデルを削除",
-      "filters": {
-        "allLanguages": "すべての言語",
-        "streaming": "リアルタイム文字起こしに対応するモデルを絞り込む",
-        "translation": "英語への翻訳に対応するモデルを絞り込む"
-      },
-      "noModelsMatch": "このフィルターに一致するモデルがありません。",
-      "yourModels": "ダウンロード済みモデル",
-      "availableModels": "ダウンロード可能",
-      "searchPlaceholder": "モデルを名前で検索…",
-      "rescan": {
-        "tooltip": "{{app}} を使わずに models フォルダーまたは Hugging Face キャッシュに追加されたモデルを再スキャンします"
-      },
-      "openFolder": "Open Models Folder",
-      "openPluginsFolder": "Open Architecture Plugins Folder",
-      "openPluginsFolderEmpty": "Open the architecture plugins folder (transcribe-arch-*.dll)",
-      "openPluginsFolderLoaded_one": "Open the architecture plugins folder ({{count}} external plugin loaded)",
-      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)"
     },
     "general": {
       "title": "一般",
@@ -356,6 +332,30 @@
         "addSuggested": "Add them"
       }
     },
+    "models": {
+      "title": "文字起こしのモデル",
+      "description": "文字起こしのモデルを選択するか、追加のモデルをダウンロードします。異なるモデルは精度と速度のレベルが異なります。",
+      "searchPlaceholder": "モデルを名前で検索…",
+      "yourModels": "ダウンロード済みモデル",
+      "availableModels": "ダウンロード可能",
+      "deleteConfirm": "{{modelName}}を削除してもよろしいですか? 再度使用するにはダウンロードが必要です。",
+      "deleteActiveConfirm": "{{modelName}}は現在使用中のモデルです。削除すると、新しいモデルを選択するまで文字起こしが停止します。本当に削除しますか?",
+      "deleteTitle": "モデルを削除",
+      "filters": {
+        "allLanguages": "すべての言語",
+        "streaming": "リアルタイム文字起こしに対応するモデルを絞り込む",
+        "translation": "英語への翻訳に対応するモデルを絞り込む"
+      },
+      "rescan": {
+        "tooltip": "{{app}} を使わずに models フォルダーまたは Hugging Face キャッシュに追加されたモデルを再スキャンします"
+      },
+      "openFolder": "Open Models Folder",
+      "openPluginsFolder": "Open Architecture Plugins Folder",
+      "openPluginsFolderEmpty": "Open the architecture plugins folder (transcribe-arch-*.dll)",
+      "openPluginsFolderLoaded_one": "Open the architecture plugins folder ({{count}} external plugin loaded)",
+      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)",
+      "noModelsMatch": "このフィルターに一致するモデルがありません。"
+    },
     "sound": {
       "title": "サウンド",
       "microphone": {
@@ -396,6 +396,10 @@
       "experimentalToggle": {
         "label": "実験的な機能",
         "description": "まだ開発中の実験的な機能を有効にします。"
+      },
+      "saveRawAudio": {
+        "label": "Save Raw Uncompressed Audio",
+        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
       },
       "lazyStreamClose": {
         "label": "文字起こし間でマイクを有効にする",
@@ -493,15 +497,15 @@
           "clipboardCtrlShiftV": "クリップボード (Ctrl+Shift+V)",
           "clipboardShiftInsert": "クリップボード (Shift+Insert)",
           "direct": "直接",
+          "directStreaming": "Direct Streaming",
           "none": "なし",
-          "externalScript": "外部スクリプト",
-          "directStreaming": "Direct Streaming"
+          "externalScript": "外部スクリプト"
         },
-        "externalScriptPlaceholder": "/path/to/your/script.sh",
         "directStreamingSpeed": {
           "label": "Direct Streaming Speed",
           "description": "Speed at which characters are typed directly into the active application (in characters per second)."
-        }
+        },
+        "externalScriptPlaceholder": "/path/to/your/script.sh"
       },
       "typingTool": {
         "title": "タイピングツール",
@@ -578,6 +582,14 @@
         "title": "音声区間検出 (VAD)",
         "description": "録音から無音部分を除去します。ストリーミング対応モデルはより長い音声検出区間を使用します。VAD を無効にすると音声をそのまま録音します。"
       },
+      "speechStats": {
+        "title": "Speech Stats in Overlay",
+        "description": "Show live speech statistics in the recording overlay: whether you are speaking or paused, a timer that counts only while you are actually talking, and your running average words per minute. Words per minute needs a streaming-capable model, since it is measured from the live transcription.",
+        "pauseHold": {
+          "label": "Pause Tolerance",
+          "description": "How long silence must last before the speech timer stops counting. Shorter gaps are treated as part of the same sentence, so the timer does not stall between words."
+        }
+      },
       "fillerWordRemoval": {
         "title": "フィラー語を削除",
         "description": "文字起こしから一般的なフィラー語を削除します。残すにはオフにしてください。"
@@ -592,18 +604,6 @@
         "unitDescription": "Seconds or minutes for the timeout value.",
         "seconds": "Seconds",
         "minutes": "Minutes"
-      },
-      "saveRawAudio": {
-        "label": "Save Raw Uncompressed Audio",
-        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
-      },
-      "speechStats": {
-        "title": "Speech Stats in Overlay",
-        "description": "Show live speech statistics in the recording overlay: whether you are speaking or paused, a timer that counts only while you are actually talking, and your running average words per minute. Words per minute needs a streaming-capable model, since it is measured from the live transcription.",
-        "pauseHold": {
-          "label": "Pause Tolerance",
-          "description": "How long silence must last before the speech timer stops counting. Shorter gaps are treated as part of the same sentence, so the timer does not stall between words."
-        }
       },
       "vadSensitivity": {
         "label": "VAD Threshold",
@@ -708,6 +708,13 @@
     "history": {
       "title": "履歴",
       "openFolder": "録音フォルダを開く",
+      "deleteRecordings": "Delete Recordings",
+      "deleteRecordingsConfirmTitle": "Delete All Recordings",
+      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
+      "deleteRecordingsConfirmButton": "Delete Everything",
+      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
+      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
+      "deleting": "Deleting...",
       "loading": "履歴を読み込み中…",
       "empty": "まだ文字起こしがありません。録音を開始して履歴を作成しましょう!",
       "copyToClipboard": "文字起こしをクリップボードにコピー",
@@ -723,13 +730,6 @@
       "retranscribeSuccess": "Transcription updated",
       "transcribing": "文字起こし中…",
       "transcriptionFailed": "文字起こしに失敗しました。リトライアイコンを使用して再文字起こしできます。",
-      "deleteRecordings": "Delete Recordings",
-      "deleteRecordingsConfirmTitle": "Delete All Recordings",
-      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
-      "deleteRecordingsConfirmButton": "Delete Everything",
-      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
-      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
-      "deleting": "Deleting...",
       "searchPlaceholder": "Search history...",
       "filterAll": "All",
       "filterSaved": "Saved",
@@ -776,204 +776,6 @@
         "model": "Transcribed in {{language}}, as the model detected it",
         "detected": "Transcribed in {{language}}, picked by the language detector from the languages you speak",
         "fallback": "Transcribed in {{language}} as a fallback: your choice did not fit this model, or the language could not be detected"
-      }
-    },
-    "debug": {
-      "title": "デバッグ",
-      "logDirectory": {
-        "title": "ログディレクトリ",
-        "description": "ログファイルの保存場所"
-      },
-      "liveLogs": {
-        "title": "ライブログ",
-        "description": "ログファイルを開かずに問題を診断できるよう、アプリのログをリアルタイムで表示します。このパネルを開いている間に出力されたログのみが表示され、上記の「ログレベル」設定に従います。",
-        "live": "ライブ",
-        "paused": "一時停止中",
-        "pause": "一時停止",
-        "resume": "再開",
-        "copied": "コピーしました",
-        "lineCount": "{{count}}行",
-        "empty": "ログを待機中… アプリが出力すると、ここにエントリが表示されます。",
-        "noFilterMatch": "No lines match this tag.",
-        "allTags": "ALL"
-      },
-      "updateChecks": {
-        "label": "アップデートを確認",
-        "description": "{{app}} の新しいバージョンを自動的にチェック",
-        "lockedDescription": "システム設定により無効化されています ({{envVar}})"
-      },
-      "soundTheme": {
-        "label": "サウンドテーマ",
-        "description": "録音開始・停止フィードバックのサウンドテーマを選択",
-        "options": {
-          "marimba": "Marimba",
-          "pop": "Pop",
-          "custom": "Custom"
-        },
-        "preview": "Preview sound theme (plays start then stop)"
-      },
-      "wordCorrectionThreshold": {
-        "title": "単語修正しきい値",
-        "description": "カスタム単語修正の感度"
-      },
-      "historyLimit": {
-        "title": "履歴上限",
-        "description": "保持する履歴エントリーの最大数",
-        "entries": "件"
-      },
-      "recordingRetention": {
-        "title": "録音の自動削除",
-        "description": "古い録音を自動的に削除して容量を節約",
-        "never": "しない",
-        "preserveLimit": "最新{{count}}件を保持",
-        "days3": "3日後",
-        "weeks2": "2週間後",
-        "months3": "3ヶ月後",
-        "placeholder": "保持期間を選択…"
-      },
-      "alwaysOnMicrophone": {
-        "label": "マイク常時オン",
-        "description": "より速い応答のためにマイクをアクティブに保つ"
-      },
-      "clamshellMicrophone": {
-        "title": "クラムシェルマイク",
-        "description": "ノートパソコンの蓋を閉じたときに使用するマイク"
-      },
-      "postProcessingToggle": {
-        "label": "後処理",
-        "description": "文字起こし後の AI によるテキスト改善を有効化"
-      },
-      "muteWhileRecording": {
-        "label": "録音中にミュート",
-        "description": "録音中にシステムオーディオをミュート"
-      },
-      "appendTrailingSpace": {
-        "label": "末尾にスペースを追加",
-        "description": "貼り付けた文字起こしの後にスペースを追加"
-      },
-      "keyboardImplementation": {
-        "title": "キーボード実装",
-        "description": "キーボードショートカットのバックエンドを選択してください。",
-        "bindingsReset": "キーボードショートカットに互換性がなかったため、デフォルトにリセットされました"
-      },
-      "pasteDelay": {
-        "title": "貼り付け遅延(前)",
-        "description": "テキストをコピーした後、貼り付けキーを送信する前の遅延(ミリ秒)。何も貼り付けられない場合は増やしてください。"
-      },
-      "pasteDelayAfter": {
-        "title": "貼り付け遅延(後)",
-        "description": "貼り付けキーを送信した後、以前のクリップボードを復元する前の遅延(ミリ秒)。文字起こしではなく古いクリップボードの内容が貼り付けられる場合は増やしてください。"
-      },
-      "holdThreshold": {
-        "title": "長押しのしきい値",
-        "description": "「自動」モードのみ: タップではなく長押しとみなすためにショートカットを押し続ける必要がある時間（ミリ秒）。短い長押しの後も録音が続いてしまう場合は下げ、意図したタップが長押しと判定される場合は上げてください。"
-      },
-      "reliablePaste": {
-        "title": "確実な貼り付け(Beta)",
-        "description": "固定の遅延ではなく、対象アプリが実際に文字起こしを読み取った後にのみクリップボードを復元します。システム負荷が高いときに古いクリップボードの内容が貼り付けられる問題を解決するための設定です。クリップボードを使う貼り付け方法が必要です。macOS と Windows のみ。"
-      },
-      "recordingBuffer": {
-        "title": "追加録音バッファ",
-        "description": "キーを離した後に録音を続ける追加時間(ミリ秒)。末尾の音声を捕捉するため。0 = 追加バッファなし。"
-      },
-      "keyboardDiagnostic": {
-        "title": "キーボード診断",
-        "description": "キーボードイベントが {{app}} に届いているかを確認します。記録されるのはイベント数のみで、押したキーの内容は記録されません。",
-        "run": "10 秒間の診断を実行",
-        "running": "待機中… ショートカットを数回押してください (例: Option+Space)",
-        "secureInputLabel": "Secure Input",
-        "enabled": "有効",
-        "disabled": "無効",
-        "holder": "{{name}} (pid {{pid}}) が保持中",
-        "holderUnknown": "保持元は不明",
-        "keyDown": "キー押下",
-        "keyUp": "キー解放",
-        "flagsChanged": "修飾キー",
-        "mouse": "マウス",
-        "verdictBlocked": "Secure Input がキーイベントをブロックしています。解消されるまで、通常キーを含むショートカットは動作しません。",
-        "verdictSuspicious": "修飾キーのイベントは届いていますが、キーイベントは届いていません。Secure Input は無効と報告されているのに、何かがキーを抑制しています。GitHub で報告してください。",
-        "verdictOk": "キーイベントは {{app}} に正常に届いています。",
-        "verdictNoEvents": "イベントを検出できませんでした。テスト中にキーを押しましたか？",
-        "failed": "診断に失敗しました: {{error}}"
-      },
-      "whatsNewPreview": {
-        "title": "新機能をプレビュー",
-        "description": "最新の同梱リリースノートを既読にせずに開く",
-        "button": "プレビュー",
-        "noNotes": "同梱リリースノートが見つかりません",
-        "error": "リリースノートのプレビューに失敗しました"
-      },
-      "onboardingPreview": {
-        "gpuButton": "GPU",
-        "title": "オンボーディングをプレビュー",
-        "description": "権限、モデル、完了状態を変更せずにオンボーディング画面をプレビューします",
-        "permissionsButton": "権限",
-        "modelsButton": "モデル選択",
-        "exitButton": "プレビューを終了",
-        "languagesButton": "Languages"
-      },
-      "appendTrailingNewline": {
-        "label": "Append Trailing New Line",
-        "description": "Add a newline after pasted transcription"
-      },
-      "sessionToasts": {
-        "title": "Recent errors and warnings ({{count}})",
-        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
-        "filters": {
-          "errors": "Show errors ({{count}})",
-          "errorsDescription": "Include error toasts in the list.",
-          "warnings": "Show warnings ({{count}})",
-          "warningsDescription": "Include warning toasts in the list."
-        },
-        "levels": {
-          "error": "Error",
-          "warning": "Warning"
-        },
-        "empty": "No errors or warnings this session.",
-        "filteredEmpty": "Hidden by the filters above.",
-        "action": "Action offered: {{label}}"
-      },
-      "interfaceScale": {
-        "label": "Interface scale",
-        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
-      }
-    },
-    "about": {
-      "title": "概要",
-      "version": {
-        "title": "バージョン",
-        "description": "{{app}} の現在のバージョン"
-      },
-      "appDataDirectory": {
-        "title": "アプリデータディレクトリ",
-        "description": "{{app}} がデータを保存する場所"
-      },
-      "sourceCode": {
-        "title": "ソースコード",
-        "description": "ソースコードを見て貢献する",
-        "button": "GitHub で見る"
-      },
-      "acknowledgments": {
-        "title": "謝辞",
-        "ggml": {
-          "title": "ggml",
-          "description": "オンデバイス機械学習推論のための高性能テンソルライブラリ",
-          "details": "{{app}} のローカルの音声からテキストへの文字起こしは transcribe.cpp と ggml を基盤としています。Georgi Gerganov 氏と貢献者の皆様の素晴らしい仕事に感謝します。"
-        },
-        "rnnoise": {
-          "title": "RNNoise / nnnoiseless",
-          "description": "Recurrent-network noise suppression, pure Rust",
-          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
-        },
-        "handy": {
-          "title": "Handy",
-          "description": "The project {{app}} is forked from",
-          "details": "{{app}} began as a fork of Handy by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the Handy contributors."
-        }
-      },
-      "whatsNewUpdates": {
-        "label": "新機能を表示",
-        "description": "{{app}} のアップデート後にリリースノートを表示"
       }
     },
     "statistics": {
@@ -1069,6 +871,246 @@
         "error": {
           "description": "Failed to load statistics summary.",
           "retry": "Retry"
+        }
+      }
+    },
+    "debug": {
+      "title": "デバッグ",
+      "logDirectory": {
+        "title": "ログディレクトリ",
+        "description": "ログファイルの保存場所"
+      },
+      "liveLogs": {
+        "title": "ライブログ",
+        "description": "ログファイルを開かずに問題を診断できるよう、アプリのログをリアルタイムで表示します。このパネルを開いている間に出力されたログのみが表示され、上記の「ログレベル」設定に従います。",
+        "live": "ライブ",
+        "paused": "一時停止中",
+        "pause": "一時停止",
+        "resume": "再開",
+        "copied": "コピーしました",
+        "lineCount": "{{count}}行",
+        "empty": "ログを待機中… アプリが出力すると、ここにエントリが表示されます。",
+        "noFilterMatch": "No lines match this tag.",
+        "allTags": "ALL"
+      },
+      "updateChecks": {
+        "label": "アップデートを確認",
+        "description": "{{app}} の新しいバージョンを自動的にチェック",
+        "lockedDescription": "システム設定により無効化されています ({{envVar}})"
+      },
+      "whatsNewPreview": {
+        "title": "新機能をプレビュー",
+        "description": "最新の同梱リリースノートを既読にせずに開く",
+        "button": "プレビュー",
+        "noNotes": "同梱リリースノートが見つかりません",
+        "error": "リリースノートのプレビューに失敗しました"
+      },
+      "onboardingPreview": {
+        "gpuButton": "GPU",
+        "title": "オンボーディングをプレビュー",
+        "description": "権限、モデル、完了状態を変更せずにオンボーディング画面をプレビューします",
+        "permissionsButton": "権限",
+        "modelsButton": "モデル選択",
+        "exitButton": "プレビューを終了",
+        "languagesButton": "Languages"
+      },
+      "soundTheme": {
+        "label": "サウンドテーマ",
+        "description": "録音開始・停止フィードバックのサウンドテーマを選択",
+        "options": {
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Custom"
+        },
+        "preview": "Preview sound theme (plays start then stop)"
+      },
+      "wordCorrectionThreshold": {
+        "title": "単語修正しきい値",
+        "description": "カスタム単語修正の感度"
+      },
+      "historyLimit": {
+        "title": "履歴上限",
+        "description": "保持する履歴エントリーの最大数",
+        "entries": "件"
+      },
+      "recordingRetention": {
+        "title": "録音の自動削除",
+        "description": "古い録音を自動的に削除して容量を節約",
+        "never": "しない",
+        "preserveLimit": "最新{{count}}件を保持",
+        "days3": "3日後",
+        "weeks2": "2週間後",
+        "months3": "3ヶ月後",
+        "placeholder": "保持期間を選択…"
+      },
+      "alwaysOnMicrophone": {
+        "label": "マイク常時オン",
+        "description": "より速い応答のためにマイクをアクティブに保つ"
+      },
+      "clamshellMicrophone": {
+        "title": "クラムシェルマイク",
+        "description": "ノートパソコンの蓋を閉じたときに使用するマイク"
+      },
+      "postProcessingToggle": {
+        "label": "後処理",
+        "description": "文字起こし後の AI によるテキスト改善を有効化"
+      },
+      "muteWhileRecording": {
+        "label": "録音中にミュート",
+        "description": "録音中にシステムオーディオをミュート"
+      },
+      "appendTrailingSpace": {
+        "label": "末尾にスペースを追加",
+        "description": "貼り付けた文字起こしの後にスペースを追加"
+      },
+      "appendTrailingNewline": {
+        "label": "Append Trailing New Line",
+        "description": "Add a newline after pasted transcription"
+      },
+      "keyboardImplementation": {
+        "title": "キーボード実装",
+        "description": "キーボードショートカットのバックエンドを選択してください。",
+        "bindingsReset": "キーボードショートカットに互換性がなかったため、デフォルトにリセットされました"
+      },
+      "pasteDelay": {
+        "title": "貼り付け遅延(前)",
+        "description": "テキストをコピーした後、貼り付けキーを送信する前の遅延(ミリ秒)。何も貼り付けられない場合は増やしてください。"
+      },
+      "pasteDelayAfter": {
+        "title": "貼り付け遅延(後)",
+        "description": "貼り付けキーを送信した後、以前のクリップボードを復元する前の遅延(ミリ秒)。文字起こしではなく古いクリップボードの内容が貼り付けられる場合は増やしてください。"
+      },
+      "holdThreshold": {
+        "title": "長押しのしきい値",
+        "description": "「自動」モードのみ: タップではなく長押しとみなすためにショートカットを押し続ける必要がある時間（ミリ秒）。短い長押しの後も録音が続いてしまう場合は下げ、意図したタップが長押しと判定される場合は上げてください。"
+      },
+      "reliablePaste": {
+        "title": "確実な貼り付け(Beta)",
+        "description": "固定の遅延ではなく、対象アプリが実際に文字起こしを読み取った後にのみクリップボードを復元します。システム負荷が高いときに古いクリップボードの内容が貼り付けられる問題を解決するための設定です。クリップボードを使う貼り付け方法が必要です。macOS と Windows のみ。"
+      },
+      "recordingBuffer": {
+        "title": "追加録音バッファ",
+        "description": "キーを離した後に録音を続ける追加時間(ミリ秒)。末尾の音声を捕捉するため。0 = 追加バッファなし。"
+      },
+      "keyboardDiagnostic": {
+        "title": "キーボード診断",
+        "description": "キーボードイベントが {{app}} に届いているかを確認します。記録されるのはイベント数のみで、押したキーの内容は記録されません。",
+        "run": "10 秒間の診断を実行",
+        "running": "待機中… ショートカットを数回押してください (例: Option+Space)",
+        "secureInputLabel": "Secure Input",
+        "enabled": "有効",
+        "disabled": "無効",
+        "holder": "{{name}} (pid {{pid}}) が保持中",
+        "holderUnknown": "保持元は不明",
+        "keyDown": "キー押下",
+        "keyUp": "キー解放",
+        "flagsChanged": "修飾キー",
+        "mouse": "マウス",
+        "verdictBlocked": "Secure Input がキーイベントをブロックしています。解消されるまで、通常キーを含むショートカットは動作しません。",
+        "verdictSuspicious": "修飾キーのイベントは届いていますが、キーイベントは届いていません。Secure Input は無効と報告されているのに、何かがキーを抑制しています。GitHub で報告してください。",
+        "verdictOk": "キーイベントは {{app}} に正常に届いています。",
+        "verdictNoEvents": "イベントを検出できませんでした。テスト中にキーを押しましたか？",
+        "failed": "診断に失敗しました: {{error}}"
+      },
+      "sessionToasts": {
+        "title": "Recent errors and warnings ({{count}})",
+        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
+        "filters": {
+          "errors": "Show errors ({{count}})",
+          "errorsDescription": "Include error toasts in the list.",
+          "warnings": "Show warnings ({{count}})",
+          "warningsDescription": "Include warning toasts in the list."
+        },
+        "levels": {
+          "error": "Error",
+          "warning": "Warning"
+        },
+        "empty": "No errors or warnings this session.",
+        "filteredEmpty": "Hidden by the filters above.",
+        "action": "Action offered: {{label}}"
+      },
+      "interfaceScale": {
+        "label": "Interface scale",
+        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
+      }
+    },
+    "about": {
+      "title": "概要",
+      "version": {
+        "title": "バージョン",
+        "description": "{{app}} の現在のバージョン",
+        "portableBadge": "Portable",
+        "copyTooltip": "Copy build and engine diagnostics",
+        "copied": "Copied"
+      },
+      "updates": {
+        "title": "Updates",
+        "channel": {
+          "title": "Release Channel",
+          "description": "Choose how frequently {{app}} receives updates"
+        },
+        "channels": {
+          "stable": {
+            "label": "Stable",
+            "description": "Tested official releases"
+          },
+          "weekly": {
+            "label": "Weekly",
+            "description": "Weekly rolling preview builds"
+          },
+          "nightly": {
+            "label": "Nightly",
+            "description": "Daily rolling preview builds"
+          },
+          "dev": {
+            "label": "Dev",
+            "description": "Latest commit builds from main"
+          }
+        },
+        "statusTitle": "Update Status",
+        "checkNow": "Check for Updates",
+        "retry": "Retry",
+        "installAndRestart": "Install & Restart",
+        "openRelease": "Open Release",
+        "status": {
+          "idle": "Ready to check for updates",
+          "checking": "Checking {{channel}} channel...",
+          "upToDate": "Up to date (v{{version}})",
+          "ahead": "Ahead of channel (running v{{current}}, channel is {{remote}})",
+          "available": "Update available: {{version}}",
+          "devBuild": "Local development build (latest on channel: {{version}})",
+          "failed": "Update check failed"
+        }
+      },
+      "whatsNewUpdates": {
+        "label": "新機能を表示",
+        "description": "{{app}} のアップデート後にリリースノートを表示"
+      },
+      "appDataDirectory": {
+        "title": "アプリデータディレクトリ",
+        "description": "{{app}} がデータを保存する場所"
+      },
+      "sourceCode": {
+        "title": "ソースコード",
+        "description": "ソースコードを見て貢献する",
+        "button": "GitHub で見る"
+      },
+      "acknowledgments": {
+        "title": "謝辞",
+        "ggml": {
+          "title": "ggml",
+          "description": "オンデバイス機械学習推論のための高性能テンソルライブラリ",
+          "details": "{{app}} のローカルの音声からテキストへの文字起こしは transcribe.cpp と ggml を基盤としています。Georgi Gerganov 氏と貢献者の皆様の素晴らしい仕事に感謝します。"
+        },
+        "rnnoise": {
+          "title": "RNNoise / nnnoiseless",
+          "description": "Recurrent-network noise suppression, pure Rust",
+          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
+        },
+        "handy": {
+          "title": "Handy",
+          "description": "The project {{app}} is forked from",
+          "details": "{{app}} began as a fork of Handy by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the Handy contributors."
         }
       }
     },
@@ -1317,13 +1359,92 @@
       }
     },
     "overlay": {
+      "preview": {
+        "title": "Preview",
+        "description": "Runs a real recording of the primary model — streaming live text when it can — whose only output is the overlay itself: nothing is typed or pasted anywhere, and no audio is kept. Watch the card and change its settings while it runs; it stops when you stop it, on the cancel hotkey, and at a 10-minute cap.",
+        "start": "Start overlay preview",
+        "stop": "Stop preview",
+        "runningNote": "Preview running — the transcription hotkeys are busy until you stop it. Changes below apply as the card re-reads its settings."
+      },
       "groups": {
         "appearance": "Appearance",
-        "stats": "Speech stats",
-        "window": "Window"
+        "window": "Window",
+        "stats": "Speech stats"
+      },
+      "window": {
+        "fadeMs": {
+          "label": "Fade duration",
+          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
+        },
+        "cornerRadius": {
+          "label": "Corner radius",
+          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
+        },
+        "resetPosition": {
+          "label": "Reset position",
+          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
+        },
+        "resetPositionButton": "Reset position",
+        "noManualPosition": "The overlay is at its default position"
       },
       "hiddenNote": "The overlay is off. Choose Minimal or Live above to configure what it shows.",
       "scope": {
+        "showCircular": {
+          "label": "Circular spectrum",
+          "description": "A third view beside the spectrum and the waveform: the analyser's bins, with their inversion appended and prepended, are added into one symmetric signal that wraps once around a full circle — two branches at radius 1+s and 1-s, the whole figure rotated 90° so the seam sits at the side of the ring."
+        },
+        "circularBars": {
+          "label": "Radial bars",
+          "description": "Draw radial bars between the inner and outer ring instead of the two loops drawn as joined lines, with the band between them filled."
+        },
+        "circularBins": {
+          "label": "Circular bins",
+          "description": "How many display bins the loop has (12–240). The analyser's bins are peak-pooled down to this many, so fewer means chunkier bars."
+        },
+        "circularGain": {
+          "label": "Circular gain",
+          "description": "Fixed display gain of the loop: the bins are scaled by this and clamped — never normalised dynamically, so the ring breathes with the signal instead of always filling."
+        },
+        "circularSignalScale": {
+          "label": "Circular intensity",
+          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
+        },
+        "circularFloor": {
+          "label": "Circular floor",
+          "description": "Bars below this fraction of full scale are not drawn. Raise it until the room's ambient tone stops painting the ring — without a floor the loop reads as a filled disc."
+        },
+        "circularSize": {
+          "label": "Circular size",
+          "description": "Side of the square circular-spectrum view, in pixels. Make it much larger than the other views — the window grows to fit."
+        },
+        "circularBackground": {
+          "label": "Full-window background",
+          "description": "Draw the circular spectrum behind the whole overlay window, as a background layer under the card, instead of as its own view."
+        },
+        "spectrumScale": {
+          "label": "Spectrum size",
+          "description": "Scales the linear spectrum view up or down, in percent of its base size. The overlay window grows to fit."
+        },
+        "spectrumSignalScale": {
+          "label": "Spectrum intensity",
+          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
+        },
+        "waveScale": {
+          "label": "Waveform size",
+          "description": "Scales the raw-audio waveform view up or down, in percent of its base size. The overlay window grows to fit."
+        },
+        "waveSignalScale": {
+          "label": "Waveform intensity",
+          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
+        },
+        "waveInsideCircular": {
+          "label": "Waveform inside ring",
+          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
+        },
+        "circularShowInner": {
+          "label": "Show inner loop",
+          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
+        },
         "title": "Analyser",
         "description": "The picture of the microphone the overlay draws while you record: a spectrum and a trace of the raw audio, both computed with the Live FFT page's analysis settings.",
         "showSpectrum": {
@@ -1372,86 +1493,7 @@
           "description": "Height of the views; above 22 px the control row grows to fit."
         },
         "analysisNote": "Scale, window, EQ, weighting, dB range, ballistics and update rate are the Live FFT page's settings.",
-        "openLiveFft": "Open Live FFT",
-        "showCircular": {
-          "label": "Circular spectrum",
-          "description": "A third view beside the spectrum and the waveform: the analyser's bins, with their inversion appended and prepended, are added into one symmetric signal that wraps once around a full circle — two branches at radius 1+s and 1-s, the whole figure rotated 90° so the seam sits at the side of the ring."
-        },
-        "circularBars": {
-          "label": "Radial bars",
-          "description": "Draw radial bars between the inner and outer ring instead of the two loops drawn as joined lines, with the band between them filled."
-        },
-        "circularBins": {
-          "label": "Circular bins",
-          "description": "How many display bins the loop has (12–240). The analyser's bins are peak-pooled down to this many, so fewer means chunkier bars."
-        },
-        "circularGain": {
-          "label": "Circular gain",
-          "description": "Fixed display gain of the loop: the bins are scaled by this and clamped — never normalised dynamically, so the ring breathes with the signal instead of always filling."
-        },
-        "circularFloor": {
-          "label": "Circular floor",
-          "description": "Bars below this fraction of full scale are not drawn. Raise it until the room's ambient tone stops painting the ring — without a floor the loop reads as a filled disc."
-        },
-        "circularSize": {
-          "label": "Circular size",
-          "description": "Side of the square circular-spectrum view, in pixels. Make it much larger than the other views — the window grows to fit."
-        },
-        "circularBackground": {
-          "label": "Full-window background",
-          "description": "Draw the circular spectrum behind the whole overlay window, as a background layer under the card, instead of as its own view."
-        },
-        "spectrumScale": {
-          "label": "Spectrum size",
-          "description": "Scales the linear spectrum view up or down, in percent of its base size. The overlay window grows to fit."
-        },
-        "waveScale": {
-          "label": "Waveform size",
-          "description": "Scales the raw-audio waveform view up or down, in percent of its base size. The overlay window grows to fit."
-        },
-        "circularSignalScale": {
-          "label": "Circular intensity",
-          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
-        },
-        "spectrumSignalScale": {
-          "label": "Spectrum intensity",
-          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
-        },
-        "waveSignalScale": {
-          "label": "Waveform intensity",
-          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
-        },
-        "waveInsideCircular": {
-          "label": "Waveform inside ring",
-          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
-        },
-        "circularShowInner": {
-          "label": "Show inner loop",
-          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
-        }
-      },
-      "preview": {
-        "title": "Preview",
-        "description": "Runs a real recording of the primary model — streaming live text when it can — whose only output is the overlay itself: nothing is typed or pasted anywhere, and no audio is kept. Watch the card and change its settings while it runs; it stops when you stop it, on the cancel hotkey, and at a 10-minute cap.",
-        "start": "Start overlay preview",
-        "stop": "Stop preview",
-        "runningNote": "Preview running — the transcription hotkeys are busy until you stop it. Changes below apply as the card re-reads its settings."
-      },
-      "window": {
-        "fadeMs": {
-          "label": "Fade duration",
-          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
-        },
-        "cornerRadius": {
-          "label": "Corner radius",
-          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
-        },
-        "resetPosition": {
-          "label": "Reset position",
-          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
-        },
-        "resetPositionButton": "Reset position",
-        "noManualPosition": "The overlay is at its default position"
+        "openLiveFft": "Open Live FFT"
       }
     },
     "liveFft": {
@@ -1988,6 +2030,12 @@
     "installing": "インストール中…",
     "preparing": "準備中…",
     "checkForUpdates": "アップデートを確認",
+    "updateFailed": "Update failed",
+    "aheadOfChannel": "Ahead of channel",
+    "devBuildLatest": "Dev · {{version}}",
+    "updateDialogTitle": "Update available",
+    "devBuildDialogTitle": "Local development build",
+    "devBuildDialogMessage": "This is a local development build and will not self-update. You can inspect or download the published build on GitHub Releases.",
     "portableUpdateTitle": "手動での更新が必要です",
     "portableUpdateMessage": "ポータブル版は自動的に更新できません。下のボタンからお使いのシステム向けのインストーラーをダウンロードし、実行して同じフォルダーにインストールしてください。Data フォルダー(設定、モデル、録音)はそのまま残ります。",
     "portableUpdateButton": "インストーラーをダウンロード",
@@ -2005,18 +2053,21 @@
       "vramTitle": "VRAM {{used}} of {{total}}"
     }
   },
+  "whatsNew": {
+    "title": "{{app}} v{{version}} の新機能"
+  },
   "common": {
     "loading": "読み込み中…",
+    "downloading": "Downloading...",
+    "downloadingCount": "{{count}} downloading...",
+    "downloadSpeed": "{{speed}} MB/s",
     "delete": "削除",
+    "cancel": "Cancel",
     "close": "閉じる",
     "open": "開く",
     "copy": "コピー",
     "clear": "クリア",
     "noOptionsFound": "オプションが見つかりません",
-    "downloadSpeed": "{{speed}} MB/s",
-    "downloading": "Downloading...",
-    "downloadingCount": "{{count}} downloading...",
-    "cancel": "Cancel",
     "play": "再生",
     "pause": "一時停止",
     "moreInformation": "詳細情報",
@@ -2094,6 +2145,25 @@
       "dark": "ダーク"
     }
   },
+  "accentColor": {
+    "title": "Accent Color",
+    "description": "Choose a custom color for the interface, icons, and recording overlay",
+    "custom": "Custom Color",
+    "reset": "Reset to Default",
+    "presets": {
+      "cyan": "Neon Cyan",
+      "magenta": "Neon Magenta",
+      "lime": "Terminal Green",
+      "gold": "Gold",
+      "pink": "Rose",
+      "amber": "Amber",
+      "emerald": "Emerald",
+      "sky": "Sky Blue",
+      "indigo": "Indigo",
+      "crimson": "Crimson",
+      "purple": "Purple"
+    }
+  },
   "overlay": {
     "transcribing": "文字起こし中…",
     "processing": "処理中…",
@@ -2105,9 +2175,6 @@
     "awaitingText": "no live text yet",
     "dragGripTooltip": "Drag to reposition the overlay",
     "loadingModel": "モデルを読み込み中…"
-  },
-  "whatsNew": {
-    "title": "{{app}} v{{version}} の新機能"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} が1個のショートカットをブロックしている可能性があります",
@@ -2140,13 +2207,13 @@
       "unloadModel": "Unload Model",
       "loadingModel": "Loading...",
       "unloadingModel": "Unloading...",
-      "languageNotApplicable": "This model does not support language selection",
-      "disableModel": "Disable",
-      "translateToEnglish": "Translate to English",
       "loadedSuccessfully": "Model loaded successfully",
       "unloadedSuccessfully": "Model unloaded successfully",
       "loadFailed": "Failed to load model",
       "unloadFailed": "Failed to unload model",
+      "languageNotApplicable": "This model does not support language selection",
+      "disableModel": "Disable",
+      "translateToEnglish": "Translate to English",
       "count": {
         "label": "Number of extra models",
         "description": "How many models run alongside the primary model, up to {{max}}. Each one adds a transcription of every recording (and a live stream in Multi Streaming STT), so more models means more work for your GPU and CPU."
@@ -2157,6 +2224,10 @@
       "latency": "Model {{number}} streaming latency",
       "latencyHint": "Used when this model streams live beside the primary (Multi Streaming STT), for this slot only.",
       "latencyFollowModel": "Use model setting"
+    },
+    "keepModelsLoaded": {
+      "label": "Keep Extra Models Loaded",
+      "description": "Keep the 2nd, 3rd, and 4th models in memory between multi-STT uses for faster subsequent transcriptions (uses more memory)"
     },
     "mergePrompt": {
       "title": "Merge Prompt",
@@ -2200,10 +2271,6 @@
       "noModels": "No additional models loaded",
       "primary": "Primary"
     },
-    "keepModelsLoaded": {
-      "label": "Keep Extra Models Loaded",
-      "description": "Keep the 2nd, 3rd, and 4th models in memory between multi-STT uses for faster subsequent transcriptions (uses more memory)"
-    },
     "performanceMode": {
       "title": "Performance Mode",
       "fullPowerLabel": "Full Power Shortcut",
@@ -2218,25 +2285,6 @@
         "label": "Trigger Performance Mode at 1st Keybind",
         "description": "Trigger the Full Power shortcut immediately upon starting Multi-STT recording instead of waiting until recording ends"
       }
-    }
-  },
-  "accentColor": {
-    "title": "Accent Color",
-    "description": "Choose a custom color for the interface, icons, and recording overlay",
-    "custom": "Custom Color",
-    "reset": "Reset to Default",
-    "presets": {
-      "cyan": "Neon Cyan",
-      "magenta": "Neon Magenta",
-      "lime": "Terminal Green",
-      "gold": "Gold",
-      "pink": "Rose",
-      "amber": "Amber",
-      "emerald": "Emerald",
-      "sky": "Sky Blue",
-      "indigo": "Indigo",
-      "crimson": "Crimson",
-      "purple": "Purple"
     }
   },
   "hotkeySidebar": {

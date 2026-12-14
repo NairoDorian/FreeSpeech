@@ -198,6 +198,8 @@
     //   the backend at all, since the mock keeps answering `get_app_settings`
     //   with the fixture's `app_language`.
     change_app_language_setting: null,
+    change_update_channel_setting: null,
+    install_update: null,
     //   The post-processing model combobox. Nothing persists it here — the mock
     //   answers `get_app_settings` with the same fixture object every time — so
     //   the test asserts on the write leaving the webview rather than on the
@@ -250,6 +252,8 @@
     overlay_stream_text_height: 0,
     //   What Auto does for the selected model: the plain "it just works" case.
     get_language_status: { kind: "auto" },
+    get_update_status: { phase: "idle" },
+    check_for_update: { phase: "idle" },
     //   The same per extra Multi-STT slot; no slot has a model in the fixture.
     get_multi_stt_language_statuses: [],
     get_active_notices: [],

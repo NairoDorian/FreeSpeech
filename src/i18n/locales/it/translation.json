@@ -19,10 +19,10 @@
     "postProcessing": "Post-Elaborazione",
     "history": "Cronologia",
     "recall": "Recall",
+    "statistics": "Statistics",
     "debug": "Debug",
     "about": "Informazioni",
     "multiStt": "Multi STT",
-    "statistics": "Statistics",
     "fileTranscription": "Transcribe Files",
     "liveMode": "Live Mode",
     "liveFft": "Live FFT",
@@ -160,6 +160,7 @@
   },
   "modelSelector": {
     "custom": "Personalizzato",
+    "legacy": "Obsoleto",
     "streaming": "Streaming",
     "active": "Attivo",
     "switching": "Cambio...",
@@ -176,18 +177,17 @@
     "noModelDownloadRequired": "Nessun Modello - Download Richiesto",
     "statusTitle": "Model status: {{status}}",
     "deleteModel": "Elimina {{modelName}}",
-    "capabilities": {
-      "languageSelection": "Supporta più lingue di input",
-      "languageCount": "{{total}} lingue",
-      "translation": "Può tradurre in inglese",
-      "translate": "Traduci in inglese",
-      "singleLanguage": "Supporta solo questa lingua",
-      "languageOnly": "Solo {{language}}",
-      "streaming": "Mostra la trascrizione in tempo reale mentre parli"
-    },
     "cancel": "Annulla",
     "cancelDownload": "Annulla download",
-    "legacy": "Obsoleto",
+    "capabilities": {
+      "languageSelection": "Supporta più lingue di input",
+      "singleLanguage": "Supporta solo questa lingua",
+      "languageCount": "{{total}} lingue",
+      "languageOnly": "Solo {{language}}",
+      "translation": "Può tradurre in inglese",
+      "translate": "Traduci in inglese",
+      "streaming": "Mostra la trascrizione in tempo reale mentre parli"
+    },
     "backend": {
       "title": "Backend",
       "auto": "Auto",
@@ -255,30 +255,6 @@
   "settings": {
     "modelSettings": {
       "title": "Impostazioni di {{model}}"
-    },
-    "models": {
-      "title": "Modelli di Trascrizione",
-      "description": "Seleziona un modello di trascrizione o scarica modelli aggiuntivi. Diversi modelli offrono diversi livelli di accuratezza e velocità.",
-      "deleteConfirm": "Sei sicuro di voler eliminare {{modelName}}? Dovrai scaricarlo di nuovo per usarlo.",
-      "deleteActiveConfirm": "{{modelName}} è il tuo modello attivo. Eliminarlo interromperà le trascrizioni fino a quando non selezionerai un nuovo modello. Sei sicuro?",
-      "deleteTitle": "Elimina modello",
-      "filters": {
-        "allLanguages": "Tutte le lingue",
-        "streaming": "Filtra i modelli che supportano la trascrizione in tempo reale",
-        "translation": "Filtra i modelli che supportano la traduzione in inglese"
-      },
-      "noModelsMatch": "Nessun modello corrisponde a questo filtro.",
-      "yourModels": "Modelli scaricati",
-      "availableModels": "Disponibili per il Download",
-      "searchPlaceholder": "Cerca modelli per nome…",
-      "rescan": {
-        "tooltip": "Riscansiona per trovare modelli aggiunti alla cartella dei modelli o alla cache di Hugging Face al di fuori di {{app}}"
-      },
-      "openFolder": "Open Models Folder",
-      "openPluginsFolder": "Open Architecture Plugins Folder",
-      "openPluginsFolderEmpty": "Open the architecture plugins folder (transcribe-arch-*.dll)",
-      "openPluginsFolderLoaded_one": "Open the architecture plugins folder ({{count}} external plugin loaded)",
-      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)"
     },
     "general": {
       "title": "Generale",
@@ -356,6 +332,30 @@
         "addSuggested": "Add them"
       }
     },
+    "models": {
+      "title": "Modelli di Trascrizione",
+      "description": "Seleziona un modello di trascrizione o scarica modelli aggiuntivi. Diversi modelli offrono diversi livelli di accuratezza e velocità.",
+      "searchPlaceholder": "Cerca modelli per nome…",
+      "yourModels": "Modelli scaricati",
+      "availableModels": "Disponibili per il Download",
+      "deleteConfirm": "Sei sicuro di voler eliminare {{modelName}}? Dovrai scaricarlo di nuovo per usarlo.",
+      "deleteActiveConfirm": "{{modelName}} è il tuo modello attivo. Eliminarlo interromperà le trascrizioni fino a quando non selezionerai un nuovo modello. Sei sicuro?",
+      "deleteTitle": "Elimina modello",
+      "filters": {
+        "allLanguages": "Tutte le lingue",
+        "streaming": "Filtra i modelli che supportano la trascrizione in tempo reale",
+        "translation": "Filtra i modelli che supportano la traduzione in inglese"
+      },
+      "rescan": {
+        "tooltip": "Riscansiona per trovare modelli aggiunti alla cartella dei modelli o alla cache di Hugging Face al di fuori di {{app}}"
+      },
+      "openFolder": "Open Models Folder",
+      "openPluginsFolder": "Open Architecture Plugins Folder",
+      "openPluginsFolderEmpty": "Open the architecture plugins folder (transcribe-arch-*.dll)",
+      "openPluginsFolderLoaded_one": "Open the architecture plugins folder ({{count}} external plugin loaded)",
+      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)",
+      "noModelsMatch": "Nessun modello corrisponde a questo filtro."
+    },
     "sound": {
       "title": "Suono",
       "microphone": {
@@ -396,6 +396,10 @@
       "experimentalToggle": {
         "label": "Funzionalità Sperimentali",
         "description": "Abilita le funzionalità sperimentali ancora in fase di sviluppo."
+      },
+      "saveRawAudio": {
+        "label": "Save Raw Uncompressed Audio",
+        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
       },
       "lazyStreamClose": {
         "label": "Mantieni il microfono aperto tra le trascrizioni",
@@ -493,15 +497,15 @@
           "clipboardCtrlShiftV": "Appunti (Ctrl+Shift+V)",
           "clipboardShiftInsert": "Appunti (Shift+Insert)",
           "direct": "Diretto",
+          "directStreaming": "Direct Streaming",
           "none": "Nessuno",
-          "externalScript": "Script esterno",
-          "directStreaming": "Direct Streaming"
+          "externalScript": "Script esterno"
         },
-        "externalScriptPlaceholder": "/percorso/del/tuo/script.sh",
         "directStreamingSpeed": {
           "label": "Direct Streaming Speed",
           "description": "Speed at which characters are typed directly into the active application (in characters per second)."
-        }
+        },
+        "externalScriptPlaceholder": "/percorso/del/tuo/script.sh"
       },
       "typingTool": {
         "title": "Strumento di digitazione",
@@ -578,6 +582,14 @@
         "title": "Rilevamento dell'attività vocale",
         "description": "Filtra il silenzio dalle registrazioni. I modelli che supportano lo streaming utilizzano una coda VAD più lunga; disabilitando la VAD si registra l'audio grezzo."
       },
+      "speechStats": {
+        "title": "Speech Stats in Overlay",
+        "description": "Show live speech statistics in the recording overlay: whether you are speaking or paused, a timer that counts only while you are actually talking, and your running average words per minute. Words per minute needs a streaming-capable model, since it is measured from the live transcription.",
+        "pauseHold": {
+          "label": "Pause Tolerance",
+          "description": "How long silence must last before the speech timer stops counting. Shorter gaps are treated as part of the same sentence, so the timer does not stall between words."
+        }
+      },
       "fillerWordRemoval": {
         "title": "Rimuovi le parole riempitive",
         "description": "Rimuove le parole di esitazione più comuni dalle trascrizioni. Disattiva per mantenerle."
@@ -592,18 +604,6 @@
         "unitDescription": "Seconds or minutes for the timeout value.",
         "seconds": "Seconds",
         "minutes": "Minutes"
-      },
-      "saveRawAudio": {
-        "label": "Save Raw Uncompressed Audio",
-        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
-      },
-      "speechStats": {
-        "title": "Speech Stats in Overlay",
-        "description": "Show live speech statistics in the recording overlay: whether you are speaking or paused, a timer that counts only while you are actually talking, and your running average words per minute. Words per minute needs a streaming-capable model, since it is measured from the live transcription.",
-        "pauseHold": {
-          "label": "Pause Tolerance",
-          "description": "How long silence must last before the speech timer stops counting. Shorter gaps are treated as part of the same sentence, so the timer does not stall between words."
-        }
       },
       "vadSensitivity": {
         "label": "VAD Threshold",
@@ -708,6 +708,13 @@
     "history": {
       "title": "Cronologia",
       "openFolder": "Apri la cartella delle registrazioni",
+      "deleteRecordings": "Delete Recordings",
+      "deleteRecordingsConfirmTitle": "Delete All Recordings",
+      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
+      "deleteRecordingsConfirmButton": "Delete Everything",
+      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
+      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
+      "deleting": "Deleting...",
       "loading": "Caricamento cronologia...",
       "empty": "Non ci sono ancora trascrizioni. Comincia a registrare per costruire la tua cronologia!",
       "copyToClipboard": "Copia la trascrizione negli appunti",
@@ -723,13 +730,6 @@
       "retranscribeSuccess": "Transcription updated",
       "transcribing": "Trascrizione in corso...",
       "transcriptionFailed": "Trascrizione fallita. Puoi ri-trascrivere usando l'icona di ripetizione.",
-      "deleteRecordings": "Delete Recordings",
-      "deleteRecordingsConfirmTitle": "Delete All Recordings",
-      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
-      "deleteRecordingsConfirmButton": "Delete Everything",
-      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
-      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
-      "deleting": "Deleting...",
       "searchPlaceholder": "Search history...",
       "filterAll": "All",
       "filterSaved": "Saved",
@@ -776,204 +776,6 @@
         "model": "Transcribed in {{language}}, as the model detected it",
         "detected": "Transcribed in {{language}}, picked by the language detector from the languages you speak",
         "fallback": "Transcribed in {{language}} as a fallback: your choice did not fit this model, or the language could not be detected"
-      }
-    },
-    "debug": {
-      "title": "Debug",
-      "logDirectory": {
-        "title": "Cartella dei Log",
-        "description": "Cartella dove vengono salvati i file di log"
-      },
-      "liveLogs": {
-        "title": "Log in Tempo Reale",
-        "description": "Trasmetti i log dell'applicazione in tempo reale per diagnosticare i problemi senza aprire il file di log. Vengono mostrati solo i log emessi mentre questo pannello è aperto; rispetta l'impostazione Livello di Log qui sopra.",
-        "live": "In Diretta",
-        "paused": "In Pausa",
-        "pause": "Pausa",
-        "resume": "Riprendi",
-        "copied": "Copiato",
-        "lineCount": "{{count}} righe",
-        "empty": "In attesa di log… Le voci appariranno qui man mano che l'app le emette.",
-        "noFilterMatch": "No lines match this tag.",
-        "allTags": "ALL"
-      },
-      "updateChecks": {
-        "label": "Controlla aggiornamenti",
-        "description": "Controlla automaticamente la disponibilità di nuove versioni di {{app}}",
-        "lockedDescription": "Disabilitato dalla configurazione di sistema ({{envVar}})"
-      },
-      "soundTheme": {
-        "label": "Tema Sonoro",
-        "description": "Scegli un tema sonoro per il feedback di inizio e fine registrazione",
-        "options": {
-          "marimba": "Marimba",
-          "pop": "Pop",
-          "custom": "Custom"
-        },
-        "preview": "Preview sound theme (plays start then stop)"
-      },
-      "wordCorrectionThreshold": {
-        "title": "Soglia di Correzione Parole",
-        "description": "Sensibilità per la correzione delle parole personalizzate"
-      },
-      "historyLimit": {
-        "title": "Limite della Cronologia",
-        "description": "Massimo numero di elementi da conservare nella cronologia",
-        "entries": "elementi"
-      },
-      "recordingRetention": {
-        "title": "Eliminazione Automatica Registrazioni",
-        "description": "Elimina automaticamente le registrazioni vecchie per liberare spazio",
-        "never": "Mai",
-        "preserveLimit": "Conserva le ultime {{count}}",
-        "days3": "Dopo 3 giorni",
-        "weeks2": "Dopo 2 settimane",
-        "months3": "Dopo 3 mesi",
-        "placeholder": "Seleziona periodo di conservazione..."
-      },
-      "alwaysOnMicrophone": {
-        "label": "Microfono Sempre Attivo",
-        "description": "Tieni il microfono attivo per una risposta più rapida"
-      },
-      "clamshellMicrophone": {
-        "title": "Microfono con coperchio chiuso",
-        "description": "Microfono da usare quando il portatile è chiuso"
-      },
-      "postProcessingToggle": {
-        "label": "Post-Elaborazione",
-        "description": "Abilita il miglioramento della trascrizione con IA"
-      },
-      "muteWhileRecording": {
-        "label": "Silenzia durante la registrazione",
-        "description": "Silenzia l'audio di sistema durante la registrazione"
-      },
-      "appendTrailingSpace": {
-        "label": "Aggiungi Spazio Finale",
-        "description": "Aggiungi uno spazio dopo la trascrizione incollata"
-      },
-      "keyboardImplementation": {
-        "title": "Implementazione tastiera",
-        "description": "Scegli il backend per le scorciatoie da tastiera.",
-        "bindingsReset": "Le scorciatoie da tastiera erano incompatibili e sono state ripristinate ai valori predefiniti"
-      },
-      "pasteDelay": {
-        "title": "Ritardo incolla (prima)",
-        "description": "Ritardo (in millisecondi) dopo aver copiato il testo, prima di inviare il tasto incolla. Aumentare se non viene incollato nulla."
-      },
-      "pasteDelayAfter": {
-        "title": "Ritardo incolla (dopo)",
-        "description": "Ritardo (in millisecondi) dopo il tasto incolla, prima di ripristinare gli appunti precedenti. Aumentare se viene incollato il vecchio contenuto degli appunti invece della trascrizione."
-      },
-      "holdThreshold": {
-        "title": "Soglia di pressione prolungata",
-        "description": "Solo in modalità Automatico: per quanto tempo (in millisecondi) la scorciatoia deve restare premuta per contare come pressione prolungata invece di un tocco. Riduci se la registrazione resta attiva dopo pressioni brevi; aumenta se i tocchi intenzionali vengono interpretati come pressioni prolungate."
-      },
-      "reliablePaste": {
-        "title": "Incolla affidabile (Beta)",
-        "description": "Ripristina gli appunti solo dopo che l'app di destinazione ha effettivamente letto la trascrizione, anziché dopo un ritardo fisso. Serve a risolvere l'incollaggio del vecchio contenuto degli appunti quando il sistema è sotto carico. Richiede un metodo di incollaggio tramite appunti; solo macOS e Windows."
-      },
-      "recordingBuffer": {
-        "title": "Buffer di registrazione extra",
-        "description": "Tempo extra (in millisecondi) per continuare a registrare dopo aver rilasciato il tasto, per catturare l'audio finale. 0 = nessun buffer extra."
-      },
-      "keyboardDiagnostic": {
-        "title": "Diagnostica tastiera",
-        "description": "Verifica se gli eventi della tastiera arrivano a {{app}}. Viene registrato solo il numero di eventi, mai quali tasti premi.",
-        "run": "Esegui diagnostica di 10 s",
-        "running": "In ascolto… premi la tua scorciatoia alcune volte (ad es. Option+Space)",
-        "secureInputLabel": "Secure Input",
-        "enabled": "abilitato",
-        "disabled": "disabilitato",
-        "holder": "trattenuto da {{name}} (pid {{pid}})",
-        "holderUnknown": "nessun responsabile visibile",
-        "keyDown": "Tasto premuto",
-        "keyUp": "Tasto rilasciato",
-        "flagsChanged": "Modificatori",
-        "mouse": "Mouse",
-        "verdictBlocked": "Secure Input sta bloccando gli eventi dei tasti: le scorciatoie che includono un tasto normale non possono funzionare finché non viene risolto.",
-        "verdictSuspicious": "Sono arrivati eventi dei modificatori ma nessun evento dei tasti: qualcosa sta sopprimendo i tasti anche se Secure Input risulta disabilitato. Segnalalo su GitHub.",
-        "verdictOk": "Gli eventi dei tasti arrivano a {{app}} normalmente.",
-        "verdictNoEvents": "Nessun evento rilevato: hai premuto qualche tasto durante il test?",
-        "failed": "Diagnostica non riuscita: {{error}}"
-      },
-      "whatsNewPreview": {
-        "title": "Anteprima delle novità",
-        "description": "Apri le note di rilascio incluse più recenti senza segnarle come viste",
-        "button": "Anteprima",
-        "noNotes": "Nessuna nota di rilascio inclusa trovata",
-        "error": "Impossibile mostrare l'anteprima delle note di rilascio"
-      },
-      "onboardingPreview": {
-        "gpuButton": "GPU",
-        "title": "Anteprima della configurazione iniziale",
-        "description": "Visualizza le schermate di configurazione senza modificare autorizzazioni, modelli o stato di completamento",
-        "permissionsButton": "Autorizzazioni",
-        "modelsButton": "Selezione del modello",
-        "exitButton": "Esci dall’anteprima",
-        "languagesButton": "Languages"
-      },
-      "appendTrailingNewline": {
-        "label": "Append Trailing New Line",
-        "description": "Add a newline after pasted transcription"
-      },
-      "sessionToasts": {
-        "title": "Recent errors and warnings ({{count}})",
-        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
-        "filters": {
-          "errors": "Show errors ({{count}})",
-          "errorsDescription": "Include error toasts in the list.",
-          "warnings": "Show warnings ({{count}})",
-          "warningsDescription": "Include warning toasts in the list."
-        },
-        "levels": {
-          "error": "Error",
-          "warning": "Warning"
-        },
-        "empty": "No errors or warnings this session.",
-        "filteredEmpty": "Hidden by the filters above.",
-        "action": "Action offered: {{label}}"
-      },
-      "interfaceScale": {
-        "label": "Interface scale",
-        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
-      }
-    },
-    "about": {
-      "title": "Informazioni",
-      "version": {
-        "title": "Versione",
-        "description": "Versione attuale di {{app}}"
-      },
-      "appDataDirectory": {
-        "title": "Cartella Dati App",
-        "description": "Cartella in cui {{app}} salva i dati"
-      },
-      "sourceCode": {
-        "title": "Codice Sorgente",
-        "description": "Vedi e contribuisci al codice sorgente",
-        "button": "Vedi su GitHub"
-      },
-      "acknowledgments": {
-        "title": "Ringraziamenti",
-        "ggml": {
-          "title": "ggml",
-          "description": "Inferenza ad alte prestazioni del modello di riconoscimento vocale automatico Whisper di OpenAI",
-          "details": "{{app}} usa ggml per il riconoscimento vocale veloce in locale. Grazie a Georgi Gerganov e collaboratori per il fantastico lavoro."
-        },
-        "rnnoise": {
-          "title": "RNNoise / nnnoiseless",
-          "description": "Recurrent-network noise suppression, pure Rust",
-          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
-        },
-        "handy": {
-          "title": "Handy",
-          "description": "The project {{app}} is forked from",
-          "details": "{{app}} began as a fork of Handy by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the Handy contributors."
-        }
-      },
-      "whatsNewUpdates": {
-        "label": "Mostra novità",
-        "description": "Mostra le note di rilascio dopo gli aggiornamenti di {{app}}"
       }
     },
     "statistics": {
@@ -1069,6 +871,246 @@
         "error": {
           "description": "Failed to load statistics summary.",
           "retry": "Retry"
+        }
+      }
+    },
+    "debug": {
+      "title": "Debug",
+      "logDirectory": {
+        "title": "Cartella dei Log",
+        "description": "Cartella dove vengono salvati i file di log"
+      },
+      "liveLogs": {
+        "title": "Log in Tempo Reale",
+        "description": "Trasmetti i log dell'applicazione in tempo reale per diagnosticare i problemi senza aprire il file di log. Vengono mostrati solo i log emessi mentre questo pannello è aperto; rispetta l'impostazione Livello di Log qui sopra.",
+        "live": "In Diretta",
+        "paused": "In Pausa",
+        "pause": "Pausa",
+        "resume": "Riprendi",
+        "copied": "Copiato",
+        "lineCount": "{{count}} righe",
+        "empty": "In attesa di log… Le voci appariranno qui man mano che l'app le emette.",
+        "noFilterMatch": "No lines match this tag.",
+        "allTags": "ALL"
+      },
+      "updateChecks": {
+        "label": "Controlla aggiornamenti",
+        "description": "Controlla automaticamente la disponibilità di nuove versioni di {{app}}",
+        "lockedDescription": "Disabilitato dalla configurazione di sistema ({{envVar}})"
+      },
+      "whatsNewPreview": {
+        "title": "Anteprima delle novità",
+        "description": "Apri le note di rilascio incluse più recenti senza segnarle come viste",
+        "button": "Anteprima",
+        "noNotes": "Nessuna nota di rilascio inclusa trovata",
+        "error": "Impossibile mostrare l'anteprima delle note di rilascio"
+      },
+      "onboardingPreview": {
+        "gpuButton": "GPU",
+        "title": "Anteprima della configurazione iniziale",
+        "description": "Visualizza le schermate di configurazione senza modificare autorizzazioni, modelli o stato di completamento",
+        "permissionsButton": "Autorizzazioni",
+        "modelsButton": "Selezione del modello",
+        "exitButton": "Esci dall’anteprima",
+        "languagesButton": "Languages"
+      },
+      "soundTheme": {
+        "label": "Tema Sonoro",
+        "description": "Scegli un tema sonoro per il feedback di inizio e fine registrazione",
+        "options": {
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Custom"
+        },
+        "preview": "Preview sound theme (plays start then stop)"
+      },
+      "wordCorrectionThreshold": {
+        "title": "Soglia di Correzione Parole",
+        "description": "Sensibilità per la correzione delle parole personalizzate"
+      },
+      "historyLimit": {
+        "title": "Limite della Cronologia",
+        "description": "Massimo numero di elementi da conservare nella cronologia",
+        "entries": "elementi"
+      },
+      "recordingRetention": {
+        "title": "Eliminazione Automatica Registrazioni",
+        "description": "Elimina automaticamente le registrazioni vecchie per liberare spazio",
+        "never": "Mai",
+        "preserveLimit": "Conserva le ultime {{count}}",
+        "days3": "Dopo 3 giorni",
+        "weeks2": "Dopo 2 settimane",
+        "months3": "Dopo 3 mesi",
+        "placeholder": "Seleziona periodo di conservazione..."
+      },
+      "alwaysOnMicrophone": {
+        "label": "Microfono Sempre Attivo",
+        "description": "Tieni il microfono attivo per una risposta più rapida"
+      },
+      "clamshellMicrophone": {
+        "title": "Microfono con coperchio chiuso",
+        "description": "Microfono da usare quando il portatile è chiuso"
+      },
+      "postProcessingToggle": {
+        "label": "Post-Elaborazione",
+        "description": "Abilita il miglioramento della trascrizione con IA"
+      },
+      "muteWhileRecording": {
+        "label": "Silenzia durante la registrazione",
+        "description": "Silenzia l'audio di sistema durante la registrazione"
+      },
+      "appendTrailingSpace": {
+        "label": "Aggiungi Spazio Finale",
+        "description": "Aggiungi uno spazio dopo la trascrizione incollata"
+      },
+      "appendTrailingNewline": {
+        "label": "Append Trailing New Line",
+        "description": "Add a newline after pasted transcription"
+      },
+      "keyboardImplementation": {
+        "title": "Implementazione tastiera",
+        "description": "Scegli il backend per le scorciatoie da tastiera.",
+        "bindingsReset": "Le scorciatoie da tastiera erano incompatibili e sono state ripristinate ai valori predefiniti"
+      },
+      "pasteDelay": {
+        "title": "Ritardo incolla (prima)",
+        "description": "Ritardo (in millisecondi) dopo aver copiato il testo, prima di inviare il tasto incolla. Aumentare se non viene incollato nulla."
+      },
+      "pasteDelayAfter": {
+        "title": "Ritardo incolla (dopo)",
+        "description": "Ritardo (in millisecondi) dopo il tasto incolla, prima di ripristinare gli appunti precedenti. Aumentare se viene incollato il vecchio contenuto degli appunti invece della trascrizione."
+      },
+      "holdThreshold": {
+        "title": "Soglia di pressione prolungata",
+        "description": "Solo in modalità Automatico: per quanto tempo (in millisecondi) la scorciatoia deve restare premuta per contare come pressione prolungata invece di un tocco. Riduci se la registrazione resta attiva dopo pressioni brevi; aumenta se i tocchi intenzionali vengono interpretati come pressioni prolungate."
+      },
+      "reliablePaste": {
+        "title": "Incolla affidabile (Beta)",
+        "description": "Ripristina gli appunti solo dopo che l'app di destinazione ha effettivamente letto la trascrizione, anziché dopo un ritardo fisso. Serve a risolvere l'incollaggio del vecchio contenuto degli appunti quando il sistema è sotto carico. Richiede un metodo di incollaggio tramite appunti; solo macOS e Windows."
+      },
+      "recordingBuffer": {
+        "title": "Buffer di registrazione extra",
+        "description": "Tempo extra (in millisecondi) per continuare a registrare dopo aver rilasciato il tasto, per catturare l'audio finale. 0 = nessun buffer extra."
+      },
+      "keyboardDiagnostic": {
+        "title": "Diagnostica tastiera",
+        "description": "Verifica se gli eventi della tastiera arrivano a {{app}}. Viene registrato solo il numero di eventi, mai quali tasti premi.",
+        "run": "Esegui diagnostica di 10 s",
+        "running": "In ascolto… premi la tua scorciatoia alcune volte (ad es. Option+Space)",
+        "secureInputLabel": "Secure Input",
+        "enabled": "abilitato",
+        "disabled": "disabilitato",
+        "holder": "trattenuto da {{name}} (pid {{pid}})",
+        "holderUnknown": "nessun responsabile visibile",
+        "keyDown": "Tasto premuto",
+        "keyUp": "Tasto rilasciato",
+        "flagsChanged": "Modificatori",
+        "mouse": "Mouse",
+        "verdictBlocked": "Secure Input sta bloccando gli eventi dei tasti: le scorciatoie che includono un tasto normale non possono funzionare finché non viene risolto.",
+        "verdictSuspicious": "Sono arrivati eventi dei modificatori ma nessun evento dei tasti: qualcosa sta sopprimendo i tasti anche se Secure Input risulta disabilitato. Segnalalo su GitHub.",
+        "verdictOk": "Gli eventi dei tasti arrivano a {{app}} normalmente.",
+        "verdictNoEvents": "Nessun evento rilevato: hai premuto qualche tasto durante il test?",
+        "failed": "Diagnostica non riuscita: {{error}}"
+      },
+      "sessionToasts": {
+        "title": "Recent errors and warnings ({{count}})",
+        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
+        "filters": {
+          "errors": "Show errors ({{count}})",
+          "errorsDescription": "Include error toasts in the list.",
+          "warnings": "Show warnings ({{count}})",
+          "warningsDescription": "Include warning toasts in the list."
+        },
+        "levels": {
+          "error": "Error",
+          "warning": "Warning"
+        },
+        "empty": "No errors or warnings this session.",
+        "filteredEmpty": "Hidden by the filters above.",
+        "action": "Action offered: {{label}}"
+      },
+      "interfaceScale": {
+        "label": "Interface scale",
+        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
+      }
+    },
+    "about": {
+      "title": "Informazioni",
+      "version": {
+        "title": "Versione",
+        "description": "Versione attuale di {{app}}",
+        "portableBadge": "Portable",
+        "copyTooltip": "Copy build and engine diagnostics",
+        "copied": "Copied"
+      },
+      "updates": {
+        "title": "Updates",
+        "channel": {
+          "title": "Release Channel",
+          "description": "Choose how frequently {{app}} receives updates"
+        },
+        "channels": {
+          "stable": {
+            "label": "Stable",
+            "description": "Tested official releases"
+          },
+          "weekly": {
+            "label": "Weekly",
+            "description": "Weekly rolling preview builds"
+          },
+          "nightly": {
+            "label": "Nightly",
+            "description": "Daily rolling preview builds"
+          },
+          "dev": {
+            "label": "Dev",
+            "description": "Latest commit builds from main"
+          }
+        },
+        "statusTitle": "Update Status",
+        "checkNow": "Check for Updates",
+        "retry": "Retry",
+        "installAndRestart": "Install & Restart",
+        "openRelease": "Open Release",
+        "status": {
+          "idle": "Ready to check for updates",
+          "checking": "Checking {{channel}} channel...",
+          "upToDate": "Up to date (v{{version}})",
+          "ahead": "Ahead of channel (running v{{current}}, channel is {{remote}})",
+          "available": "Update available: {{version}}",
+          "devBuild": "Local development build (latest on channel: {{version}})",
+          "failed": "Update check failed"
+        }
+      },
+      "whatsNewUpdates": {
+        "label": "Mostra novità",
+        "description": "Mostra le note di rilascio dopo gli aggiornamenti di {{app}}"
+      },
+      "appDataDirectory": {
+        "title": "Cartella Dati App",
+        "description": "Cartella in cui {{app}} salva i dati"
+      },
+      "sourceCode": {
+        "title": "Codice Sorgente",
+        "description": "Vedi e contribuisci al codice sorgente",
+        "button": "Vedi su GitHub"
+      },
+      "acknowledgments": {
+        "title": "Ringraziamenti",
+        "ggml": {
+          "title": "ggml",
+          "description": "Inferenza ad alte prestazioni del modello di riconoscimento vocale automatico Whisper di OpenAI",
+          "details": "{{app}} usa ggml per il riconoscimento vocale veloce in locale. Grazie a Georgi Gerganov e collaboratori per il fantastico lavoro."
+        },
+        "rnnoise": {
+          "title": "RNNoise / nnnoiseless",
+          "description": "Recurrent-network noise suppression, pure Rust",
+          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
+        },
+        "handy": {
+          "title": "Handy",
+          "description": "The project {{app}} is forked from",
+          "details": "{{app}} began as a fork of Handy by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the Handy contributors."
         }
       }
     },
@@ -1317,13 +1359,92 @@
       }
     },
     "overlay": {
+      "preview": {
+        "title": "Preview",
+        "description": "Runs a real recording of the primary model — streaming live text when it can — whose only output is the overlay itself: nothing is typed or pasted anywhere, and no audio is kept. Watch the card and change its settings while it runs; it stops when you stop it, on the cancel hotkey, and at a 10-minute cap.",
+        "start": "Start overlay preview",
+        "stop": "Stop preview",
+        "runningNote": "Preview running — the transcription hotkeys are busy until you stop it. Changes below apply as the card re-reads its settings."
+      },
       "groups": {
         "appearance": "Appearance",
-        "stats": "Speech stats",
-        "window": "Window"
+        "window": "Window",
+        "stats": "Speech stats"
+      },
+      "window": {
+        "fadeMs": {
+          "label": "Fade duration",
+          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
+        },
+        "cornerRadius": {
+          "label": "Corner radius",
+          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
+        },
+        "resetPosition": {
+          "label": "Reset position",
+          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
+        },
+        "resetPositionButton": "Reset position",
+        "noManualPosition": "The overlay is at its default position"
       },
       "hiddenNote": "The overlay is off. Choose Minimal or Live above to configure what it shows.",
       "scope": {
+        "showCircular": {
+          "label": "Circular spectrum",
+          "description": "A third view beside the spectrum and the waveform: the analyser's bins, with their inversion appended and prepended, are added into one symmetric signal that wraps once around a full circle — two branches at radius 1+s and 1-s, the whole figure rotated 90° so the seam sits at the side of the ring."
+        },
+        "circularBars": {
+          "label": "Radial bars",
+          "description": "Draw radial bars between the inner and outer ring instead of the two loops drawn as joined lines, with the band between them filled."
+        },
+        "circularBins": {
+          "label": "Circular bins",
+          "description": "How many display bins the loop has (12–240). The analyser's bins are peak-pooled down to this many, so fewer means chunkier bars."
+        },
+        "circularGain": {
+          "label": "Circular gain",
+          "description": "Fixed display gain of the loop: the bins are scaled by this and clamped — never normalised dynamically, so the ring breathes with the signal instead of always filling."
+        },
+        "circularSignalScale": {
+          "label": "Circular intensity",
+          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
+        },
+        "circularFloor": {
+          "label": "Circular floor",
+          "description": "Bars below this fraction of full scale are not drawn. Raise it until the room's ambient tone stops painting the ring — without a floor the loop reads as a filled disc."
+        },
+        "circularSize": {
+          "label": "Circular size",
+          "description": "Side of the square circular-spectrum view, in pixels. Make it much larger than the other views — the window grows to fit."
+        },
+        "circularBackground": {
+          "label": "Full-window background",
+          "description": "Draw the circular spectrum behind the whole overlay window, as a background layer under the card, instead of as its own view."
+        },
+        "spectrumScale": {
+          "label": "Spectrum size",
+          "description": "Scales the linear spectrum view up or down, in percent of its base size. The overlay window grows to fit."
+        },
+        "spectrumSignalScale": {
+          "label": "Spectrum intensity",
+          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
+        },
+        "waveScale": {
+          "label": "Waveform size",
+          "description": "Scales the raw-audio waveform view up or down, in percent of its base size. The overlay window grows to fit."
+        },
+        "waveSignalScale": {
+          "label": "Waveform intensity",
+          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
+        },
+        "waveInsideCircular": {
+          "label": "Waveform inside ring",
+          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
+        },
+        "circularShowInner": {
+          "label": "Show inner loop",
+          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
+        },
         "title": "Analyser",
         "description": "The picture of the microphone the overlay draws while you record: a spectrum and a trace of the raw audio, both computed with the Live FFT page's analysis settings.",
         "showSpectrum": {
@@ -1372,86 +1493,7 @@
           "description": "Height of the views; above 22 px the control row grows to fit."
         },
         "analysisNote": "Scale, window, EQ, weighting, dB range, ballistics and update rate are the Live FFT page's settings.",
-        "openLiveFft": "Open Live FFT",
-        "showCircular": {
-          "label": "Circular spectrum",
-          "description": "A third view beside the spectrum and the waveform: the analyser's bins, with their inversion appended and prepended, are added into one symmetric signal that wraps once around a full circle — two branches at radius 1+s and 1-s, the whole figure rotated 90° so the seam sits at the side of the ring."
-        },
-        "circularBars": {
-          "label": "Radial bars",
-          "description": "Draw radial bars between the inner and outer ring instead of the two loops drawn as joined lines, with the band between them filled."
-        },
-        "circularBins": {
-          "label": "Circular bins",
-          "description": "How many display bins the loop has (12–240). The analyser's bins are peak-pooled down to this many, so fewer means chunkier bars."
-        },
-        "circularGain": {
-          "label": "Circular gain",
-          "description": "Fixed display gain of the loop: the bins are scaled by this and clamped — never normalised dynamically, so the ring breathes with the signal instead of always filling."
-        },
-        "circularFloor": {
-          "label": "Circular floor",
-          "description": "Bars below this fraction of full scale are not drawn. Raise it until the room's ambient tone stops painting the ring — without a floor the loop reads as a filled disc."
-        },
-        "circularSize": {
-          "label": "Circular size",
-          "description": "Side of the square circular-spectrum view, in pixels. Make it much larger than the other views — the window grows to fit."
-        },
-        "circularBackground": {
-          "label": "Full-window background",
-          "description": "Draw the circular spectrum behind the whole overlay window, as a background layer under the card, instead of as its own view."
-        },
-        "spectrumScale": {
-          "label": "Spectrum size",
-          "description": "Scales the linear spectrum view up or down, in percent of its base size. The overlay window grows to fit."
-        },
-        "waveScale": {
-          "label": "Waveform size",
-          "description": "Scales the raw-audio waveform view up or down, in percent of its base size. The overlay window grows to fit."
-        },
-        "circularSignalScale": {
-          "label": "Circular intensity",
-          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
-        },
-        "spectrumSignalScale": {
-          "label": "Spectrum intensity",
-          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
-        },
-        "waveSignalScale": {
-          "label": "Waveform intensity",
-          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
-        },
-        "waveInsideCircular": {
-          "label": "Waveform inside ring",
-          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
-        },
-        "circularShowInner": {
-          "label": "Show inner loop",
-          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
-        }
-      },
-      "preview": {
-        "title": "Preview",
-        "description": "Runs a real recording of the primary model — streaming live text when it can — whose only output is the overlay itself: nothing is typed or pasted anywhere, and no audio is kept. Watch the card and change its settings while it runs; it stops when you stop it, on the cancel hotkey, and at a 10-minute cap.",
-        "start": "Start overlay preview",
-        "stop": "Stop preview",
-        "runningNote": "Preview running — the transcription hotkeys are busy until you stop it. Changes below apply as the card re-reads its settings."
-      },
-      "window": {
-        "fadeMs": {
-          "label": "Fade duration",
-          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
-        },
-        "cornerRadius": {
-          "label": "Corner radius",
-          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
-        },
-        "resetPosition": {
-          "label": "Reset position",
-          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
-        },
-        "resetPositionButton": "Reset position",
-        "noManualPosition": "The overlay is at its default position"
+        "openLiveFft": "Open Live FFT"
       }
     },
     "liveFft": {
@@ -1988,6 +2030,12 @@
     "installing": "Installazione...",
     "preparing": "Preparazione...",
     "checkForUpdates": "Controlla aggiornamenti",
+    "updateFailed": "Update failed",
+    "aheadOfChannel": "Ahead of channel",
+    "devBuildLatest": "Dev · {{version}}",
+    "updateDialogTitle": "Update available",
+    "devBuildDialogTitle": "Local development build",
+    "devBuildDialogMessage": "This is a local development build and will not self-update. You can inspect or download the published build on GitHub Releases.",
     "portableUpdateTitle": "Aggiornamento manuale necessario",
     "portableUpdateMessage": "Le installazioni portatili non possono essere aggiornate automaticamente. Scarica qui sotto il programma di installazione per il tuo sistema, eseguilo e installalo nella stessa cartella: la cartella Data/ (impostazioni, modelli, registrazioni) viene mantenuta.",
     "portableUpdateButton": "Scarica il programma di installazione",
@@ -2005,18 +2053,21 @@
       "vramTitle": "VRAM {{used}} of {{total}}"
     }
   },
+  "whatsNew": {
+    "title": "Novità in {{app}} v{{version}}"
+  },
   "common": {
     "loading": "Caricamento...",
+    "downloading": "Downloading...",
+    "downloadingCount": "{{count}} downloading...",
+    "downloadSpeed": "{{speed}} MB/s",
     "delete": "Elimina",
+    "cancel": "Cancel",
     "close": "Chiudi",
     "open": "Apri",
     "copy": "Copia",
     "clear": "Svuota",
     "noOptionsFound": "Nessuna opzione trovata",
-    "downloadSpeed": "{{speed}} MB/s",
-    "downloading": "Downloading...",
-    "downloadingCount": "{{count}} downloading...",
-    "cancel": "Cancel",
     "play": "Riproduci",
     "pause": "Pausa",
     "moreInformation": "Ulteriori informazioni",
@@ -2094,6 +2145,25 @@
       "dark": "Scuro"
     }
   },
+  "accentColor": {
+    "title": "Accent Color",
+    "description": "Choose a custom color for the interface, icons, and recording overlay",
+    "custom": "Custom Color",
+    "reset": "Reset to Default",
+    "presets": {
+      "cyan": "Neon Cyan",
+      "magenta": "Neon Magenta",
+      "lime": "Terminal Green",
+      "gold": "Gold",
+      "pink": "Rose",
+      "amber": "Amber",
+      "emerald": "Emerald",
+      "sky": "Sky Blue",
+      "indigo": "Indigo",
+      "crimson": "Crimson",
+      "purple": "Purple"
+    }
+  },
   "overlay": {
     "transcribing": "Trascrizione...",
     "processing": "Elaborazione...",
@@ -2105,9 +2175,6 @@
     "awaitingText": "no live text yet",
     "dragGripTooltip": "Drag to reposition the overlay",
     "loadingModel": "Caricamento del modello..."
-  },
-  "whatsNew": {
-    "title": "Novità in {{app}} v{{version}}"
   },
   "secureInput": {
     "blockedWithCulprit_one": "{{name}} potrebbe bloccare 1 scorciatoia",
@@ -2140,13 +2207,13 @@
       "unloadModel": "Unload Model",
       "loadingModel": "Loading...",
       "unloadingModel": "Unloading...",
-      "languageNotApplicable": "This model does not support language selection",
-      "disableModel": "Disable",
-      "translateToEnglish": "Translate to English",
       "loadedSuccessfully": "Model loaded successfully",
       "unloadedSuccessfully": "Model unloaded successfully",
       "loadFailed": "Failed to load model",
       "unloadFailed": "Failed to unload model",
+      "languageNotApplicable": "This model does not support language selection",
+      "disableModel": "Disable",
+      "translateToEnglish": "Translate to English",
       "count": {
         "label": "Number of extra models",
         "description": "How many models run alongside the primary model, up to {{max}}. Each one adds a transcription of every recording (and a live stream in Multi Streaming STT), so more models means more work for your GPU and CPU."
@@ -2157,6 +2224,10 @@
       "latency": "Model {{number}} streaming latency",
       "latencyHint": "Used when this model streams live beside the primary (Multi Streaming STT), for this slot only.",
       "latencyFollowModel": "Use model setting"
+    },
+    "keepModelsLoaded": {
+      "label": "Keep Extra Models Loaded",
+      "description": "Keep the 2nd, 3rd, and 4th models in memory between multi-STT uses for faster subsequent transcriptions (uses more memory)"
     },
     "mergePrompt": {
       "title": "Merge Prompt",
@@ -2200,10 +2271,6 @@
       "noModels": "No additional models loaded",
       "primary": "Primary"
     },
-    "keepModelsLoaded": {
-      "label": "Keep Extra Models Loaded",
-      "description": "Keep the 2nd, 3rd, and 4th models in memory between multi-STT uses for faster subsequent transcriptions (uses more memory)"
-    },
     "performanceMode": {
       "title": "Performance Mode",
       "fullPowerLabel": "Full Power Shortcut",
@@ -2218,25 +2285,6 @@
         "label": "Trigger Performance Mode at 1st Keybind",
         "description": "Trigger the Full Power shortcut immediately upon starting Multi-STT recording instead of waiting until recording ends"
       }
-    }
-  },
-  "accentColor": {
-    "title": "Accent Color",
-    "description": "Choose a custom color for the interface, icons, and recording overlay",
-    "custom": "Custom Color",
-    "reset": "Reset to Default",
-    "presets": {
-      "cyan": "Neon Cyan",
-      "magenta": "Neon Magenta",
-      "lime": "Terminal Green",
-      "gold": "Gold",
-      "pink": "Rose",
-      "amber": "Amber",
-      "emerald": "Emerald",
-      "sky": "Sky Blue",
-      "indigo": "Indigo",
-      "crimson": "Crimson",
-      "purple": "Purple"
     }
   },
   "hotkeySidebar": {

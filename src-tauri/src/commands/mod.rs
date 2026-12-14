@@ -10,6 +10,7 @@ pub mod recall;
 pub mod statistics;
 pub mod system;
 pub mod transcription;
+pub mod updater;
 
 use crate::settings::{
     AppSettings, LogLevel, get_settings, update_checks_forced_disabled, write_settings,

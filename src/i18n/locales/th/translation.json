@@ -1038,7 +1038,49 @@
       "title": "เกี่ยวกับ",
       "version": {
         "title": "เวอร์ชัน",
-        "description": "เวอร์ชันปัจจุบันของ {{app}}"
+        "description": "เวอร์ชันปัจจุบันของ {{app}}",
+        "portableBadge": "Portable",
+        "copyTooltip": "Copy build and engine diagnostics",
+        "copied": "Copied"
+      },
+      "updates": {
+        "title": "Updates",
+        "channel": {
+          "title": "Release Channel",
+          "description": "Choose how frequently {{app}} receives updates"
+        },
+        "channels": {
+          "stable": {
+            "label": "Stable",
+            "description": "Tested official releases"
+          },
+          "weekly": {
+            "label": "Weekly",
+            "description": "Weekly rolling preview builds"
+          },
+          "nightly": {
+            "label": "Nightly",
+            "description": "Daily rolling preview builds"
+          },
+          "dev": {
+            "label": "Dev",
+            "description": "Latest commit builds from main"
+          }
+        },
+        "statusTitle": "Update Status",
+        "checkNow": "Check for Updates",
+        "retry": "Retry",
+        "installAndRestart": "Install & Restart",
+        "openRelease": "Open Release",
+        "status": {
+          "idle": "Ready to check for updates",
+          "checking": "Checking {{channel}} channel...",
+          "upToDate": "Up to date (v{{version}})",
+          "ahead": "Ahead of channel (running v{{current}}, channel is {{remote}})",
+          "available": "Update available: {{version}}",
+          "devBuild": "Local development build (latest on channel: {{version}})",
+          "failed": "Update check failed"
+        }
       },
       "whatsNewUpdates": {
         "label": "แสดงหน้า “มีอะไรใหม่”",
@@ -1988,6 +2030,12 @@
     "installing": "กำลังติดตั้ง...",
     "preparing": "กำลังเตรียมการ...",
     "checkForUpdates": "ตรวจสอบอัปเดต",
+    "updateFailed": "Update failed",
+    "aheadOfChannel": "Ahead of channel",
+    "devBuildLatest": "Dev · {{version}}",
+    "updateDialogTitle": "Update available",
+    "devBuildDialogTitle": "Local development build",
+    "devBuildDialogMessage": "This is a local development build and will not self-update. You can inspect or download the published build on GitHub Releases.",
     "portableUpdateTitle": "ต้องอัปเดตด้วยตนเอง",
     "portableUpdateMessage": "การติดตั้งแบบพกพาไม่สามารถอัปเดตอัตโนมัติได้ ดาวน์โหลดตัวติดตั้งสำหรับระบบของคุณด้านล่าง เรียกใช้ และติดตั้งลงในโฟลเดอร์เดิม โดยโฟลเดอร์ Data/ ของคุณ (การตั้งค่า โมเดล ไฟล์เสียงที่บันทึก) จะยังคงอยู่เหมือนเดิม",
     "portableUpdateButton": "ดาวน์โหลดตัวติดตั้ง",

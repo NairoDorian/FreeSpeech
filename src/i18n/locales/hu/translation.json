@@ -1038,7 +1038,49 @@
       "title": "Névjegy",
       "version": {
         "title": "Verzió",
-        "description": "A {{app}} jelenlegi verziója"
+        "description": "A {{app}} jelenlegi verziója",
+        "portableBadge": "Portable",
+        "copyTooltip": "Copy build and engine diagnostics",
+        "copied": "Copied"
+      },
+      "updates": {
+        "title": "Updates",
+        "channel": {
+          "title": "Release Channel",
+          "description": "Choose how frequently {{app}} receives updates"
+        },
+        "channels": {
+          "stable": {
+            "label": "Stable",
+            "description": "Tested official releases"
+          },
+          "weekly": {
+            "label": "Weekly",
+            "description": "Weekly rolling preview builds"
+          },
+          "nightly": {
+            "label": "Nightly",
+            "description": "Daily rolling preview builds"
+          },
+          "dev": {
+            "label": "Dev",
+            "description": "Latest commit builds from main"
+          }
+        },
+        "statusTitle": "Update Status",
+        "checkNow": "Check for Updates",
+        "retry": "Retry",
+        "installAndRestart": "Install & Restart",
+        "openRelease": "Open Release",
+        "status": {
+          "idle": "Ready to check for updates",
+          "checking": "Checking {{channel}} channel...",
+          "upToDate": "Up to date (v{{version}})",
+          "ahead": "Ahead of channel (running v{{current}}, channel is {{remote}})",
+          "available": "Update available: {{version}}",
+          "devBuild": "Local development build (latest on channel: {{version}})",
+          "failed": "Update check failed"
+        }
       },
       "whatsNewUpdates": {
         "label": "Újdonságok megjelenítése",
@@ -1988,6 +2030,12 @@
     "installing": "Telepítés...",
     "preparing": "Előkészítés...",
     "checkForUpdates": "Frissítések keresése",
+    "updateFailed": "Update failed",
+    "aheadOfChannel": "Ahead of channel",
+    "devBuildLatest": "Dev · {{version}}",
+    "updateDialogTitle": "Update available",
+    "devBuildDialogTitle": "Local development build",
+    "devBuildDialogMessage": "This is a local development build and will not self-update. You can inspect or download the published build on GitHub Releases.",
     "portableUpdateTitle": "Kézi frissítés szükséges",
     "portableUpdateMessage": "A hordozható telepítések nem frissíthetők automatikusan. Töltsd le lent a rendszeredhez való telepítőt, futtasd, és telepítsd ugyanabba a mappába: a Data/ mappa (beállítások, modellek, felvételek) a helyén marad.",
     "portableUpdateButton": "Telepítő letöltése",

@@ -5,6 +5,7 @@ mod apple_intelligence;
 mod audio_feedback;
 pub mod audio_toolkit;
 mod autostart;
+pub mod build_info;
 mod catalog;
 mod chinese_script;
 pub mod cli;
@@ -43,6 +44,7 @@ mod transcription_coordinator;
 mod transcription_hook;
 mod tray;
 mod tray_i18n;
+pub mod updater;
 mod utils;
 mod webview_hardening;
 
@@ -941,6 +943,10 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_filler_word_removal_enabled_setting,
             shortcut::change_app_language_setting,
             shortcut::change_update_checks_setting,
+            shortcut::change_update_channel_setting,
+            commands::updater::get_update_status,
+            commands::updater::check_for_update,
+            commands::updater::install_update,
             shortcut::change_show_whats_new_on_update_setting,
             shortcut::change_whats_new_last_seen_version_setting,
             shortcut::change_keyboard_implementation_setting,
@@ -984,6 +990,7 @@ pub fn run(cli_args: CliArgs) {
             commands::gpu_addons::install_cuda_addon,
             commands::gpu_addons::remove_cuda_addon,
             commands::system::get_system_stats,
+            commands::system::get_build_info,
             commands::is_update_checks_locked,
             commands::get_app_dir_path,
             commands::get_app_settings,
@@ -1135,6 +1142,7 @@ pub fn run(cli_args: CliArgs) {
             overlay::OverlayNotice,
             notices::OpenNotices,
             CheckForUpdates,
+            updater::UpdateStatusEvent,
             shortcut::native_keys::FrontendKeyEvent,
             managers::statistics::StatisticsUpdatedEvent,
             overlay::SpeechActivityEvent,
@@ -1263,6 +1271,7 @@ pub fn run(cli_args: CliArgs) {
             Some(vec![]),
         ))
         .manage(cli_args.clone())
+        .manage(updater::UpdaterManager::new())
         .setup(move |app| {
             #[cfg(target_os = "windows")]
             log::info!(
@@ -1467,6 +1476,8 @@ pub fn run(cli_args: CliArgs) {
                     "CLI",
                 );
             }
+
+            updater::spawn_periodic_check(app.handle().clone());
 
             Ok(())
         })

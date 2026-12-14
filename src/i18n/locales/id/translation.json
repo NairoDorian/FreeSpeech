@@ -19,9 +19,9 @@
     "postProcessing": "Pascaproses",
     "history": "Riwayat",
     "recall": "Recall",
+    "statistics": "Statistics",
     "debug": "Debug",
     "about": "Tentang",
-    "statistics": "Statistics",
     "multiStt": "Multi STT",
     "fileTranscription": "Transcribe Files",
     "liveMode": "Live Mode",
@@ -349,12 +349,12 @@
       "rescan": {
         "tooltip": "Pindai ulang model yang ditambahkan ke folder model atau cache Hugging Face dari luar {{app}}"
       },
-      "noModelsMatch": "Tidak ada model yang cocok dengan kriteria ini.",
       "openFolder": "Open Models Folder",
       "openPluginsFolder": "Open Architecture Plugins Folder",
       "openPluginsFolderEmpty": "Open the architecture plugins folder (transcribe-arch-*.dll)",
       "openPluginsFolderLoaded_one": "Open the architecture plugins folder ({{count}} external plugin loaded)",
-      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)"
+      "openPluginsFolderLoaded_other": "Open the architecture plugins folder ({{count}} external plugins loaded)",
+      "noModelsMatch": "Tidak ada model yang cocok dengan kriteria ini."
     },
     "sound": {
       "title": "Suara",
@@ -396,6 +396,10 @@
       "experimentalToggle": {
         "label": "Fitur Eksperimental",
         "description": "Aktifkan fitur eksperimental yang masih dalam pengembangan."
+      },
+      "saveRawAudio": {
+        "label": "Save Raw Uncompressed Audio",
+        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
       },
       "lazyStreamClose": {
         "label": "Biarkan Mikrofon Tetap Aktif di Antara Transkripsi",
@@ -493,15 +497,15 @@
           "clipboardCtrlShiftV": "Papan klip (Ctrl+Shift+V)",
           "clipboardShiftInsert": "Papan klip (Shift+Insert)",
           "direct": "Langsung",
+          "directStreaming": "Direct Streaming",
           "none": "Tidak Ada",
-          "externalScript": "Skrip Eksternal",
-          "directStreaming": "Direct Streaming"
+          "externalScript": "Skrip Eksternal"
         },
-        "externalScriptPlaceholder": "/path/to/your/script.sh",
         "directStreamingSpeed": {
           "label": "Direct Streaming Speed",
           "description": "Speed at which characters are typed directly into the active application (in characters per second)."
-        }
+        },
+        "externalScriptPlaceholder": "/path/to/your/script.sh"
       },
       "typingTool": {
         "title": "Alat Pengetikan",
@@ -555,18 +559,6 @@
         "remove": "Hapus {{word}}",
         "duplicate": "\"{{word}}\" sudah ada"
       },
-      "voiceActivityDetection": {
-        "title": "Deteksi Aktivitas Suara",
-        "description": "Saring keheningan dari rekaman. Model yang mendukung streaming menggunakan ekor VAD yang lebih panjang; menonaktifkan VAD akan merekam audio mentah."
-      },
-      "fillerWordRemoval": {
-        "title": "Hapus Kata Pengisi",
-        "description": "Menghapus kata pengisi umum dari transkripsi. Nonaktifkan untuk mempertahankannya."
-      },
-      "saveRawAudio": {
-        "label": "Save Raw Uncompressed Audio",
-        "description": "Saves recordings in their native microphone sample rate and bit depth without downsampling or silence removal."
-      },
       "noiseSuppression": {
         "title": "Noise suppression (RNNoise)",
         "description": "Clean the microphone signal with RNNoise before voice detection and transcription. Helps with fans, keyboards and room hum; leave it off if your voice sounds processed or clipped. Applies immediately — use the live VAD test below to compare."
@@ -586,6 +578,10 @@
           "description": "How long audio keeps passing after the last frame above the gate threshold, so word endings and short pauses are not clipped."
         }
       },
+      "voiceActivityDetection": {
+        "title": "Deteksi Aktivitas Suara",
+        "description": "Saring keheningan dari rekaman. Model yang mendukung streaming menggunakan ekor VAD yang lebih panjang; menonaktifkan VAD akan merekam audio mentah."
+      },
       "speechStats": {
         "title": "Speech Stats in Overlay",
         "description": "Show live speech statistics in the recording overlay: whether you are speaking or paused, a timer that counts only while you are actually talking, and your running average words per minute. Words per minute needs a streaming-capable model, since it is measured from the live transcription.",
@@ -593,6 +589,10 @@
           "label": "Pause Tolerance",
           "description": "How long silence must last before the speech timer stops counting. Shorter gaps are treated as part of the same sentence, so the timer does not stall between words."
         }
+      },
+      "fillerWordRemoval": {
+        "title": "Hapus Kata Pengisi",
+        "description": "Menghapus kata pengisi umum dari transkripsi. Nonaktifkan untuk mempertahankannya."
       },
       "micIdleTimeout": {
         "title": "Mic Idle Timeout",
@@ -708,6 +708,13 @@
     "history": {
       "title": "Riwayat",
       "openFolder": "Buka Folder Rekaman",
+      "deleteRecordings": "Delete Recordings",
+      "deleteRecordingsConfirmTitle": "Delete All Recordings",
+      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
+      "deleteRecordingsConfirmButton": "Delete Everything",
+      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
+      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
+      "deleting": "Deleting...",
       "loading": "Memuat riwayat...",
       "empty": "Belum ada transkripsi. Mulai merekam untuk mengisi riwayat Anda!",
       "copyToClipboard": "Salin transkripsi ke papan klip",
@@ -723,13 +730,6 @@
       "retranscribeSuccess": "Transcription updated",
       "transcribing": "Mentranskripsikan...",
       "transcriptionFailed": "Transkripsi gagal. Anda dapat mentranskripsikan ulang menggunakan ikon coba lagi.",
-      "deleteRecordings": "Delete Recordings",
-      "deleteRecordingsConfirmTitle": "Delete All Recordings",
-      "deleteRecordingsConfirmMessage": "Are you sure you want to delete all audio recordings and clear your transcription history? This action cannot be undone.",
-      "deleteRecordingsConfirmButton": "Delete Everything",
-      "deleteRecordingsSuccess": "All recordings and history have been deleted.",
-      "deleteRecordingsError": "Failed to delete recordings. Please try again.",
-      "deleting": "Deleting...",
       "searchPlaceholder": "Search history...",
       "filterAll": "All",
       "filterSaved": "Saved",
@@ -776,204 +776,6 @@
         "model": "Transcribed in {{language}}, as the model detected it",
         "detected": "Transcribed in {{language}}, picked by the language detector from the languages you speak",
         "fallback": "Transcribed in {{language}} as a fallback: your choice did not fit this model, or the language could not be detected"
-      }
-    },
-    "debug": {
-      "title": "Debug",
-      "logDirectory": {
-        "title": "Direktori Log",
-        "description": "Lokasi penyimpanan file log"
-      },
-      "liveLogs": {
-        "title": "Log Waktu Nyata",
-        "description": "Tampilkan log aplikasi secara waktu nyata untuk mendiagnosis masalah tanpa membuka file log. Hanya log yang dihasilkan saat panel ini terbuka yang ditampilkan; mengikuti pengaturan Tingkat Log di atas.",
-        "live": "Waktu Nyata",
-        "paused": "Dijeda",
-        "pause": "Jeda",
-        "resume": "Lanjutkan",
-        "copied": "Disalin",
-        "lineCount": "{{count}} baris",
-        "empty": "Menunggu log… Entri akan muncul di sini saat aplikasi menghasilkannya.",
-        "noFilterMatch": "No lines match this tag.",
-        "allTags": "ALL"
-      },
-      "updateChecks": {
-        "label": "Periksa Pembaruan",
-        "description": "Periksa versi baru {{app}} secara otomatis",
-        "lockedDescription": "Dinonaktifkan oleh konfigurasi sistem (HANDY_DISABLE_UPDATER)"
-      },
-      "whatsNewPreview": {
-        "title": "Pratinjau Yang Baru",
-        "description": "Buka catatan rilis terbaru yang disertakan tanpa menandainya sebagai telah dilihat",
-        "button": "Pratinjau",
-        "noNotes": "Tidak ada catatan rilis yang disertakan",
-        "error": "Gagal menampilkan pratinjau catatan rilis"
-      },
-      "onboardingPreview": {
-        "gpuButton": "GPU",
-        "title": "Pratinjau Penyiapan Awal",
-        "description": "Pratinjau layar penyiapan awal tanpa mengubah izin, model, atau status penyelesaian",
-        "permissionsButton": "Izin",
-        "modelsButton": "Pemilihan Model",
-        "exitButton": "Keluar dari Pratinjau",
-        "languagesButton": "Languages"
-      },
-      "soundTheme": {
-        "label": "Tema Suara",
-        "description": "Pilih tema suara untuk umpan balik saat perekaman dimulai dan dihentikan",
-        "options": {
-          "marimba": "Marimba",
-          "pop": "Pop",
-          "custom": "Custom"
-        },
-        "preview": "Preview sound theme (plays start then stop)"
-      },
-      "wordCorrectionThreshold": {
-        "title": "Ambang Koreksi Kata",
-        "description": "Sensitivitas untuk koreksi kata khusus"
-      },
-      "historyLimit": {
-        "title": "Batas Riwayat",
-        "description": "Jumlah maksimum entri riwayat yang disimpan",
-        "entries": "entri"
-      },
-      "recordingRetention": {
-        "title": "Hapus Rekaman Secara Otomatis",
-        "description": "Hapus rekaman lama secara otomatis untuk menghemat ruang",
-        "never": "Tidak Pernah",
-        "preserveLimit": "Simpan {{count}} terbaru",
-        "days3": "Setelah 3 hari",
-        "weeks2": "Setelah 2 minggu",
-        "months3": "Setelah 3 bulan",
-        "placeholder": "Pilih masa penyimpanan..."
-      },
-      "alwaysOnMicrophone": {
-        "label": "Mikrofon Selalu Aktif",
-        "description": "Biarkan mikrofon aktif agar respons lebih cepat"
-      },
-      "clamshellMicrophone": {
-        "title": "Mikrofon Saat Laptop Ditutup",
-        "description": "Mikrofon yang digunakan saat laptop ditutup"
-      },
-      "postProcessingToggle": {
-        "label": "Pascaproses",
-        "description": "Aktifkan penyempurnaan teks berbasis AI setelah transkripsi"
-      },
-      "muteWhileRecording": {
-        "label": "Bisukan Saat Merekam",
-        "description": "Bisukan audio sistem selama perekaman"
-      },
-      "appendTrailingSpace": {
-        "label": "Tambahkan Spasi di Akhir",
-        "description": "Tambahkan spasi setelah transkripsi ditempel"
-      },
-      "keyboardImplementation": {
-        "title": "Implementasi Keyboard",
-        "description": "Pilih backend pintasan keyboard.",
-        "bindingsReset": "Pintasan keyboard tidak kompatibel dan telah dikembalikan ke nilai awal"
-      },
-      "pasteDelay": {
-        "title": "Jeda Tempel (Sebelum)",
-        "description": "Jeda (dalam milidetik) setelah menyalin teks sebelum mengirim perintah tempel. Tingkatkan jika tidak ada yang ditempel."
-      },
-      "pasteDelayAfter": {
-        "title": "Jeda Tempel (Sesudah)",
-        "description": "Jeda (dalam milidetik) setelah perintah tempel dikirim sebelum mengembalikan isi papan klip sebelumnya. Tingkatkan jika isi papan klip lama yang ditempel alih-alih transkripsi."
-      },
-      "holdThreshold": {
-        "title": "Ambang Waktu Tahan",
-        "description": "Hanya mode Otomatis: berapa lama (dalam milidetik) pintasan harus ditahan agar dianggap ditahan, bukan ditekan singkat. Turunkan jika penahanan singkat membuat perekaman tetap aktif; naikkan jika ketukan yang disengaja dianggap sebagai penahanan."
-      },
-      "reliablePaste": {
-        "title": "Tempel Lebih Andal (Beta)",
-        "description": "Kembalikan papan klip hanya setelah aplikasi target benar-benar membaca transkripsi, bukan setelah jeda tetap. Ditujukan untuk memperbaiki kasus isi papan klip lama yang tertempel saat sistem sedang terbebani. Memerlukan metode tempel papan klip; hanya macOS dan Windows."
-      },
-      "recordingBuffer": {
-        "title": "Buffer Perekaman Tambahan",
-        "description": "Waktu tambahan (dalam milidetik) untuk terus merekam setelah Anda melepas tombol agar audio di bagian akhir tetap tertangkap. 0 = tanpa buffer tambahan."
-      },
-      "keyboardDiagnostic": {
-        "title": "Diagnostik Keyboard",
-        "description": "Memeriksa apakah peristiwa keyboard mencapai {{app}}. Hanya jumlah peristiwa yang dicatat — bukan tombol yang Anda tekan.",
-        "run": "Jalankan diagnostik 10 dtk",
-        "running": "Mendengarkan… tekan pintasan Anda beberapa kali (mis. Option+Space)",
-        "secureInputLabel": "Secure Input",
-        "enabled": "aktif",
-        "disabled": "nonaktif",
-        "holder": "ditahan oleh {{name}} (pid {{pid}})",
-        "holderUnknown": "tidak ada aplikasi penahan yang terdeteksi",
-        "keyDown": "Tombol ditekan",
-        "keyUp": "Tombol dilepas",
-        "flagsChanged": "Tombol pengubah",
-        "mouse": "Mouse",
-        "verdictBlocked": "Secure Input memblokir peristiwa tombol — pintasan keyboard tidak dapat berfungsi sampai masalah ini diselesaikan.",
-        "verdictSuspicious": "Peristiwa tombol pengubah diterima, tetapi tidak ada peristiwa tombol — sesuatu memblokir input tombol meskipun Secure Input dilaporkan nonaktif. Harap laporkan ini di GitHub.",
-        "verdictOk": "Peristiwa tombol mencapai {{app}} secara normal.",
-        "verdictNoEvents": "Tidak ada peristiwa yang tertangkap — apakah Anda menekan tombol selama pengujian?",
-        "failed": "Diagnostik gagal: {{error}}"
-      },
-      "appendTrailingNewline": {
-        "label": "Append Trailing New Line",
-        "description": "Add a newline after pasted transcription"
-      },
-      "sessionToasts": {
-        "title": "Recent errors and warnings ({{count}})",
-        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
-        "filters": {
-          "errors": "Show errors ({{count}})",
-          "errorsDescription": "Include error toasts in the list.",
-          "warnings": "Show warnings ({{count}})",
-          "warningsDescription": "Include warning toasts in the list."
-        },
-        "levels": {
-          "error": "Error",
-          "warning": "Warning"
-        },
-        "empty": "No errors or warnings this session.",
-        "filteredEmpty": "Hidden by the filters above.",
-        "action": "Action offered: {{label}}"
-      },
-      "interfaceScale": {
-        "label": "Interface scale",
-        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
-      }
-    },
-    "about": {
-      "title": "Tentang",
-      "version": {
-        "title": "Versi",
-        "description": "Versi {{app}} saat ini"
-      },
-      "whatsNewUpdates": {
-        "label": "Tampilkan Yang Baru",
-        "description": "Tampilkan catatan rilis setelah {{app}} diperbarui"
-      },
-      "appDataDirectory": {
-        "title": "Direktori Data Aplikasi",
-        "description": "Lokasi {{app}} menyimpan datanya"
-      },
-      "sourceCode": {
-        "title": "Kode Sumber",
-        "description": "Lihat kode sumber dan berkontribusi",
-        "button": "Lihat di GitHub"
-      },
-      "acknowledgments": {
-        "title": "Acknowledgments",
-        "ggml": {
-          "title": "ggml",
-          "description": "High-performance tensor library for on-device machine learning inference",
-          "details": "{{app}}'s local speech-to-text is built on transcribe.cpp and ggml. Thanks to the amazing work by Georgi Gerganov and contributors."
-        },
-        "rnnoise": {
-          "title": "RNNoise / nnnoiseless",
-          "description": "Recurrent-network noise suppression, pure Rust",
-          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
-        },
-        "handy": {
-          "title": "{{app}}",
-          "description": "The project {{app}} is forked from",
-          "details": "{{app}} began as a fork of {{app}} by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the {{app}} contributors."
-        }
       }
     },
     "statistics": {
@@ -1069,6 +871,246 @@
         "error": {
           "description": "Failed to load statistics summary.",
           "retry": "Retry"
+        }
+      }
+    },
+    "debug": {
+      "title": "Debug",
+      "logDirectory": {
+        "title": "Direktori Log",
+        "description": "Lokasi penyimpanan file log"
+      },
+      "liveLogs": {
+        "title": "Log Waktu Nyata",
+        "description": "Tampilkan log aplikasi secara waktu nyata untuk mendiagnosis masalah tanpa membuka file log. Hanya log yang dihasilkan saat panel ini terbuka yang ditampilkan; mengikuti pengaturan Tingkat Log di atas.",
+        "live": "Waktu Nyata",
+        "paused": "Dijeda",
+        "pause": "Jeda",
+        "resume": "Lanjutkan",
+        "copied": "Disalin",
+        "lineCount": "{{count}} baris",
+        "empty": "Menunggu log… Entri akan muncul di sini saat aplikasi menghasilkannya.",
+        "noFilterMatch": "No lines match this tag.",
+        "allTags": "ALL"
+      },
+      "updateChecks": {
+        "label": "Periksa Pembaruan",
+        "description": "Periksa versi baru {{app}} secara otomatis",
+        "lockedDescription": "Dinonaktifkan oleh konfigurasi sistem (HANDY_DISABLE_UPDATER)"
+      },
+      "whatsNewPreview": {
+        "title": "Pratinjau Yang Baru",
+        "description": "Buka catatan rilis terbaru yang disertakan tanpa menandainya sebagai telah dilihat",
+        "button": "Pratinjau",
+        "noNotes": "Tidak ada catatan rilis yang disertakan",
+        "error": "Gagal menampilkan pratinjau catatan rilis"
+      },
+      "onboardingPreview": {
+        "gpuButton": "GPU",
+        "title": "Pratinjau Penyiapan Awal",
+        "description": "Pratinjau layar penyiapan awal tanpa mengubah izin, model, atau status penyelesaian",
+        "permissionsButton": "Izin",
+        "modelsButton": "Pemilihan Model",
+        "exitButton": "Keluar dari Pratinjau",
+        "languagesButton": "Languages"
+      },
+      "soundTheme": {
+        "label": "Tema Suara",
+        "description": "Pilih tema suara untuk umpan balik saat perekaman dimulai dan dihentikan",
+        "options": {
+          "marimba": "Marimba",
+          "pop": "Pop",
+          "custom": "Custom"
+        },
+        "preview": "Preview sound theme (plays start then stop)"
+      },
+      "wordCorrectionThreshold": {
+        "title": "Ambang Koreksi Kata",
+        "description": "Sensitivitas untuk koreksi kata khusus"
+      },
+      "historyLimit": {
+        "title": "Batas Riwayat",
+        "description": "Jumlah maksimum entri riwayat yang disimpan",
+        "entries": "entri"
+      },
+      "recordingRetention": {
+        "title": "Hapus Rekaman Secara Otomatis",
+        "description": "Hapus rekaman lama secara otomatis untuk menghemat ruang",
+        "never": "Tidak Pernah",
+        "preserveLimit": "Simpan {{count}} terbaru",
+        "days3": "Setelah 3 hari",
+        "weeks2": "Setelah 2 minggu",
+        "months3": "Setelah 3 bulan",
+        "placeholder": "Pilih masa penyimpanan..."
+      },
+      "alwaysOnMicrophone": {
+        "label": "Mikrofon Selalu Aktif",
+        "description": "Biarkan mikrofon aktif agar respons lebih cepat"
+      },
+      "clamshellMicrophone": {
+        "title": "Mikrofon Saat Laptop Ditutup",
+        "description": "Mikrofon yang digunakan saat laptop ditutup"
+      },
+      "postProcessingToggle": {
+        "label": "Pascaproses",
+        "description": "Aktifkan penyempurnaan teks berbasis AI setelah transkripsi"
+      },
+      "muteWhileRecording": {
+        "label": "Bisukan Saat Merekam",
+        "description": "Bisukan audio sistem selama perekaman"
+      },
+      "appendTrailingSpace": {
+        "label": "Tambahkan Spasi di Akhir",
+        "description": "Tambahkan spasi setelah transkripsi ditempel"
+      },
+      "appendTrailingNewline": {
+        "label": "Append Trailing New Line",
+        "description": "Add a newline after pasted transcription"
+      },
+      "keyboardImplementation": {
+        "title": "Implementasi Keyboard",
+        "description": "Pilih backend pintasan keyboard.",
+        "bindingsReset": "Pintasan keyboard tidak kompatibel dan telah dikembalikan ke nilai awal"
+      },
+      "pasteDelay": {
+        "title": "Jeda Tempel (Sebelum)",
+        "description": "Jeda (dalam milidetik) setelah menyalin teks sebelum mengirim perintah tempel. Tingkatkan jika tidak ada yang ditempel."
+      },
+      "pasteDelayAfter": {
+        "title": "Jeda Tempel (Sesudah)",
+        "description": "Jeda (dalam milidetik) setelah perintah tempel dikirim sebelum mengembalikan isi papan klip sebelumnya. Tingkatkan jika isi papan klip lama yang ditempel alih-alih transkripsi."
+      },
+      "holdThreshold": {
+        "title": "Ambang Waktu Tahan",
+        "description": "Hanya mode Otomatis: berapa lama (dalam milidetik) pintasan harus ditahan agar dianggap ditahan, bukan ditekan singkat. Turunkan jika penahanan singkat membuat perekaman tetap aktif; naikkan jika ketukan yang disengaja dianggap sebagai penahanan."
+      },
+      "reliablePaste": {
+        "title": "Tempel Lebih Andal (Beta)",
+        "description": "Kembalikan papan klip hanya setelah aplikasi target benar-benar membaca transkripsi, bukan setelah jeda tetap. Ditujukan untuk memperbaiki kasus isi papan klip lama yang tertempel saat sistem sedang terbebani. Memerlukan metode tempel papan klip; hanya macOS dan Windows."
+      },
+      "recordingBuffer": {
+        "title": "Buffer Perekaman Tambahan",
+        "description": "Waktu tambahan (dalam milidetik) untuk terus merekam setelah Anda melepas tombol agar audio di bagian akhir tetap tertangkap. 0 = tanpa buffer tambahan."
+      },
+      "keyboardDiagnostic": {
+        "title": "Diagnostik Keyboard",
+        "description": "Memeriksa apakah peristiwa keyboard mencapai {{app}}. Hanya jumlah peristiwa yang dicatat — bukan tombol yang Anda tekan.",
+        "run": "Jalankan diagnostik 10 dtk",
+        "running": "Mendengarkan… tekan pintasan Anda beberapa kali (mis. Option+Space)",
+        "secureInputLabel": "Secure Input",
+        "enabled": "aktif",
+        "disabled": "nonaktif",
+        "holder": "ditahan oleh {{name}} (pid {{pid}})",
+        "holderUnknown": "tidak ada aplikasi penahan yang terdeteksi",
+        "keyDown": "Tombol ditekan",
+        "keyUp": "Tombol dilepas",
+        "flagsChanged": "Tombol pengubah",
+        "mouse": "Mouse",
+        "verdictBlocked": "Secure Input memblokir peristiwa tombol — pintasan keyboard tidak dapat berfungsi sampai masalah ini diselesaikan.",
+        "verdictSuspicious": "Peristiwa tombol pengubah diterima, tetapi tidak ada peristiwa tombol — sesuatu memblokir input tombol meskipun Secure Input dilaporkan nonaktif. Harap laporkan ini di GitHub.",
+        "verdictOk": "Peristiwa tombol mencapai {{app}} secara normal.",
+        "verdictNoEvents": "Tidak ada peristiwa yang tertangkap — apakah Anda menekan tombol selama pengujian?",
+        "failed": "Diagnostik gagal: {{error}}"
+      },
+      "sessionToasts": {
+        "title": "Recent errors and warnings ({{count}})",
+        "description": "Every error or warning toast shown since the app started, newest first, so one that disappeared can still be read and copied.",
+        "filters": {
+          "errors": "Show errors ({{count}})",
+          "errorsDescription": "Include error toasts in the list.",
+          "warnings": "Show warnings ({{count}})",
+          "warningsDescription": "Include warning toasts in the list."
+        },
+        "levels": {
+          "error": "Error",
+          "warning": "Warning"
+        },
+        "empty": "No errors or warnings this session.",
+        "filteredEmpty": "Hidden by the filters above.",
+        "action": "Action offered: {{label}}"
+      },
+      "interfaceScale": {
+        "label": "Interface scale",
+        "description": "Zoom the whole window (70–160 %). Use it when the OS display scaling makes {{app}} too small or too large; the minimum window size stays the same."
+      }
+    },
+    "about": {
+      "title": "Tentang",
+      "version": {
+        "title": "Versi",
+        "description": "Versi {{app}} saat ini",
+        "portableBadge": "Portable",
+        "copyTooltip": "Copy build and engine diagnostics",
+        "copied": "Copied"
+      },
+      "updates": {
+        "title": "Updates",
+        "channel": {
+          "title": "Release Channel",
+          "description": "Choose how frequently {{app}} receives updates"
+        },
+        "channels": {
+          "stable": {
+            "label": "Stable",
+            "description": "Tested official releases"
+          },
+          "weekly": {
+            "label": "Weekly",
+            "description": "Weekly rolling preview builds"
+          },
+          "nightly": {
+            "label": "Nightly",
+            "description": "Daily rolling preview builds"
+          },
+          "dev": {
+            "label": "Dev",
+            "description": "Latest commit builds from main"
+          }
+        },
+        "statusTitle": "Update Status",
+        "checkNow": "Check for Updates",
+        "retry": "Retry",
+        "installAndRestart": "Install & Restart",
+        "openRelease": "Open Release",
+        "status": {
+          "idle": "Ready to check for updates",
+          "checking": "Checking {{channel}} channel...",
+          "upToDate": "Up to date (v{{version}})",
+          "ahead": "Ahead of channel (running v{{current}}, channel is {{remote}})",
+          "available": "Update available: {{version}}",
+          "devBuild": "Local development build (latest on channel: {{version}})",
+          "failed": "Update check failed"
+        }
+      },
+      "whatsNewUpdates": {
+        "label": "Tampilkan Yang Baru",
+        "description": "Tampilkan catatan rilis setelah {{app}} diperbarui"
+      },
+      "appDataDirectory": {
+        "title": "Direktori Data Aplikasi",
+        "description": "Lokasi {{app}} menyimpan datanya"
+      },
+      "sourceCode": {
+        "title": "Kode Sumber",
+        "description": "Lihat kode sumber dan berkontribusi",
+        "button": "Lihat di GitHub"
+      },
+      "acknowledgments": {
+        "title": "Acknowledgments",
+        "ggml": {
+          "title": "ggml",
+          "description": "High-performance tensor library for on-device machine learning inference",
+          "details": "{{app}}'s local speech-to-text is built on transcribe.cpp and ggml. Thanks to the amazing work by Georgi Gerganov and contributors."
+        },
+        "rnnoise": {
+          "title": "RNNoise / nnnoiseless",
+          "description": "Recurrent-network noise suppression, pure Rust",
+          "details": "Optional microphone noise suppression uses nnnoiseless, a Rust port of Xiph's RNNoise (BSD-3-Clause). Thanks to Jean-Marc Valin and Joe Neeman."
+        },
+        "handy": {
+          "title": "{{app}}",
+          "description": "The project {{app}} is forked from",
+          "details": "{{app}} began as a fork of {{app}} by CJ Pais and is distributed under the same MIT licence. Thanks to CJ Pais and the {{app}} contributors."
         }
       }
     },
@@ -1326,8 +1368,24 @@
       },
       "groups": {
         "appearance": "Appearance",
-        "stats": "Speech stats",
-        "window": "Window"
+        "window": "Window",
+        "stats": "Speech stats"
+      },
+      "window": {
+        "fadeMs": {
+          "label": "Fade duration",
+          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
+        },
+        "cornerRadius": {
+          "label": "Corner radius",
+          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
+        },
+        "resetPosition": {
+          "label": "Reset position",
+          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
+        },
+        "resetPositionButton": "Reset position",
+        "noManualPosition": "The overlay is at its default position"
       },
       "hiddenNote": "The overlay is off. Choose Minimal or Live above to configure what it shows.",
       "scope": {
@@ -1347,6 +1405,10 @@
           "label": "Circular gain",
           "description": "Fixed display gain of the loop: the bins are scaled by this and clamped — never normalised dynamically, so the ring breathes with the signal instead of always filling."
         },
+        "circularSignalScale": {
+          "label": "Circular intensity",
+          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
+        },
         "circularFloor": {
           "label": "Circular floor",
           "description": "Bars below this fraction of full scale are not drawn. Raise it until the room's ambient tone stops painting the ring — without a floor the loop reads as a filled disc."
@@ -1363,9 +1425,25 @@
           "label": "Spectrum size",
           "description": "Scales the linear spectrum view up or down, in percent of its base size. The overlay window grows to fit."
         },
+        "spectrumSignalScale": {
+          "label": "Spectrum intensity",
+          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
+        },
         "waveScale": {
           "label": "Waveform size",
           "description": "Scales the raw-audio waveform view up or down, in percent of its base size. The overlay window grows to fit."
+        },
+        "waveSignalScale": {
+          "label": "Waveform intensity",
+          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
+        },
+        "waveInsideCircular": {
+          "label": "Waveform inside ring",
+          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
+        },
+        "circularShowInner": {
+          "label": "Show inner loop",
+          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
         },
         "title": "Analyser",
         "description": "The picture of the microphone the overlay draws while you record: a spectrum and a trace of the raw audio, both computed with the Live FFT page's analysis settings.",
@@ -1415,43 +1493,7 @@
           "description": "Height of the views; above 22 px the control row grows to fit."
         },
         "analysisNote": "Scale, window, EQ, weighting, dB range, ballistics and update rate are the Live FFT page's settings.",
-        "openLiveFft": "Open Live FFT",
-        "circularSignalScale": {
-          "label": "Circular intensity",
-          "description": "Multiplies the circular spectrum's signal before drawing, so the ring breathes more dramatically without changing its pixel size. 1× is neutral; higher is more pronounced."
-        },
-        "spectrumSignalScale": {
-          "label": "Spectrum intensity",
-          "description": "Multiplies the spectrum's signal before drawing, so the bars/trace read taller without changing the view's pixel width. 1× is neutral; higher is louder-looking."
-        },
-        "waveSignalScale": {
-          "label": "Waveform intensity",
-          "description": "Multiplies the raw audio signal before drawing, so the trace swings taller without changing the view's pixel width. 1× is neutral; higher is taller."
-        },
-        "waveInsideCircular": {
-          "label": "Waveform inside ring",
-          "description": "Draw the raw-audio waveform as a horizontal trace inside the circular spectrum's ring, instead of as its own view beside it."
-        },
-        "circularShowInner": {
-          "label": "Show inner loop",
-          "description": "Draw the inner (negative-contracting) loop of the circular spectrum. When off, only the outer (positive-expanding) loop is visible."
-        }
-      },
-      "window": {
-        "fadeMs": {
-          "label": "Fade duration",
-          "description": "How long (ms) the overlay takes to fade out when hidden. Lower = snappier, higher = gentler. Set to 0 for instant hide."
-        },
-        "cornerRadius": {
-          "label": "Corner radius",
-          "description": "Rounds the corners of the overlay window, in CSS pixels. 0 = sharp corners."
-        },
-        "resetPosition": {
-          "label": "Reset position",
-          "description": "Reset the overlay to its default position, clearing any drag-grip repositioning."
-        },
-        "resetPositionButton": "Reset position",
-        "noManualPosition": "The overlay is at its default position"
+        "openLiveFft": "Open Live FFT"
       }
     },
     "liveFft": {
@@ -1988,6 +2030,12 @@
     "installing": "Menginstal...",
     "preparing": "Menyiapkan...",
     "checkForUpdates": "Periksa pembaruan",
+    "updateFailed": "Update failed",
+    "aheadOfChannel": "Ahead of channel",
+    "devBuildLatest": "Dev · {{version}}",
+    "updateDialogTitle": "Update available",
+    "devBuildDialogTitle": "Local development build",
+    "devBuildDialogMessage": "This is a local development build and will not self-update. You can inspect or download the published build on GitHub Releases.",
     "portableUpdateTitle": "Pembaruan manual diperlukan",
     "portableUpdateMessage": "Instalasi portabel tidak dapat diperbarui secara otomatis. Unduh penginstal untuk sistem Anda di bawah ini, jalankan, lalu instal ke folder yang sama — folder Data/ Anda (pengaturan, model, rekaman) tetap dipertahankan.",
     "portableUpdateButton": "Unduh penginstal",
@@ -2010,16 +2058,16 @@
   },
   "common": {
     "loading": "Memuat...",
+    "downloading": "Downloading...",
+    "downloadingCount": "{{count}} downloading...",
+    "downloadSpeed": "{{speed}} MB/s",
     "delete": "Hapus",
+    "cancel": "Cancel",
     "close": "Tutup",
     "open": "Buka",
     "copy": "Salin",
     "clear": "Bersihkan",
     "noOptionsFound": "Tidak ada opsi yang ditemukan",
-    "downloading": "Downloading...",
-    "downloadingCount": "{{count}} downloading...",
-    "downloadSpeed": "{{speed}} MB/s",
-    "cancel": "Cancel",
     "play": "Putar",
     "pause": "Jeda",
     "moreInformation": "Informasi lebih lanjut",
@@ -2097,6 +2145,25 @@
       "dark": "Gelap"
     }
   },
+  "accentColor": {
+    "title": "Accent Color",
+    "description": "Choose a custom color for the interface, icons, and recording overlay",
+    "custom": "Custom Color",
+    "reset": "Reset to Default",
+    "presets": {
+      "cyan": "Neon Cyan",
+      "magenta": "Neon Magenta",
+      "lime": "Terminal Green",
+      "gold": "Gold",
+      "pink": "Rose",
+      "amber": "Amber",
+      "emerald": "Emerald",
+      "sky": "Sky Blue",
+      "indigo": "Indigo",
+      "crimson": "Crimson",
+      "purple": "Purple"
+    }
+  },
   "overlay": {
     "transcribing": "Mentranskripsikan...",
     "processing": "Memproses...",
@@ -2119,25 +2186,6 @@
     "learnMore": "Cara memperbaiki",
     "recorderBlocked": "Pintasan tidak dapat direkam saat ini — macOS Secure Input memblokir peristiwa tombol. Selesaikan peringatan Secure Input terlebih dahulu.",
     "dismiss": "Tutup"
-  },
-  "accentColor": {
-    "title": "Accent Color",
-    "description": "Choose a custom color for the interface, icons, and recording overlay",
-    "custom": "Custom Color",
-    "reset": "Reset to Default",
-    "presets": {
-      "cyan": "Neon Cyan",
-      "magenta": "Neon Magenta",
-      "lime": "Terminal Green",
-      "gold": "Gold",
-      "pink": "Rose",
-      "amber": "Amber",
-      "emerald": "Emerald",
-      "sky": "Sky Blue",
-      "indigo": "Indigo",
-      "crimson": "Crimson",
-      "purple": "Purple"
-    }
   },
   "multiStt": {
     "enabled": {

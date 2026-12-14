@@ -14,6 +14,7 @@ export const settingsFixture = {
   start_hidden: false,
   autostart_enabled: false,
   update_checks_enabled: false,
+  update_channel: "stable",
   show_whats_new_on_update: false,
   whats_new_last_seen_version: "",
   selected_model: "",
@@ -320,6 +321,17 @@ export const ipcFixtures: Record<string, unknown> = {
   check_custom_sounds: {
     start: false,
     stop: false,
+  },
+  get_build_info: {
+    version: "",
+    commit: "",
+    short_commit: "",
+    commit_time: 0,
+    channel: "",
+    target: "",
+    is_dev_build: false,
+    is_portable: false,
+    native_engine_id: "",
   },
   get_history_entries: {
     entries: [],

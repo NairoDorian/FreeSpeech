@@ -1038,7 +1038,49 @@
       "title": "Ծրագրի մասին",
       "version": {
         "title": "Տարբերակ",
-        "description": "{{app}}-ի ընթացիկ տարբերակը"
+        "description": "{{app}}-ի ընթացիկ տարբերակը",
+        "portableBadge": "Portable",
+        "copyTooltip": "Copy build and engine diagnostics",
+        "copied": "Copied"
+      },
+      "updates": {
+        "title": "Updates",
+        "channel": {
+          "title": "Release Channel",
+          "description": "Choose how frequently {{app}} receives updates"
+        },
+        "channels": {
+          "stable": {
+            "label": "Stable",
+            "description": "Tested official releases"
+          },
+          "weekly": {
+            "label": "Weekly",
+            "description": "Weekly rolling preview builds"
+          },
+          "nightly": {
+            "label": "Nightly",
+            "description": "Daily rolling preview builds"
+          },
+          "dev": {
+            "label": "Dev",
+            "description": "Latest commit builds from main"
+          }
+        },
+        "statusTitle": "Update Status",
+        "checkNow": "Check for Updates",
+        "retry": "Retry",
+        "installAndRestart": "Install & Restart",
+        "openRelease": "Open Release",
+        "status": {
+          "idle": "Ready to check for updates",
+          "checking": "Checking {{channel}} channel...",
+          "upToDate": "Up to date (v{{version}})",
+          "ahead": "Ahead of channel (running v{{current}}, channel is {{remote}})",
+          "available": "Update available: {{version}}",
+          "devBuild": "Local development build (latest on channel: {{version}})",
+          "failed": "Update check failed"
+        }
       },
       "whatsNewUpdates": {
         "label": "Ցուցադրել նորույթները",
@@ -1988,6 +2030,12 @@
     "installing": "Տեղադրվում է…",
     "preparing": "Պատրաստվում է…",
     "checkForUpdates": "Ստուգել թարմացումները",
+    "updateFailed": "Update failed",
+    "aheadOfChannel": "Ahead of channel",
+    "devBuildLatest": "Dev · {{version}}",
+    "updateDialogTitle": "Update available",
+    "devBuildDialogTitle": "Local development build",
+    "devBuildDialogMessage": "This is a local development build and will not self-update. You can inspect or download the published build on GitHub Releases.",
     "portableUpdateTitle": "Պահանջվում է ձեռքով թարմացում",
     "portableUpdateMessage": "Դյուրակիր տեղադրումները հնարավոր չէ ավտոմատ թարմացնել։ Ստորև ներբեռնեք ձեր համակարգի տեղադրիչը, գործարկեք այն և տեղադրեք նույն պանակում — ձեր Data/ պանակը (կարգավորումներ, մոդելներ, ձայնագրություններ) կմնա իր տեղում։",
     "portableUpdateButton": "Ներբեռնել տեղադրիչը",

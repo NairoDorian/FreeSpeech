@@ -56,6 +56,8 @@ fn main() {
 
     stage_engine_licenses();
 
+    emit_build_info();
+
     // The Tauri CLI may still export STATIC_VCRUNTIME=true for `tauri build`.
     // tauri-build deprecated that variable in favour of
     // `build.windows.staticVCRuntime` (default true) and prints a warning on
@@ -865,6 +867,67 @@ fn build_apple_intelligence_bridge() {
     }
 
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+}
+
+/// Embed compile-time build provenance (commit SHA, commit timestamp, release
+/// channel, and target triple) into the binary via `cargo:rustc-env` so the
+/// About view and multi-channel updater know exactly what build is running.
+fn emit_build_info() {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    let repo_root = manifest_dir.parent().unwrap_or(&manifest_dir);
+    let git_dir = repo_root.join(".git");
+    if git_dir.is_dir() {
+        let head = git_dir.join("HEAD");
+        if head.is_file() {
+            println!("cargo:rerun-if-changed={}", head.display());
+            if let Ok(head_text) = std::fs::read_to_string(&head) {
+                if let Some(ref_rel) = head_text.trim().strip_prefix("ref: ") {
+                    let ref_path = git_dir.join(ref_rel.trim());
+                    if ref_path.is_file() {
+                        println!("cargo:rerun-if-changed={}", ref_path.display());
+                    }
+                }
+            }
+        }
+    }
+
+    let git_stdout = |args: &[&str]| -> Option<String> {
+        Command::new("git")
+            .args(args)
+            .current_dir(repo_root)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+
+    let commit = git_stdout(&["rev-parse", "HEAD"]).unwrap_or_else(|| "unknown".to_string());
+    let commit_time =
+        git_stdout(&["show", "-s", "--format=%ct", "HEAD"]).unwrap_or_else(|| "0".to_string());
+
+    let raw_channel = env_flag("RELEASE_CHANNEL")
+        .and_then(|v| v.into_string().ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let channel = match raw_channel.as_str() {
+        "stable" => "stable",
+        "dev" => "dev",
+        "nightly" => "nightly",
+        "weekly" => "weekly",
+        _ => "local",
+    };
+
+    let target = std::env::var("TARGET").unwrap_or_else(|_| "unknown".to_string());
+
+    println!("cargo:rustc-env=APP_BUILD_COMMIT={commit}");
+    println!("cargo:rustc-env=APP_BUILD_COMMIT_TIME={commit_time}");
+    println!("cargo:rustc-env=APP_BUILD_CHANNEL={channel}");
+    println!("cargo:rustc-env=APP_BUILD_TARGET={target}");
 }
 
 /// Returns true when the active developer directory is the standalone Command

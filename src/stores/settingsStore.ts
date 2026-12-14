@@ -16,6 +16,7 @@ import type {
   NativeStreamingLatencyPreset,
   ShortcutActivation,
   TypographySettings,
+  UpdateChannel,
 } from "@/bindings";
 import { commands, events, type PostProcessApiFormat } from "@/bindings";
 import { sessionToast as toast } from "@/lib/sessionToast";
@@ -198,6 +199,8 @@ const settingUpdaters: {
     commands.changeAutostartSetting(value as boolean),
   update_checks_enabled: (value) =>
     commands.changeUpdateChecksSetting(value as boolean),
+  update_channel: (value) =>
+    commands.changeUpdateChannelSetting(value as UpdateChannel),
   show_whats_new_on_update: (value) =>
     commands.changeShowWhatsNewOnUpdateSetting(value as boolean),
   whats_new_last_seen_version: (value) =>

@@ -1119,3 +1119,63 @@ test.describe("transcribe files", () => {
     expect(crashes).toEqual([]);
   });
 });
+
+test.describe("about and updates", () => {
+  test("displays build provenance, switches release channel, and checks for updates", async ({
+    page,
+  }) => {
+    const crashes = watchForCrashes(page);
+    await page.addInitScript(() => {
+      (window as any).__TAURI_MOCK_REPLIES__ = {
+        get_build_info: {
+          version: "0.10.0",
+          commit: "abcdef1234567890",
+          short_commit: "abcdef123",
+          commit_time: 1765740000,
+          channel: "stable",
+          target: "x86_64-pc-windows-msvc",
+          is_dev_build: false,
+          is_portable: false,
+          native_engine_id: "transcribe-build-id: 0.6.0",
+        },
+        get_update_status: { phase: "idle" },
+        check_for_update: {
+          phase: "up_to_date",
+          channel: "nightly",
+          current_version: "0.10.0",
+        },
+      };
+    });
+
+    await boot(page);
+    await sidebarButton(page, "About").click();
+
+    await expect(page.getByTestId("about-build-version")).toHaveText(
+      "v0.10.0 · abcdef123 · stable",
+    );
+
+    await page.getByRole("button", { name: /^Stable$/ }).click();
+    await page.getByRole("button", { name: /Nightly/ }).click();
+
+    await expect
+      .poll(async () =>
+        (await calls(page)).filter(
+          (c) => c.cmd === "change_update_channel_setting",
+        ),
+      )
+      .toEqual([
+        { cmd: "change_update_channel_setting", args: { channel: "nightly" } },
+      ]);
+
+    await page.getByRole("button", { name: "Check for Updates" }).click();
+
+    await expect
+      .poll(async () =>
+        (await calls(page)).filter((c) => c.cmd === "check_for_update"),
+      )
+      .toEqual([{ cmd: "check_for_update", args: { channel: null } }]);
+
+    await expect(page.getByText("Up to date (v0.10.0)")).toBeVisible();
+    expect(crashes).toEqual([]);
+  });
+});

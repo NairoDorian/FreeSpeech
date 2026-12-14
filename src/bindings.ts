@@ -161,6 +161,13 @@ export const commands = {
 	changeFillerWordRemovalEnabledSetting: (enabled: boolean, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("change_filler_word_removal_enabled_setting", { enabled }, options)),
 	changeAppLanguageSetting: (language: string, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("change_app_language_setting", { language }, options)),
 	changeUpdateChecksSetting: (enabled: boolean, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("change_update_checks_setting", { enabled }, options)),
+	changeUpdateChannelSetting: (channel: UpdateChannel, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("change_update_channel_setting", { channel }, options)),
+	/** Current updater state snapshot (for newly opened settings views or footer mount). */
+	getUpdateStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatus_Serialize>("get_update_status", undefined, options),
+	/** Check the configured (or overridden) release channel for an update. */
+	checkForUpdate: (channel: UpdateChannel | null, options?: InvokeOptions) => typedError<UpdateStatus_Serialize, string>(__TAURI_INVOKE("check_for_update", { channel }, options)),
+	/** Download, verify, and install the pending update, then restart the app. */
+	installUpdate: (options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("install_update", undefined, options)),
 	changeShowWhatsNewOnUpdateSetting: (enabled: boolean, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("change_show_whats_new_on_update_setting", { enabled }, options)),
 	changeWhatsNewLastSeenVersionSetting: (version: string, options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("change_whats_new_last_seen_version_setting", { version }, options)),
 	/**
@@ -286,6 +293,8 @@ export const commands = {
 	 * show empty meters for up to a second.
 	 */
 	getSystemStats: (options?: InvokeOptions) => __TAURI_INVOKE<SystemStatsEvent_Serialize | null>("get_system_stats", undefined, options),
+	/** Compile-time and runtime build provenance for About and diagnostics. */
+	getBuildInfo: (options?: InvokeOptions) => __TAURI_INVOKE<BuildInfo>("get_build_info", undefined, options),
 	isUpdateChecksLocked: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_update_checks_locked", undefined, options),
 	getAppDirPath: (options?: InvokeOptions) => typedError<string, string>(__TAURI_INVOKE("get_app_dir_path", undefined, options)),
 	getAppSettings: (options?: InvokeOptions) => typedError<AppSettings_Serialize, string>(__TAURI_INVOKE("get_app_settings", undefined, options)),
@@ -681,6 +690,7 @@ export const events = {
 	systemStatsEvent: makeEvent<SystemStatsEvent_Serialize, SystemStatsEvent_Deserialize>("system-stats-event"),
 	themeChanged: makeEvent<ThemeChanged, ThemeChanged>("theme-changed"),
 	typographyChanged: makeEvent<TypographyChanged_Serialize, TypographyChanged_Deserialize>("typography-changed"),
+	updateStatusEvent: makeEvent<UpdateStatusEvent_Serialize, UpdateStatusEvent_Deserialize>("update-status-event"),
 	vadTestEvent: makeEvent<VadTestEvent_Serialize, VadTestEvent_Deserialize>("vad-test-event"),
 };
 
@@ -765,6 +775,7 @@ export type AppSettings_Deserialize = {
 	start_hidden?: boolean,
 	autostart_enabled?: boolean,
 	update_checks_enabled?: boolean,
+	update_channel?: UpdateChannel,
 	show_whats_new_on_update?: boolean,
 	/**
 	 *  The app version whose What's New the user has already seen. Fresh installs
@@ -1143,6 +1154,7 @@ export type AppSettings_Serialize = {
 	start_hidden: boolean,
 	autostart_enabled: boolean,
 	update_checks_enabled: boolean,
+	update_channel: UpdateChannel,
 	show_whats_new_on_update: boolean,
 	/**
 	 *  The app version whose What's New the user has already seen. Fresh installs
@@ -1660,6 +1672,19 @@ export type BindingResponse_Serialize = {
 	success: boolean,
 	binding: ShortcutBinding | null,
 	error: string | null,
+};
+
+/**  Build provenance snapshot returned to the frontend. */
+export type BuildInfo = {
+	version: string,
+	commit: string,
+	short_commit: string,
+	commit_time: number | null,
+	channel: string,
+	target: string,
+	is_dev_build: boolean,
+	is_portable: boolean,
+	native_engine_id: string,
 };
 
 /**
@@ -4586,6 +4611,57 @@ export type TypographySettings_Serialize = {
 	transcript: string,
 	mono: string,
 };
+
+export type UpdateChannel = "stable" | "weekly" | "nightly" | "dev";
+
+/**  Metadata about an available (or inspected) remote release. */
+export type UpdateInfo = UpdateInfo_Serialize | UpdateInfo_Deserialize;
+
+/**  Metadata about an available (or inspected) remote release. */
+export type UpdateInfo_Deserialize = {
+	version: string,
+	current_version: string,
+	channel: UpdateChannel,
+	notes?: string | null,
+	pub_date?: string | null,
+	commit?: string | null,
+	portable_installer_url: string,
+	release_url: string,
+};
+
+/**  Metadata about an available (or inspected) remote release. */
+export type UpdateInfo_Serialize = {
+	version: string,
+	current_version: string,
+	channel: UpdateChannel,
+	notes: string | null,
+	pub_date: string | null,
+	commit: string | null,
+	portable_installer_url: string,
+	release_url: string,
+};
+
+/**  Live updater state machine shared by the footer chip and About settings. */
+export type UpdateStatus = UpdateStatus_Serialize | UpdateStatus_Deserialize;
+
+/**  Emitted whenever the updater transitions state or download progress advances. */
+export type UpdateStatusEvent = UpdateStatusEvent_Serialize | UpdateStatusEvent_Deserialize;
+
+/**  Emitted whenever the updater transitions state or download progress advances. */
+export type UpdateStatusEvent_Deserialize = {
+	status: UpdateStatus_Deserialize,
+};
+
+/**  Emitted whenever the updater transitions state or download progress advances. */
+export type UpdateStatusEvent_Serialize = {
+	status: UpdateStatus_Serialize,
+};
+
+/**  Live updater state machine shared by the footer chip and About settings. */
+export type UpdateStatus_Deserialize = { phase: "idle" } | { phase: "checking"; channel: UpdateChannel } | { phase: "up_to_date"; channel: UpdateChannel; current_version: string } | { phase: "ahead"; channel: UpdateChannel; current_version: string; remote_version: string } | { phase: "available"; info: UpdateInfo_Deserialize } | { phase: "dev_build"; info: UpdateInfo_Deserialize } | { phase: "downloading"; version: string; downloaded: number | null; total?: number | null; percentage: number } | { phase: "installing"; version: string } | { phase: "failed"; message: string; channel: UpdateChannel };
+
+/**  Live updater state machine shared by the footer chip and About settings. */
+export type UpdateStatus_Serialize = { phase: "idle" } | { phase: "checking"; channel: UpdateChannel } | { phase: "up_to_date"; channel: UpdateChannel; current_version: string } | { phase: "ahead"; channel: UpdateChannel; current_version: string; remote_version: string } | { phase: "available"; info: UpdateInfo_Serialize } | { phase: "dev_build"; info: UpdateInfo_Serialize } | { phase: "downloading"; version: string; downloaded: number | null; total: number | null; percentage: number } | { phase: "installing"; version: string } | { phase: "failed"; message: string; channel: UpdateChannel };
 
 /**
  *  One update of the live VAD test: what the detector thought of the latest
