@@ -442,7 +442,8 @@
       },
       "startHidden": {
         "label": "Versteckt starten",
-        "description": "In den Systembereich starten, ohne das Fenster zu öffnen."
+        "description": "Starten, ohne das Fenster zu öffnen.",
+        "needsTray": "Erfordert das Symbol im Systembereich. Ohne das Symbol wird {{app}} beim Schließen des Fensters beendet."
       },
       "autostart": {
         "label": "Beim Start ausführen",
@@ -450,7 +451,8 @@
       },
       "showTrayIcon": {
         "label": "Taskleistensymbol anzeigen",
-        "description": "Das {{app}}-Symbol in der Taskleiste anzeigen."
+        "description": "{{app}}-Symbol im Systembereich anzeigen. Wenn es aus ist, wird {{app}} beim Schließen des Fensters beendet.",
+        "descriptionMacos": "{{app}}-Symbol in der Menüleiste anzeigen. Wenn es aus ist, bleibt {{app}} im Dock."
       },
       "overlay": {
         "style": {

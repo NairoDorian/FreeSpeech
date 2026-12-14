@@ -442,7 +442,8 @@
       },
       "startHidden": {
         "label": "Uruchom ukryty",
-        "description": "Uruchom w zasobniku systemowym bez otwierania okna."
+        "description": "Uruchom bez otwierania okna.",
+        "needsTray": "Wymaga ikony w zasobniku systemowym. Bez niej zamknięcie okna zamyka {{app}}."
       },
       "autostart": {
         "label": "Uruchamiaj przy starcie",
@@ -450,7 +451,8 @@
       },
       "showTrayIcon": {
         "label": "Pokaż ikonę w zasobniku",
-        "description": "Wyświetlaj ikonę {{app}} w zasobniku systemowym."
+        "description": "Pokaż ikonę {{app}} w zasobniku systemowym. Gdy jest wyłączona, zamknięcie okna zamyka {{app}}.",
+        "descriptionMacos": "Pokaż ikonę {{app}} na pasku menu. Gdy jest wyłączona, {{app}} pozostaje w Docku."
       },
       "overlay": {
         "style": {

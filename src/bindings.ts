@@ -206,6 +206,8 @@ export const commands = {
 	runKeyboardDiagnostic: (durationSecs: number | null, options?: InvokeOptions) => typedError<KeyboardDiagnosticReport_Serialize, string>(__TAURI_INVOKE("run_keyboard_diagnostic", { durationSecs }, options)),
 	triggerUpdateCheck: (options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("trigger_update_check", undefined, options)),
 	showMainWindowCommand: (options?: InvokeOptions) => typedError<null, string>(__TAURI_INVOKE("show_main_window_command", undefined, options)),
+	/** Whether `--no-tray` was passed; the settings page then treats the tray as off. */
+	isNoTrayFlagSet: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_no_tray_flag_set", undefined, options),
 	cancelOperation: (options?: InvokeOptions) => __TAURI_INVOKE<void>("cancel_operation", undefined, options),
 	isPortable: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_portable", undefined, options),
 	/**

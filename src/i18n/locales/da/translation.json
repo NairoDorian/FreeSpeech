@@ -442,7 +442,8 @@
       },
       "startHidden": {
         "label": "Start skjult",
-        "description": "Vis på meddelelsesområdet uden at åbne vinduet."
+        "description": "Start uden at åbne vinduet.",
+        "needsTray": "Kræver ikonet i systembakken. Uden det afslutter {{app}}, når vinduet lukkes."
       },
       "autostart": {
         "label": "Start ved opstart",
@@ -450,7 +451,8 @@
       },
       "showTrayIcon": {
         "label": "Vis proceslinjeikon",
-        "description": "Vis {{app}}-ikonet i meddelelsesområdet."
+        "description": "Vis {{app}}-ikonet i systembakken. Når det er slået fra, afslutter {{app}}, når vinduet lukkes.",
+        "descriptionMacos": "Vis {{app}}-ikonet i menulinjen. Når det er slået fra, bliver {{app}} i Dock."
       },
       "overlay": {
         "style": {

@@ -51,7 +51,23 @@
   --s-border: var(--light-s-border);
   --s-hair: var(--light-s-hair);
   --s-warn: var(--light-s-warn);
+}
 
+/* WebKit on macOS 10.15–12 lacks `color-mix()`; fall back to solid/alpha tokens
+   so the overlay surface and hairlines remain legible (upstream #2608). */
+@supports not (color: color-mix(in srgb, white, black)) {
+  :root {
+    --s-surface: var(--color-background);
+    --light-s-accent-soft: rgba(180, 140, 60, 0.16);
+    --dark-s-accent-soft: rgba(212, 168, 83, 0.2);
+    --light-s-border: rgba(128, 128, 128, 0.22);
+    --dark-s-border: rgba(245, 245, 245, 0.12);
+    --light-s-hair: rgba(128, 128, 128, 0.12);
+    --dark-s-hair: rgba(245, 245, 245, 0.08);
+  }
+}
+
+:root {
   /* Card geometry — single source of truth for the visible overlay sizes. The
      native overlay window (overlay.rs) is sized from these: it must be at least
      the card's max footprint (--ov-work-w for compact, --ov-open-w for Live),

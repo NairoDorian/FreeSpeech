@@ -442,7 +442,8 @@
       },
       "startHidden": {
         "label": "Avvia in Background",
-        "description": "Avvia l'applicazione in background senza aprire la finestra."
+        "description": "Avvia senza aprire la finestra.",
+        "needsTray": "Richiede l'icona nell'area di notifica. Senza, chiudere la finestra chiude {{app}}."
       },
       "autostart": {
         "label": "Avvia all'Accensione",
@@ -450,7 +451,8 @@
       },
       "showTrayIcon": {
         "label": "Mostra icona nella barra di sistema",
-        "description": "Mostra l'icona di {{app}} nella barra di sistema."
+        "description": "Mostra l'icona di {{app}} nell'area di notifica. Se disattivata, chiudere la finestra chiude {{app}}.",
+        "descriptionMacos": "Mostra l'icona di {{app}} nella barra dei menu. Se disattivata, {{app}} resta nel Dock."
       },
       "overlay": {
         "style": {
