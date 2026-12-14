@@ -76,6 +76,17 @@ upstream `cjpais/Handy` intake through `da0efb5e` (v0.10.3+), local-only
     cancel `aria-label`), `792625e9` / `81acb85c` / `fd913672` (`transcribe-cpp`
     0.6.0 + catalog), `f33718be` / `9052b74c` (`granite_speech5_ctc` /
     `cohere_v2`). `da0efb5e` (Handy's private RPM GPG key) is N/A.
+- **CI fixes (Playwright + Rust tests):**
+  - Mocked `is_no_tray_flag_set: false` in `tests/harness/tauri-mock.js` and
+    added `settingsOverrides: { show_tray_icon: true }` for the `Start Hidden`
+    toggle reachability test in `tests/settings-window.spec.ts` (matching Handy
+    `c271a64a`'s tray-off gating).
+  - Stripped `.cargo/config.toml` / `src-tauri/.cargo/config.toml`
+    (`target-cpu=native`) before `swatinem/rust-cache@v2` in
+    `.github/workflows/test.yml` (mirroring `build.yml` and `gpu-backends.yml`)
+    with `key: baseline-cpu-v1` to eliminate cross-runner `SIGILL` crashes on
+    restored build-script caches, and added `.github/workflows/test.yml` to the
+    workflow's path triggers.
 - **Local-only `MaxITService/AIVORelay` review (`3ec9e481`) & audio capture hardening:**
   - Pulled `C:/Users/Z/Downloads/PROJECTS/STT_BRAIN_TTS/AIVORelay` to `1.0.60`
     (`3ec9e481`), refreshed `docs/COUSIN_AIVORELAY_TRACKER.md`, and advanced
@@ -127,6 +138,7 @@ upstream `cjpais/Handy` intake through `da0efb5e` (v0.10.3+), local-only
     lockfiles, no-downgrade, 29-locale translations, oxlint, `tsc -b`, 75
     frontend unit tests, prettier + rustfmt, `cargo clippy --all-targets`,
     full Rust unit + integration test suite, repomix).
+  - `bun run test:playwright`: 34/34 passed.
   - `bun run upstream:status`: 0 Handy commits and 0 AIVORelay commits
     unreviewed.
 

@@ -206,40 +206,47 @@ test.describe("settings window", () => {
     expect(await unhandled(page)).toEqual([]);
   });
 
-  test("a settings toggle reaches the backend", async ({ page }) => {
-    const crashes = watchForCrashes(page);
+  // `Start Hidden` is disabled on non-macOS when `show_tray_icon` is off,
+  // while `fixtures.generated.ts` defaults booleans to `false`. Opt in to
+  // `show_tray_icon: true` so the control is reachable (see `fixtures.ts`).
+  test.describe("start hidden toggle", () => {
+    test.use({ settingsOverrides: { show_tray_icon: true } });
 
-    await boot(page);
-    await sidebarButton(page, "Advanced").click();
+    test("a settings toggle reaches the backend", async ({ page }) => {
+      const crashes = watchForCrashes(page);
 
-    // `Starting Hidden` is a real persisted setting with a real command behind
-    // it (`change_start_hidden_setting`), so this exercises the whole path:
-    // control → store → updater → IPC.
-    const toggle = page.getByRole("checkbox", { name: "Start Hidden" });
-    await expect(toggle).not.toBeChecked();
+      await boot(page);
+      await sidebarButton(page, "Advanced").click();
 
-    const before = (await calls(page)).filter(
-      (c) => c.cmd === "change_start_hidden_setting",
-    );
-    expect(before).toEqual([]);
+      // `Starting Hidden` is a real persisted setting with a real command behind
+      // it (`change_start_hidden_setting`), so this exercises the whole path:
+      // control → store → updater → IPC.
+      const toggle = page.getByRole("checkbox", { name: "Start Hidden" });
+      await expect(toggle).not.toBeChecked();
 
-    await clickToggle(page, "Start Hidden");
+      const before = (await calls(page)).filter(
+        (c) => c.cmd === "change_start_hidden_setting",
+      );
+      expect(before).toEqual([]);
 
-    // The store side: the optimistic local write has already landed.
-    await expect(toggle).toBeChecked();
-    // The persistence side: the value that actually left the webview.
-    await expect
-      .poll(async () =>
-        (await calls(page)).filter(
-          (c) => c.cmd === "change_start_hidden_setting",
-        ),
-      )
-      .toEqual([
-        { cmd: "change_start_hidden_setting", args: { enabled: true } },
-      ]);
+      await clickToggle(page, "Start Hidden");
 
-    expect(await unhandled(page)).toEqual([]);
-    expect(crashes).toEqual([]);
+      // The store side: the optimistic local write has already landed.
+      await expect(toggle).toBeChecked();
+      // The persistence side: the value that actually left the webview.
+      await expect
+        .poll(async () =>
+          (await calls(page)).filter(
+            (c) => c.cmd === "change_start_hidden_setting",
+          ),
+        )
+        .toEqual([
+          { cmd: "change_start_hidden_setting", args: { enabled: true } },
+        ]);
+
+      expect(await unhandled(page)).toEqual([]);
+      expect(crashes).toEqual([]);
+    });
   });
 
   test("the spoken-languages picker adds and removes a language", async ({

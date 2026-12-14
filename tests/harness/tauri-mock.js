@@ -235,6 +235,7 @@
     is_portable: false,
     is_laptop: false,
     is_update_checks_locked: false,
+    is_no_tray_flag_set: false,
     check_apple_intelligence_available: false,
     detect_llama_backend: "",
     get_keyboard_implementation: "",

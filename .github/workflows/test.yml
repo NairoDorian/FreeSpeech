@@ -5,9 +5,11 @@ on:
     branches: [main]
     paths:
       - "src-tauri/**"
+      - ".github/workflows/test.yml"
   pull_request:
     paths:
       - "src-tauri/**"
+      - ".github/workflows/test.yml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -28,6 +30,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # As in build.yml: the two .cargo/config.toml files hold `target-cpu=native`
+      # for local builds only. Cached artifacts from `swatinem/rust-cache` can be
+      # restored onto a runner with an older CPU generation, causing SIGILL in
+      # build scripts or tests.
+      - name: Build for the target's baseline CPU
+        run: rm -f .cargo/config.toml src-tauri/.cargo/config.toml
+
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -44,6 +53,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          key: baseline-cpu-v1
 
       # The same command the local precommit:full gate runs. Warnings are
       # visible in the log but do not fail the job — the gate has not gated
