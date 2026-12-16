@@ -409,3 +409,30 @@ suite (see the dependency commit).
     waits on `ggml_cuda_lock` / `ggml_cuda_lock_counter == 0` before
     synchronizing and unmapping VMM pools (ported from `audio.cpp#1598`),
     preventing Multi-STT CUDA graph capture races.
+
+## Update: 2026-12-16 (Confucius4-R2T2 1.7B upgraded quants & 0.6B catalog + local probe)
+
+- **Catalog updated (`scripts/gen_catalog.py` + `src-tauri/src/catalog/catalog.json`):**
+  - Under `davidxifeng/Confucius4-R2T2-gguf` (`Confucius4-R2T2`, 1.7B): upgraded
+    `Q4_K_M` to `r2t2-1.7b-q4_k_m.gguf` (`1,318,213,440` B, `4.37%` full 4,733-clip
+    FLEURS), added `Q3_K_M` (`r2t2-1.7b-q3_k_m.gguf`, `1,194,350,400` B, `4.52%`)
+    from `Nairod785/Confucius4-R2T2-1.7B-GGUF` pinned at
+    `66d1eb220580db18986630c44c45b934ff05d1e6`, and set `default_quant` to `"Q4_K_M"`.
+  - Added `Confucius4-R2T2 0.6B` (`Nairod785/Confucius4-R2T2-0.6B-GGUF`, pinned at
+    `f6a9611f9a59e50ae5909b2997b165d850f9d83b`) with `Q6_K` (`r2t2-0.6b-q6_k.gguf`,
+    `680,541,600` B, `7.10%`, default) and `IQ4_XS` (`r2t2-0.6b-iq4_xs.gguf`,
+    `560,789,408` B, `7.29%`), wired to `NativeStreamingLatencyKind::R2T2ChunkMs`
+    (80–2000 ms continuous chunk slider).
+- **Local GGUF header detection (`model_capabilities.rs` + `model.rs`):**
+  - `CapabilityProbe::from_metadata` now recognizes foreign `audiocpp` packages
+    with `audiocpp.model_spec.family == "confucius4_r2t2"` as `qwen3_asr`
+    (`Compatibility::Compatible`, `supports_streaming = true`,
+    `supports_language_detect = true`, `supports_translation = false`), and
+    `native_streaming_latency_kind` also matches `r2t2-` filename hints so
+    manually dropped R2T2 1.7B / 0.6B GGUFs work cleanly.
+- **Engine requirement note:** `r2t2-1.7b-q4_k_m.gguf` and `r2t2-0.6b-q6_k.gguf`
+  use only stock `Q4_K`/`Q6_K`/`Q8_0` weights, while `r2t2-1.7b-q3_k_m.gguf`
+  (`Q3_K`), `r2t2-0.6b-iq4_xs.gguf` (`Q5_1`/`IQ4_XS`), and `confucius4-r2t2-0.6b`
+  variant detection require building FreeSpeech against the updated
+  `transcribe-fork` engine commit (either locally via `TRANSCRIBE_DIR` or once
+  `transcribe-fork` `main` is pushed and `Cargo.lock` bumped).

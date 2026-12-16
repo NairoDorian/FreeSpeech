@@ -331,8 +331,8 @@ mod tests {
         let (desc, file) = file_in_catalog("r2t2-q8_0.gguf", Some(repo))
             .expect("R2T2 must be catalogued under its audio.cpp reference repo");
 
-        // (1) identity: repo + filename compose the registry id the cache scan matches.
-        assert_eq!(desc.id, format!("{}/r2t2-q8_0.gguf", repo));
+        // (1) identity: repo + default-quant filename compose the descriptor's primary id.
+        assert_eq!(desc.id, format!("{}/r2t2-1.7b-q4_k_m.gguf", repo));
 
         // (2) the download is pinned to the revision the hashes were taken at, and
         // it points at the publisher's repo rather than a mirror we host.
@@ -362,47 +362,80 @@ mod tests {
             "the id hint must resolve to the numeric chunk control"
         );
 
-        // The default quant is the variant verified to load and stream natively.
-        assert_eq!(desc.default_quant.as_deref(), Some("Q8_0"));
+        // The default quant is the speech-imatrix Q4_K_M flagship (within +0.13 pp of F16 at about half Q8_0's size).
+        assert_eq!(desc.default_quant.as_deref(), Some("Q4_K_M"));
         assert_eq!(file.quant, "Q8_0");
     }
 
-    /// R2T2's Q4_K_M is a quant of the davidxifeng model hosted in another repo:
-    /// its id groups it with the Q8/F16, but every fetch goes to the host repo.
+    /// R2T2 1.7B's Q4_K_M and Q3_K_M are sibling quants of the davidxifeng model
+    /// hosted in Nairod785/Confucius4-R2T2-1.7B-GGUF: their ids group with Q8/F16,
+    /// while downloads fetch from the host repo at its pinned revision.
     #[test]
     fn r2t2_q4_is_a_sibling_quant_fetched_from_its_host_repo() {
         use crate::managers::model::DiskStatus;
 
         let model_repo = "davidxifeng/Confucius4-R2T2-gguf";
-        let host_repo = "Nairod785/Confucius4-R2T2-Q4_K_M-GGUF";
-        let (desc, file) =
-            file_in_catalog("r2t2-q4_k_m.gguf", Some(model_repo)).expect("a quant of R2T2");
-        // The HF-cache scan names the repo the file physically sits in.
-        let (by_host, _) = file_in_catalog("r2t2-q4_k_m.gguf", Some(host_repo)).expect("host repo");
-        assert_eq!(by_host.id, desc.id);
+        let host_repo = "Nairod785/Confucius4-R2T2-1.7B-GGUF";
+        for filename in ["r2t2-1.7b-q4_k_m.gguf", "r2t2-1.7b-q3_k_m.gguf"] {
+            let (desc, file) =
+                file_in_catalog(filename, Some(model_repo)).expect("a quant of R2T2 1.7B");
+            // The HF-cache scan names the repo the file physically sits in.
+            let (by_host, _) = file_in_catalog(filename, Some(host_repo)).expect("host repo");
+            assert_eq!(by_host.id, desc.id);
 
-        let info = desc.to_model_info_for_file(file, &DiskStatus::default());
-        assert_eq!(info.id, format!("{model_repo}/r2t2-q4_k_m.gguf"));
-        match &info.source {
-            ModelSource::HuggingFace { repo_id, revision } => {
-                assert_eq!(repo_id, host_repo, "download must come from the host repo");
-                assert_eq!(revision.len(), 40, "host revision must be pinned");
+            let info = desc.to_model_info_for_file(file, &DiskStatus::default());
+            assert_eq!(info.id, format!("{model_repo}/{filename}"));
+            match &info.source {
+                ModelSource::HuggingFace { repo_id, revision } => {
+                    assert_eq!(repo_id, host_repo, "download must come from the host repo");
+                    assert_eq!(revision.len(), 40, "host revision must be pinned");
+                }
+                other => panic!("expected a HuggingFace source, got {:?}", other),
             }
-            other => panic!("expected a HuggingFace source, got {:?}", other),
+            // Mirror keys follow the host repo too, and keep the hash.
+            let mirrors = mirror_fallbacks(&info.id);
+            assert!(
+                mirrors
+                    .iter()
+                    .all(|m| m.url.contains(host_repo) && m.sha256.len() == 64)
+            );
         }
-        // Mirror keys follow the host repo too, and keep the hash.
-        let mirrors = mirror_fallbacks(&info.id);
-        assert!(
-            mirrors
-                .iter()
-                .all(|m| m.url.contains(host_repo) && m.sha256.len() == 64)
-        );
         // Every other quant still comes from the model's own repo.
         let (_, q8) = file_in_catalog("r2t2-q8_0.gguf", Some(model_repo)).unwrap();
+        let (desc, _) = file_in_catalog("r2t2-q8_0.gguf", Some(model_repo)).unwrap();
         assert!(matches!(
             desc.to_model_info_for_file(q8, &DiskStatus::default()).source,
             ModelSource::HuggingFace { ref repo_id, .. } if repo_id == model_repo
         ));
+    }
+
+    #[test]
+    fn r2t2_0_6b_entry_is_wired_for_streaming_from_its_pinned_repo() {
+        use crate::managers::model::{NativeStreamingLatencyKind, native_streaming_latency_kind};
+
+        let repo = "Nairod785/Confucius4-R2T2-0.6B-GGUF";
+        for (filename, quant) in [
+            ("r2t2-0.6b-q6_k.gguf", "Q6_K"),
+            ("r2t2-0.6b-iq4_xs.gguf", "IQ4_XS"),
+        ] {
+            let (desc, file) =
+                file_in_catalog(filename, Some(repo)).expect("R2T2 0.6B must be catalogued");
+            assert_eq!(file.quant, quant);
+            assert_eq!(file.sha256.as_deref().map(str::len), Some(64));
+            assert_eq!(desc.default_quant.as_deref(), Some("Q6_K"));
+            assert_eq!(desc.caps.supports_streaming, Some(true));
+            assert_eq!(
+                native_streaming_latency_kind(&desc.id),
+                Some(NativeStreamingLatencyKind::R2T2ChunkMs)
+            );
+            match &desc.source {
+                ModelSource::HuggingFace { repo_id, revision } => {
+                    assert_eq!(repo_id, repo);
+                    assert_eq!(revision.len(), 40);
+                }
+                other => panic!("R2T2 0.6B must be a HuggingFace source, got {:?}", other),
+            }
+        }
     }
 
     #[test]

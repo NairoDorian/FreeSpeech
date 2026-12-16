@@ -75,7 +75,7 @@ pub enum NativeStreamingLatencyKind {
 /// repo slug so it works for both catalog seeds and on-disk discoveries.
 pub fn native_streaming_latency_kind(hint: &str) -> Option<NativeStreamingLatencyKind> {
     let hint = hint.to_ascii_lowercase();
-    if hint.contains("confucius4-r2t2") {
+    if hint.contains("confucius4-r2t2") || hint.contains("r2t2-") {
         Some(NativeStreamingLatencyKind::R2T2ChunkMs)
     } else if hint.contains("parakeet-unified") || hint.contains("nemotron-labs-unified-asr") {
         Some(NativeStreamingLatencyKind::ParakeetBuffered)

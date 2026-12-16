@@ -138,19 +138,60 @@ AUTHORED_MODELS = [
         "files": [
             {"filename": "r2t2-q8_0.gguf", "quant": "Q8_0", "size_bytes": 2477512064,
              "sha256": "19f5ccd624484bcb5d44301437de41560b0ecc40c430e8850dfeefefbe82ccf5"},
-            # Per-tensor Q4_K / Q6_K recipe, fastest on CUDA. davidxifeng's repo does
-            # not host it, so the row names the repo that does: `repo`/`revision`
-            # redirect this one file's download while it stays a quant of R2T2.
+            # Speech-imatrix Q4_K_M flagship (4.37% full 6-lang FLEURS, +0.13 pp vs F16)
+            # and compact Q3_K_M (4.52%), hosted in Nairod785/Confucius4-R2T2-1.7B-GGUF.
             # Keep `sha256` last: the one-line-per-file formatter below needs it there.
-            {"filename": "r2t2-q4_k_m.gguf", "quant": "Q4_K_M", "size_bytes": 1186939968,
-             "repo": "Nairod785/Confucius4-R2T2-Q4_K_M-GGUF",
-             "revision": "b1ea19256fb77a8d8ab7b091dc75378e15952605",
-             "sha256": "d740d6636f2ea2f3736800c3c88a6e22ecb6c0f26c567fe22b0572ae9c2c4ec8"},
+            {"filename": "r2t2-1.7b-q4_k_m.gguf", "quant": "Q4_K_M", "size_bytes": 1318213440,
+             "repo": "Nairod785/Confucius4-R2T2-1.7B-GGUF",
+             "revision": "66d1eb220580db18986630c44c45b934ff05d1e6",
+             "sha256": "ca0de3e3fa58f18c38fd40b02a3565d1a9f1808168a95f230fdefad128050bb8"},
+            {"filename": "r2t2-1.7b-q3_k_m.gguf", "quant": "Q3_K_M", "size_bytes": 1194350400,
+             "repo": "Nairod785/Confucius4-R2T2-1.7B-GGUF",
+             "revision": "66d1eb220580db18986630c44c45b934ff05d1e6",
+             "sha256": "f97a4e12feaf8147f4f0e041b14e8f38d096d9ba566afddc05941e93fab29cf0"},
             {"filename": "r2t2-f16.gguf", "quant": "F16", "size_bytes": 4092155264,
              "sha256": "d1b531ceaf5640d98352d3a9180238d99d36d393e160afd4692031077e7bae2c"},
         ],
-        # The only variant verified to load and stream natively end to end.
-        "default_quant": "Q8_0",
+        "default_quant": "Q4_K_M",
+        "recommended": False,
+        "recommended_rank": None,
+    },
+    {
+        # NetEase Youdao Confucius4-R2T2-0.6B — compact Qwen3-ASR-0.6B fine-tune with
+        # Longest-Stable-Prefix streaming (80 ms to 2 s chunks). Speech-imatrix quantized
+        # Q6_K flagship (7.10% full 6-lang FLEURS, +0.08 pp vs F16) and IQ4_XS compact
+        # fast tier (7.29%, 560.8 MB).
+        "id": "Nairod785/Confucius4-R2T2-0.6B-GGUF",
+        "revision": "f6a9611f9a59e50ae5909b2997b165d850f9d83b",
+        "slug": "Confucius4-R2T2-0.6B",
+        "name": "Confucius4-R2T2 0.6B",
+        "architecture": "qwen3_asr",
+        "family": "qwen3",
+        "parameters": "0.6B",
+        "description": "Compact real-time streaming transcription in 80 ms to 2 s chunks, across 30 languages",
+        "base_model": "Qwen/Qwen3-ASR-0.6B",
+        "license": "other",
+        "language_count": 30,
+        "languages": ["zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it",
+                      "ko", "ru", "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv",
+                      "da", "fi", "pl", "cs", "fil", "fa", "el", "hu", "mk", "ro"],
+        "capabilities": {
+            "streaming": True,
+            "translate": False,
+            "lang_detect": True,
+            "timestamps": "none",
+        },
+        # Provisional editorial scores mirroring Qwen3-ASR-0.6B (70/87) with speed
+        # adjusted slightly below base for streaming re-encoding.
+        "speed_score": 60,
+        "accuracy_score": 87,
+        "files": [
+            {"filename": "r2t2-0.6b-q6_k.gguf", "quant": "Q6_K", "size_bytes": 680541600,
+             "sha256": "6bb8375c124b61404f65bc800cd7133cfabcc8bbc1b2771aca963d26ca91c80d"},
+            {"filename": "r2t2-0.6b-iq4_xs.gguf", "quant": "IQ4_XS", "size_bytes": 560789408,
+             "sha256": "013665c8a4b7dc96d14b7018f1c4b4da4d6013d1ccac10a474cf340f30fc39f2"},
+        ],
+        "default_quant": "Q6_K",
         "recommended": False,
         "recommended_rank": None,
     },

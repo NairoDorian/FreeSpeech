@@ -60,6 +60,7 @@ pub const KNOWN_ARCHES: &[&str] = &[
 
 // GGUF metadata keys transcribe-cpp writes for ASR models.
 const KEY_ARCH: &str = "general.architecture";
+const KEY_AUDIOCPP_FAMILY: &str = "audiocpp.model_spec.family";
 const KEY_NAME: &str = "general.name";
 const KEY_VARIANT: &str = "stt.variant";
 const KEY_LANGUAGES: &str = "general.languages";
@@ -68,6 +69,7 @@ const KEY_CAP_TRANSLATE: &str = "stt.capability.translate";
 const KEY_CAP_LANG_DETECT: &str = "stt.capability.lang_detect";
 const PROBE_KEYS: &[&str] = &[
     KEY_ARCH,
+    KEY_AUDIOCPP_FAMILY,
     KEY_NAME,
     KEY_VARIANT,
     KEY_LANGUAGES,
@@ -132,7 +134,14 @@ impl CapabilityProbe {
     /// explicit `stt.capability.streaming` key is absent we leave it `None`
     /// (unknown) and let post-load reconciliation settle it — we never guess.
     pub fn from_metadata(meta: &GgufMetadata) -> Self {
-        let architecture = meta.get_str(KEY_ARCH).map(str::to_string);
+        let raw_arch = meta.get_str(KEY_ARCH);
+        let is_r2t2_pkg = raw_arch == Some("audiocpp")
+            && meta.get_str(KEY_AUDIOCPP_FAMILY) == Some("confucius4_r2t2");
+        let architecture = if is_r2t2_pkg {
+            Some("qwen3_asr".to_string())
+        } else {
+            raw_arch.map(str::to_string)
+        };
         let verdict = match architecture.as_deref() {
             Some(arch) if KNOWN_ARCHES.contains(&arch) => Compatibility::Compatible,
             _ => Compatibility::MaybeIncompatible,
@@ -143,9 +152,21 @@ impl CapabilityProbe {
             architecture,
             variant: meta.get_str(KEY_VARIANT).map(str::to_string),
             languages: meta.get_string_array(KEY_LANGUAGES),
-            supports_streaming: meta.get_bool(KEY_CAP_STREAMING),
-            supports_translation: meta.get_bool(KEY_CAP_TRANSLATE),
-            supports_language_detect: meta.get_bool(KEY_CAP_LANG_DETECT),
+            supports_streaming: meta.get_bool(KEY_CAP_STREAMING).or(if is_r2t2_pkg {
+                Some(true)
+            } else {
+                None
+            }),
+            supports_translation: meta.get_bool(KEY_CAP_TRANSLATE).or(if is_r2t2_pkg {
+                Some(false)
+            } else {
+                None
+            }),
+            supports_language_detect: meta.get_bool(KEY_CAP_LANG_DETECT).or(if is_r2t2_pkg {
+                Some(true)
+            } else {
+                None
+            }),
         }
     }
 }
@@ -181,7 +202,7 @@ fn read_header_metadata(path: &Path) -> Result<GgufMetadata, GgufError> {
     // prefix geometrically (jumping straight to the size the parser reports it
     // needs) up to a hard cap.
     const INITIAL_PREFIX: usize = 64 << 10; // 64 KiB
-    const MAX_PREFIX: usize = 16 << 20; // 16 MiB
+    const MAX_PREFIX: usize = 24 << 20; // 24 MiB (covers audiocpp embedded tokenizer sidecars)
 
     /// Read up to `size` bytes from the start of `path`, tolerating short reads.
     fn read_prefix(path: &Path, size: usize) -> std::io::Result<Vec<u8>> {
@@ -274,5 +295,22 @@ mod tests {
             CapabilityProbe::from_metadata(&meta).verdict,
             Compatibility::MaybeIncompatible
         );
+    }
+
+    #[test]
+    fn audiocpp_r2t2_package_resolves_as_streaming_qwen3_asr() {
+        let meta = meta_with(vec![
+            ("general.architecture", GgufValue::String("audiocpp".into())),
+            (
+                "audiocpp.model_spec.family",
+                GgufValue::String("confucius4_r2t2".into()),
+            ),
+        ]);
+        let probe = CapabilityProbe::from_metadata(&meta);
+        assert_eq!(probe.verdict, Compatibility::Compatible);
+        assert_eq!(probe.architecture.as_deref(), Some("qwen3_asr"));
+        assert_eq!(probe.supports_streaming, Some(true));
+        assert_eq!(probe.supports_language_detect, Some(true));
+        assert_eq!(probe.supports_translation, Some(false));
     }
 }
