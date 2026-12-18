@@ -126,7 +126,7 @@ export const APP = {
   description: `${NAME} — real-time speech to text`,
   repoOwner: "NairoDorian",
   repoName: "FreeSpeech",
-  version: "0.10.0",
+  version: "0.10.1",
   /**
    * The former identities, newest first, kept as a record of what was rather
    * than as a setting. Never written anywhere — only READ, so an install made

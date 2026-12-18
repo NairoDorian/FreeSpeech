@@ -39,6 +39,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list || true
           sudo apt-get update
           # libvulkan-dev + glslc + spirv-headers are what ggml's Vulkan backend
           # needs to configure and compile: this fork's Linux target enables

@@ -25,7 +25,7 @@ pub const RELEASES_URL: &str = "https://github.com/NairoDorian/FreeSpeech/releas
 /// Who this application says it is on outbound HTTP requests: model downloads,
 /// GitHub API calls, LLM provider calls. `name/version` is the shape every one
 /// of those services expects.
-pub const USER_AGENT: &str = "FreeSpeech/0.10.0";
+pub const USER_AGENT: &str = "FreeSpeech/0.10.1";
 
 /// The product-name folder leaf a platform may use (kept for the migration's
 /// symmetry). The app-data folder that holds models, history and settings is
