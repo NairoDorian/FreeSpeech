@@ -3,7 +3,27 @@
 Rewritten at the end of every session (AGENTS.md, "Working as an agent
 here"); `bun run brief` prints it. The history is in git.
 
-## State on 2026-12-14
+## State on 2026-12-24
+
+**FreeSpeech `main`** (`0.10.1`) is pinned to `transcribe.cpp` 0.6.0
+(`60a7c1af`, `ggml` 1.3.0 `1b7fc2e9` with runtime `shaderc` v2026.4, refreshed
+patches `0101`/`0102`/`0103`, dependency refreshes across Rust/npm/Python/CI/
+`clang-format 23.1.8`, and relocked `scripts/envs/*`).
+
+### Done this session (2026-12-24)
+
+- **Engine bump (`d89b743a` → `60a7c1af`):**
+  - Updated `src-tauri/Cargo.lock` via `bun scripts/check-transcribe-deps.ts`
+    with zero downgrades (`bun run check:no-downgrade` green).
+  - Updated `sccache` `0.22.0` → `0.23.0` and `bun` canary
+    `1.5.0-canary.1+83f125802` → `1.5.1-canary.1+f4d77acea`.
+  - Documented the `ggml v1.3.0` `GGML_VULKAN_SHADERC_SOURCE_DIR` offline
+    workaround in `docs/TRANSCRIBE_CPP_INTEGRATION.md`.
+  - Verified `bun run precommit:full`, `bun run build:fast`, and installed
+    `FreeSpeech_0.10.1_x64-setup.exe /S` locally into
+    `C:\Users\Z\AppData\Local\FreeSpeech\`.
+
+### Previous state (2026-12-14)
 
 **FreeSpeech `main`** is updated to `transcribe.cpp` 0.6.0 (`48f4fd70`, ggml
 1.2.0, Earshot 2.0.0 default VAD, mel/Parakeet CPU performance passes, and CUDA

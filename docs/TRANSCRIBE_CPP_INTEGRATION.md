@@ -436,3 +436,23 @@ suite (see the dependency commit).
   variant detection require building FreeSpeech against the updated
   `transcribe-fork` engine commit (either locally via `TRANSCRIBE_DIR` or once
   `transcribe-fork` `main` is pushed and `Cargo.lock` bumped).
+
+## Update: 2026-12-24 (`transcribe.cpp` `60a7c1af`: ggml 1.3.0, runtime shaderc, dep refresh)
+
+- **Engine pin updated (`d89b743a` → `60a7c1af`):**
+  - `src-tauri/Cargo.lock` now pins
+    `git+https://github.com/NairoDorian/transcribe.cpp?branch=main#60a7c1af727649f7386a6ce5eb6f2034e9e71729`
+    (`check:no-downgrade` green).
+  - Pulls in `ggml v1.3.0` (`1b7fc2e9`) with refreshed patches `0101`/`0102`/`0103`
+    (coexisting with upstream `GGML_TYPE_PTQ1_0 = 143` and `uint3 ne33` shared-mask
+    indexing), Rust/npm/Python/CI/`clang-format 23.1.8` refreshes, and 27/28
+    relocked `scripts/envs/*` environments.
+  - **Vulkan build note (`ggml v1.3.0`):** `ggml-vulkan` now builds `shaderc`
+    v2026.4 from source via `ExternalProject_Add` / `FetchContent` from
+    `codeload.github.com`. If GitHub downloads stall on IPv6/TLS, pre-fetch the
+    4 SHA256-verified tarballs listed in
+    `ggml/src/ggml-vulkan/cmake/shaderc/sources.json` via `curl -4` and pass
+    `-DGGML_VULKAN_SHADERC_SOURCE_DIR=<path>` via `CMAKE_ARGS` or
+    `TRANSCRIBE_CMAKE_ARGS`.
+  - No C ABI or Rust wrapper API changes; FreeSpeech builds against the new pin
+    unchanged.
