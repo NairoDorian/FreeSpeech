@@ -456,3 +456,22 @@ suite (see the dependency commit).
     `TRANSCRIBE_CMAKE_ARGS`.
   - No C ABI or Rust wrapper API changes; FreeSpeech builds against the new pin
     unchanged.
+
+## Update: 2026-12-26 (`transcribe.cpp` `bb2e1d34`: fork audit bug fixes)
+
+- **Engine pin updated (`60a7c1af` → `bb2e1d34`):**
+  - `src-tauri/Cargo.lock` now pins
+    `git+https://github.com/NairoDorian/transcribe.cpp?branch=main#bb2e1d34825cefc095433fcf92d9db983cc454ed`
+    (only the 3 `transcribe-cpp*` `source` lines changed; `check:no-downgrade`
+    green).
+  - Pulls in code commit `957e07ee` (11 triple-checked fork audit fixes and
+    regression tests): `0101` `ggml_backend_cuda_clear_graph` locking and
+    `cudaDeviceSynchronize()`, `conformer.cpp` strided GLU `ggml_sigmoid`,
+    `cohere_v2/align.cpp` `run_on_threads`, deadlock-free Earshot v1/v2 barrier
+    abort on launch failure, scalar `compute_filterbank_dot` bounds and exact
+    zero-bin `compute_magnitude_spectrum_f32`, Parakeet `token_confidence`
+    non-finite guards, `KaldiFbankFrontend` `n_threads` propagation (`1` in
+    batch loops), non-pow2 `pad_mode == "none"`, `RealFftPow2::ready()` guards,
+    and C ABI `catch (...)` in `denoise`/`vad_gate`.
+  - No C ABI or Rust wrapper API changes; FreeSpeech builds against the new pin
+    unchanged.

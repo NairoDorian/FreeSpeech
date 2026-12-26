@@ -7111,7 +7111,7 @@ checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 [[package]]
 name = "transcribe-cpp"
 version = "0.6.0"
-source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#60a7c1af727649f7386a6ce5eb6f2034e9e71729"
+source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#bb2e1d34825cefc095433fcf92d9db983cc454ed"
 dependencies = [
  "log",
  "thiserror 2.0.24",
@@ -7122,7 +7122,7 @@ dependencies = [
 [[package]]
 name = "transcribe-cpp-sys"
 version = "0.6.0"
-source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#60a7c1af727649f7386a6ce5eb6f2034e9e71729"
+source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#bb2e1d34825cefc095433fcf92d9db983cc454ed"
 dependencies = [
  "cmake",
  "serde_json",
@@ -7131,7 +7131,7 @@ dependencies = [
 [[package]]
 name = "transcribe-cpp-types"
 version = "0.6.0"
-source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#60a7c1af727649f7386a6ce5eb6f2034e9e71729"
+source = "git+https://github.com/NairoDorian/transcribe.cpp?branch=main#bb2e1d34825cefc095433fcf92d9db983cc454ed"
 
 [[package]]
 name = "transpose"

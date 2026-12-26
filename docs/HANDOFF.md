@@ -3,7 +3,29 @@
 Rewritten at the end of every session (AGENTS.md, "Working as an agent
 here"); `bun run brief` prints it. The history is in git.
 
-## State on 2026-12-24
+## State on 2026-12-26
+
+**FreeSpeech `main`** (`0.10.1`) is pinned to `transcribe.cpp` 0.6.0
+(`bb2e1d34`, code fixes in `957e07ee`: CUDA graph eviction locking, conformer
+GLU strided sigmoid cleanup, `align.cpp` `run_on_threads`, deadlock-free
+Earshot v1/v2 barrier abort, SIMD bounds and zero-bin magnitude fixes, Parakeet
+`token_confidence` NaN/Inf guards, `KaldiFbankFrontend` `n_threads`
+propagation, non-pow2 `pad_mode == "none"`, `RealFftPow2::ready()` guards, and
+C ABI `catch (...)`).
+
+### Done this session (2026-12-26)
+
+- **Engine bump (`60a7c1af` → `bb2e1d34`):**
+  - Updated `src-tauri/Cargo.lock` via `bun scripts/check-transcribe-deps.ts`
+    (only the 3 `transcribe-cpp*` `source` lines moved; `check:no-downgrade`
+    green).
+  - Documented the update in `docs/TRANSCRIBE_CPP_INTEGRATION.md`.
+  - Verified `bun run precommit:full`, built CUDA+Vulkan+CPU via
+    `bun run build:fast` with offline `GGML_VULKAN_SHADERC_SOURCE_DIR`, and
+    installed `FreeSpeech_0.10.1_x64-setup.exe /S` locally into
+    `C:\Users\Z\AppData\Local\FreeSpeech\`.
+
+### Previous state (2026-12-24)
 
 **FreeSpeech `main`** (`0.10.1`) is pinned to `transcribe.cpp` 0.6.0
 (`60a7c1af`, `ggml` 1.3.0 `1b7fc2e9` with runtime `shaderc` v2026.4, refreshed
