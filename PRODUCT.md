@@ -37,7 +37,7 @@ Unlike cloud transcription wrappers or heavy electron utilities:
 
 ## Capabilities and Constraints
 
-- **Engine Support**: GGUF speech models via `transcribe.cpp`, with native streaming on the trained families (Parakeet Unified, Nemotron 3.5, Nemotron Speech, R2T2) and local LLM post-processing via a supervised `llama-server`.
+- **Engine Support**: GGUF speech models via `transcribe.cpp`, with native streaming on the trained families (Parakeet Unified, Nemotron 3.5, Nemotron Speech, R2T2, TinyASR) and local LLM post-processing via a supervised `llama-server`.
 - **Audio Processing**: High-speed voice activity detection (VAD), real-time live FFT spectral analysis (8 spectral features, linear/mel/bark scales, circular sweep scope).
 - **Geometric / Aesthetic Constraint**: Sharp corners for containers and panels across the interface; avoid excessive rounding or bubbly pill aesthetics. Dark, high-contrast, distraction-free palette.
 - **Identity & Renaming Architecture**: Product identity is strictly centralized in `scripts/app-meta.ts` and mirrored code constants. The codebase is architected for easy identity rebranding and extension into future speech/thought capabilities.

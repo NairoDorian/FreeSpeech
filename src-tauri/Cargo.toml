@@ -1,6 +1,6 @@
 [package]
 name = "freespeech"
-version = "0.10.1"
+version = "0.11.0"
 description = "FreeSpeech — real-time speech to text"
 authors = ["NairoDorian"]
 edition = "2024"
@@ -42,7 +42,7 @@ tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 # Pulled by tauri-build; pinned here for the same reason (it is what carries the
 # config schema tauri-build validates against).
 tauri-codegen = "=3.0.0-alpha.4"
-serde_json = "^1.0.157"
+serde_json = "^1.0.158"
 
 [dependencies]
 once_cell = "1.21.4"
@@ -92,11 +92,11 @@ tauri-plugin-process = { git = "https://github.com/tauri-apps/plugins-workspace"
 rusqlite_migration = "^2.9.0"
 tauri-plugin-fs = { git = "https://github.com/tauri-apps/plugins-workspace", branch = "v3" }
 serde = { version = "^1.0.230", features = ["derive"] }
-serde_json = "^1.0.157"
+serde_json = "^1.0.158"
 cpal = "^0.18.2"
 rtrb = "^0.4.1"
 anyhow = "^1.0.105"
-rubato = "^5.1.1"
+rubato = "^5.2.0"
 hound = "3.5.1"
 # Decodes MP3 / M4A / FLAC / OGG / multi-channel WAV for the "Transcribe Files"
 # page. Same crate + features rodio already pulls in, so no new transitive deps.
@@ -109,17 +109,17 @@ symphonia-adapter-libopus = "^0.3.0"
 log = "^0.4.35"
 # process: the transcription hook (transcription_hook.rs); io-util and time
 # are what it uses beside it, named so it does not lean on another crate's.
-tokio = { version = "^1.54.2", features = ["process", "io-util", "time"] }
+tokio = { version = "^1.55.1", features = ["process", "io-util", "time"] }
 # In-app llama.cpp server manager: release archives are unpacked with the
 # pure-Rust zip crate (no PowerShell / tar shell-outs).
-zip = { version = "^9.9.0", default-features = false, features = ["deflate"] }
+zip = { version = "^9.10.1", default-features = false, features = ["deflate"] }
 # Status-bar meters: one sampler thread, CPU + RAM from sysinfo, GPU from NVML
 # when the NVIDIA driver library is present (loaded at runtime, optional).
 sysinfo = { version = "^0.40.5", default-features = false, features = ["system"] }
 nvml-wrapper = "0.13"
 enigo = "0.6.1"
 rodio = { git = "https://github.com/RustAudio/rodio" }
-reqwest = { version = "^0.13.5", features = ["json", "stream", "gzip", "brotli", "deflate"] }
+reqwest = { version = "^0.13.6", features = ["json", "stream", "gzip", "brotli", "deflate"] }
 futures-util = "^0.3.34"
 # Live FFT page: real-to-complex transform (built on rustfft). Already a
 # transitive dependency of rubato, so no new crate is compiled.
@@ -159,7 +159,7 @@ rand = "^0.10.5"
 semver = "^1.0.28"
 
 [target.'cfg(unix)'.dependencies]
-signal-hook = "^0.4.6"
+signal-hook = "^0.4.7"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = { git = "https://github.com/tauri-apps/plugins-workspace", branch = "v3" }
@@ -289,7 +289,7 @@ transcribe-cpp-types = { git = "https://github.com/NairoDorian/transcribe.cpp", 
 tempfile = "3.27.0"
 # Test-only tokio features for the local socket servers exercising the
 # resumable HTTP downloader; normal builds keep the leaner feature set.
-tokio = { version = "^1.54.2", features = ["macros", "net", "io-util", "sync", "time", "rt-multi-thread"] }
+tokio = { version = "^1.55.1", features = ["macros", "net", "io-util", "sync", "time", "rt-multi-thread"] }
 
 [profile.release]
 lto = "thin"

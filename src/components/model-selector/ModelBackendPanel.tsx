@@ -4,6 +4,7 @@ import { useTranslation } from "@/i18n/useTranslation";
 import { Check } from "@/components/icons/lucide";
 import { commands } from "@/bindings";
 import type { ModelBackendSetting } from "@/bindings";
+import { runsOnCpuOnly } from "@/lib/modelId";
 import type { JSX } from "@solidjs/web";
 import type { TFunction } from "i18next";
 
@@ -64,6 +65,15 @@ export const loadAvailableBackends = (): Promise<ModelBackendSetting[]> => {
   return backendsPromise;
 };
 
+/** `backends` without the GPUs for a model the engine keeps on the CPU. */
+export const backendsForModel = (
+  backends: ModelBackendSetting[],
+  modelId: string | null,
+): ModelBackendSetting[] =>
+  runsOnCpuOnly(modelId)
+    ? backends.filter((backend) => backend === "auto" || backend === "cpu")
+    : backends;
+
 interface ModelBackendPanelProps {
   /** The model whose backend is being chosen; `null` disables the panel. */
   modelId: string | null;
@@ -103,7 +113,7 @@ export const ModelBackendPanel = (
 
   return (
     <ul role="radiogroup" class="py-1">
-      <For each={backends()}>
+      <For each={backendsForModel(backends(), props.modelId)}>
         {(backend) => {
           // An accessor: the row outlives a change of selection.
           const isSelected = () => backend === props.selected;

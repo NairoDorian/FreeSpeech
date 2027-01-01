@@ -2156,6 +2156,90 @@
       "recommended_rank": null
     },
     {
+      "id": "Nairod785/tinyasr-en-es-it-pt-gguf",
+      "revision": "0.6.0-fork.1",
+      "slug": "tinyasr-en-es-it-pt",
+      "name": "TinyASR EN-ES-IT-PT",
+      "architecture": "tinyasr",
+      "family": "tinyasr",
+      "parameters": "66M",
+      "description": "Telegram's tiny live model for English, Spanish, Italian and Portuguese. Always runs on the CPU",
+      "base_model": "TelegramMessenger/TinyASR",
+      "license": "apache-2.0",
+      "language_count": 4,
+      "languages": ["en", "es", "it", "pt"],
+      "capabilities": {
+        "streaming": true,
+        "translate": false,
+        "lang_detect": false,
+        "timestamps": "token"
+      },
+      "speed_score": 73,
+      "accuracy_score": 61,
+      "files": [
+        {"filename": "tinyasr-en-es-it-pt-Q8_0.gguf", "quant": "Q8_0", "size_bytes": 70147712, "url": "https://github.com/NairoDorian/transcribe.cpp/releases/download/0.6.0-fork.1/tinyasr-en-es-it-pt-Q8_0.gguf", "sha256": "04396aaf44fce3fe77d8ebcd625b9a9eb87c07f03f0bf532d71bc148e787b9be"}
+      ],
+      "default_quant": "Q8_0",
+      "recommended": false,
+      "recommended_rank": null
+    },
+    {
+      "id": "Nairod785/tinyasr-en-ru-uk-gguf",
+      "revision": "0.6.0-fork.1",
+      "slug": "tinyasr-en-ru-uk",
+      "name": "TinyASR EN-RU-UK",
+      "architecture": "tinyasr",
+      "family": "tinyasr",
+      "parameters": "66M",
+      "description": "Telegram's tiny live model for English, Russian and Ukrainian. Always runs on the CPU",
+      "base_model": "TelegramMessenger/TinyASR",
+      "license": "apache-2.0",
+      "language_count": 3,
+      "languages": ["en", "ru", "uk"],
+      "capabilities": {
+        "streaming": true,
+        "translate": false,
+        "lang_detect": false,
+        "timestamps": "token"
+      },
+      "speed_score": 73,
+      "accuracy_score": 61,
+      "files": [
+        {"filename": "tinyasr-en-ru-uk-Q8_0.gguf", "quant": "Q8_0", "size_bytes": 71543808, "url": "https://github.com/NairoDorian/transcribe.cpp/releases/download/0.6.0-fork.1/tinyasr-en-ru-uk-Q8_0.gguf", "sha256": "8d5e179510d5c79d09b51255e0bdd754fe9896ab3bf1ced1a2d6305f8226d8c3"}
+      ],
+      "default_quant": "Q8_0",
+      "recommended": false,
+      "recommended_rank": null
+    },
+    {
+      "id": "Nairod785/tinyasr-fr-de-gguf",
+      "revision": "0.6.0-fork.1",
+      "slug": "tinyasr-fr-de",
+      "name": "TinyASR FR-DE",
+      "architecture": "tinyasr",
+      "family": "tinyasr",
+      "parameters": "62M",
+      "description": "Telegram's tiny live model for French and German. Always runs on the CPU",
+      "base_model": "TelegramMessenger/TinyASR",
+      "license": "apache-2.0",
+      "language_count": 2,
+      "languages": ["fr", "de"],
+      "capabilities": {
+        "streaming": true,
+        "translate": false,
+        "lang_detect": false,
+        "timestamps": "token"
+      },
+      "speed_score": 73,
+      "accuracy_score": 61,
+      "files": [
+        {"filename": "tinyasr-fr-de-Q8_0.gguf", "quant": "Q8_0", "size_bytes": 69402016, "url": "https://github.com/NairoDorian/transcribe.cpp/releases/download/0.6.0-fork.1/tinyasr-fr-de-Q8_0.gguf", "sha256": "aed6758529b535a9b64da9c37faf7106f709831ceeddd8c915f1ece447100ab7"}
+      ],
+      "default_quant": "Q8_0",
+      "recommended": false,
+      "recommended_rank": null
+    },
+    {
       "id": "handy-computer/Voxtral-Mini-3B-2507-gguf",
       "revision": "3d4e8e74a2ada47b400b2957575b2a9c058efe80",
       "slug": "Voxtral-Mini-3B-2507",

@@ -325,6 +325,9 @@ struct FinalizedStreamText {
     output_language: OutputLanguageEvidence,
     /// The streaming model's supported languages, for text-based detection.
     supported_languages: Vec<String>,
+    /// True when the stream decoded with the custom words
+    /// ([`vocabulary_for_stream`]), so the fuzzy correction is skipped.
+    custom_words_already_prompted: bool,
 }
 
 #[derive(Clone)]
@@ -1481,7 +1484,7 @@ impl TranscriptionManager {
             &languages,
             run_plan.target_language.as_deref() == Some("en"),
         );
-        let run_options = RunOptions {
+        let mut run_options = RunOptions {
             task: run_plan.task,
             language: run_plan.language,
             target_language: run_plan.target_language,
@@ -1536,6 +1539,11 @@ impl TranscriptionManager {
                 ..Default::default()
             };
             info!(target: "pipeline", "stream model={} backend={} options={:?} run={:?}", model_id, backend, stream_options, run_options);
+            // Set after the line above, which would write the user's words to
+            // the log file.
+            run_options.vocabulary =
+                vocabulary_for_stream(&session.model(), &settings.custom_words);
+            let custom_words_already_prompted = !run_options.vocabulary.is_empty();
             let begin_start = Instant::now();
             let mut stream = match session.stream(&run_options, &stream_options) {
                 Ok(s) => s,
@@ -1757,6 +1765,7 @@ impl TranscriptionManager {
                                     text: finalized_text,
                                     output_language,
                                     supported_languages: languages.clone(),
+                                    custom_words_already_prompted,
                                 })
                             }
                             Err(e) => {
@@ -1860,6 +1869,7 @@ impl TranscriptionManager {
                 target_language: plan.target_language,
                 allowed_languages: plan.allowed_languages,
                 allowlist_letters: plan.allowlist_letters,
+                vocabulary: vocabulary_for_stream(&model, &settings.custom_words),
                 ..Default::default()
             };
             let family = if let Some(ms) = r2t2_chunk_ms {
@@ -2001,12 +2011,12 @@ impl TranscriptionManager {
         };
 
         let settings = get_settings(&self.app_handle);
-        // Streaming models do not receive a decode prompt, so custom words
-        // always go through the shared fuzzy post-correction path.
+        // Custom words go through the shared fuzzy post-correction path unless
+        // the stream itself decoded with them.
         let filtered = post_process_transcription_text(
             finalized.text,
             &settings,
-            false,
+            finalized.custom_words_already_prompted,
             &finalized.output_language,
             &finalized.supported_languages,
         );
@@ -3145,20 +3155,34 @@ fn resolve_output_language_evidence(
 
 /// The custom words for transcribe-cpp's `vocabulary` slot, in priority
 /// order, for a batch run on a model with `Feature::Vocabulary` (Whisper,
-/// Qwen3-ASR, FunASR-Nano, Granite, MOSS; upstream `4150a4a`); empty
+/// Qwen3-ASR, FunASR-Nano, Granite, MOSS, TinyASR; upstream `4150a4a`); empty
 /// elsewhere, which then relies on the fuzzy post-correction. It replaces the
-/// Whisper-only initial prompt.
-///
-/// Live streams do not send it: `Feature` is per model, not per stream, and
-/// R2T2's streaming ticks run their decode without the run params (so
-/// without the vocabulary) while the model advertises the feature. Sending it
-/// there would switch the fuzzy correction off for words the model never saw.
+/// Whisper-only initial prompt. Live streams ask [`vocabulary_for_stream`].
 fn vocabulary_for_model(supports_vocabulary: bool, custom_words: &[String]) -> Vec<String> {
     if supports_vocabulary {
         custom_words.to_vec()
     } else {
         Vec::new()
     }
+}
+
+/// The custom words for a live stream, on a model that takes them and whose
+/// family decodes its streams with them ([`stream_decodes_with_vocabulary`]).
+fn vocabulary_for_stream(model: &Model, custom_words: &[String]) -> Vec<String> {
+    vocabulary_for_model(
+        model.supports(Feature::Vocabulary) && stream_decodes_with_vocabulary(&model.arch()),
+        custom_words,
+    )
+}
+
+/// The families whose streams are known to decode with the vocabulary: TinyASR,
+/// and Parakeet and Nemotron (one arch) since engine `0ca4c37`.
+/// `Feature::Vocabulary` cannot tell: it is per model, not per stream, and
+/// R2T2's streaming ticks run their decode without the run params (so without
+/// the vocabulary) while the model advertises it. Sending it there would switch
+/// the fuzzy correction off for words the model never saw.
+fn stream_decodes_with_vocabulary(arch: &str) -> bool {
+    matches!(arch, "parakeet" | "tinyasr")
 }
 
 /// The run's text, or nothing when it is only the custom words read back
@@ -4783,6 +4807,7 @@ impl TranscriptionManager {
             target_language: plan.target_language,
             allowed_languages: plan.allowed_languages,
             allowlist_letters: plan.allowlist_letters,
+            vocabulary: vocabulary_for_stream(&model, &settings.custom_words),
             ..Default::default()
         };
         let family = self.resolved_stream_extension(settings, &model, model_id);
@@ -5770,8 +5795,12 @@ fn resolve_model_backend(settings: &AppSettings, model_id: &str) -> (Backend, Op
     let requested = get_effective_model_backend(settings, model_id);
     // An emulated x64 process on Windows ARM64 has no GPU backends at all, so
     // every GPU request — global or per-model — collapses to CPU there. So does
-    // a model whose GPU backend failed twice this session (`mark_cpu_fallback`).
-    let requested = if transcribe_gpu_disabled_for_host() || cpu_fallback_active(model_id) {
+    // a model whose GPU backend failed twice this session (`mark_cpu_fallback`),
+    // and a family the engine refuses to load on a GPU.
+    let requested = if transcribe_gpu_disabled_for_host()
+        || cpu_fallback_active(model_id)
+        || crate::managers::model::runs_on_cpu_only(model_id)
+    {
         ModelBackendSetting::Cpu
     } else {
         requested
@@ -6162,6 +6191,24 @@ mod tests {
         assert!(recovered_partial(&transcribe_cpp::Error::Backend("lost".into())).is_none());
     }
 
+    /// The engine answers a GPU request for TinyASR with an error, so neither
+    /// the global accelerator nor a per-model pin may send it one.
+    #[test]
+    fn tinyasr_loads_on_the_cpu_whatever_the_settings_ask() {
+        let id = "Nairod785/tinyasr-fr-de-gguf/tinyasr-fr-de-Q8_0.gguf";
+        let mut settings = crate::settings::get_default_settings();
+        settings.transcribe_accelerator = TranscribeAcceleratorSetting::Gpu;
+        settings
+            .per_model_backends
+            .insert(id.to_string(), ModelBackendSetting::Vulkan);
+        for model_id in [id, "tinyasr-ja-F32"] {
+            assert!(matches!(
+                resolve_model_backend(&settings, model_id),
+                (Backend::Cpu, None)
+            ));
+        }
+    }
+
     #[test]
     fn a_cpu_fallback_moves_only_its_model_until_cleared() {
         // Unique ids: the registry is process-wide and tests run in parallel.
@@ -6461,6 +6508,10 @@ mod tests {
         assert_eq!(vocabulary_for_model(true, &words), words);
         assert!(vocabulary_for_model(false, &words).is_empty());
         assert!(vocabulary_for_model(true, &[]).is_empty());
+        // Live streams: only the families whose streaming decode reads them.
+        assert!(stream_decodes_with_vocabulary("tinyasr"));
+        assert!(stream_decodes_with_vocabulary("parakeet"));
+        assert!(!stream_decodes_with_vocabulary("qwen3_asr"));
     }
 
     #[test]

@@ -3,7 +3,45 @@
 Rewritten at the end of every session (AGENTS.md, "Working as an agent
 here"); `bun run brief` prints it. The history is in git.
 
-## State on 2026-12-26
+## State on 2027-01-01
+
+**FreeSpeech `main`** (`0.11.0`) moves to `transcribe.cpp` `3cac337f`
+(release `0.6.0-fork.3`, ggml 1.4.0) and offers TinyASR.
+
+### Done this session (2027-01-01)
+
+- **Engine bump (`bb2e1d34` → `3cac337f`)** through
+  `bun scripts/check-transcribe-deps.ts`.
+- **TinyASR**: three packs in the catalog, downloaded from the engine's GitHub
+  release, always on the CPU, live and in Multi-STT, custom words in streams.
+  What was decided and why: `docs/TRANSCRIBE_CPP_INTEGRATION.md`, the
+  2026-12-31 section.
+- **Custom words in live Parakeet and Nemotron streams**: the engine takes them
+  since `0ca4c37` (`stream_decodes_with_vocabulary`).
+- **Dependencies** raised in `package.json` and `src-tauri/Cargo.toml`. Held:
+  the Tauri / specta set and gtk (`docs/FORKS.md`), `windows*` and
+  `webview2-com` (`update-deps.ts`), rusqlite 0.43 (`rusqlite_migration` 2.9.0).
+- **Version 0.11.0**: changelog and release notes. The changelog had no section
+  for 0.10.1; what that release shipped now stands under its own heading.
+
+### Traps & notes (2027-01-01)
+
+- **Never install a published installer over a local `build:fast` one without
+  deleting `ggml-cuda.dll` first.** The published installer carries no CUDA
+  module and leaves the old one in place, built for another ggml, and the app
+  registers every module beside it at startup.
+- The Release workflow stops on the red `nix-build` check (bun2nix cannot read
+  `bun.lock`): dispatch it with `skip_ci_check=true`.
+- GitHub's macOS runners were not available for the builds of 12-24 and 12-26:
+  `gh run rerun <id> --failed` repeats only the failed jobs.
+
+- The packs download from `NairoDorian/transcribe.cpp` release `0.6.0-fork.1`:
+  deleting that release or its files breaks them for every installed version.
+- Their speed and accuracy scores are provisional (`scripts/gen_catalog.py`).
+- `scripts/mirror_models.py` fetches from Hugging Face only: run without
+  `--only`, it fails on these packs.
+
+### Previous state (2026-12-26)
 
 **FreeSpeech `main`** (`0.10.1`) is pinned to `transcribe.cpp` 0.6.0
 (`bb2e1d34`, code fixes in `957e07ee`: CUDA graph eviction locking, conformer

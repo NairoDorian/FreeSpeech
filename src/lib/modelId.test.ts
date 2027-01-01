@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { displayModelId, resolveModelSetting } from "./modelId";
+import { displayModelId, resolveModelSetting, runsOnCpuOnly } from "./modelId";
 
 describe("modelId", () => {
   it("formats display model id correctly", () => {
@@ -11,6 +11,16 @@ describe("modelId", () => {
     expect(
       displayModelId("davidxifeng/Confucius4-R2T2-gguf/r2t2-q4_k_m.gguf"),
     ).toBe("davidxifeng/Confucius4-R2T2-gguf/r2t2-q4_k_m");
+  });
+
+  it("knows the models the engine keeps on the CPU", () => {
+    expect(
+      runsOnCpuOnly("Nairod785/tinyasr-fr-de-gguf/tinyasr-fr-de-Q8_0.gguf"),
+    ).toBe(true);
+    expect(
+      runsOnCpuOnly("davidxifeng/Confucius4-R2T2-gguf/r2t2-q4_k_m.gguf"),
+    ).toBe(false);
+    expect(runsOnCpuOnly(null)).toBe(false);
   });
 
   describe("resolveModelSetting", () => {

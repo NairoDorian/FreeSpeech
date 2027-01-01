@@ -264,6 +264,57 @@ AUTHORED_MODELS = [
     },
 ]
 
+# Telegram's TinyASR (TelegramMessenger/TinyASR @ 0b8ad96c, Apache-2.0): 38 small
+# streaming packs, one per group of languages. These three are the ones published
+# as GGUF, on the release of the transcribe.cpp fork that first runs them, not on
+# Hugging Face: `url` is where the app downloads, `revision` the release's tag.
+# The ids name no Hugging Face repo; one id per pack keeps the packs from being
+# taken for quants of one model.
+TINYASR_RELEASE = "0.6.0-fork.1"
+AUTHORED_MODELS += [
+    {
+        "id": f"Nairod785/{slug}-gguf",
+        "revision": TINYASR_RELEASE,
+        "slug": slug,
+        "name": name,
+        "architecture": "tinyasr",
+        "family": "tinyasr",
+        "parameters": parameters,
+        "description": f"Telegram's tiny live model for {spoken}. Always runs on the CPU",
+        "base_model": "TelegramMessenger/TinyASR",
+        "license": "apache-2.0",
+        "language_count": len(languages),
+        "languages": languages,
+        "capabilities": {"streaming": True, "translate": False, "lang_detect": False, "timestamps": "token"},
+        # PROVISIONAL, not reference-machine measured. Speed: 18.5x on 4 threads
+        # of an i9-13900H (10.2 s of French), just under redux's 21x / 75.
+        # Accuracy: en-ru-uk's mean FLEURS WER (en 8.46, uk 7.12, ru 6.85 %, F32),
+        # given to the two packs nobody scored as well.
+        "speed_score": 73,
+        "accuracy_score": 61,
+        # Keep `sha256` last: the one-line-per-file formatter below needs it there.
+        "files": [{
+            "filename": f"{slug}-Q8_0.gguf", "quant": "Q8_0", "size_bytes": size_bytes,
+            "url": f"https://github.com/NairoDorian/transcribe.cpp/releases/download/{TINYASR_RELEASE}/{slug}-Q8_0.gguf",
+            "sha256": sha256,
+        }],
+        "default_quant": "Q8_0",
+        "recommended": False,
+        "recommended_rank": None,
+    }
+    for slug, name, parameters, languages, spoken, size_bytes, sha256 in [
+        ("tinyasr-en-es-it-pt", "TinyASR EN-ES-IT-PT", "66M", ["en", "es", "it", "pt"],
+         "English, Spanish, Italian and Portuguese", 70147712,
+         "04396aaf44fce3fe77d8ebcd625b9a9eb87c07f03f0bf532d71bc148e787b9be"),
+        ("tinyasr-en-ru-uk", "TinyASR EN-RU-UK", "66M", ["en", "ru", "uk"],
+         "English, Russian and Ukrainian", 71543808,
+         "8d5e179510d5c79d09b51255e0bdd754fe9896ab3bf1ced1a2d6305f8226d8c3"),
+        ("tinyasr-fr-de", "TinyASR FR-DE", "62M", ["fr", "de"],
+         "French and German", 69402016,
+         "aed6758529b535a9b64da9c37faf7106f709831ceeddd8c915f1ece447100ab7"),
+    ]
+]
+
 # ───────────────────────── helpers ──────────────────────────────────────────
 ARCH = ["whisper","moonshine-streaming","moonshine","parakeet","canary-qwen","canary","voxtral",
         "granite-speech","granite","qwen3","gigaam","sensevoice","cohere","fun-asr","nemotron","medasr",

@@ -438,6 +438,44 @@ mod tests {
         }
     }
 
+    /// TinyASR's packs download from a GitHub release: the URL must name the
+    /// catalog's file, and each pack must stay a model of its own (one repo id
+    /// for all three would make them quants of one another).
+    #[test]
+    fn tinyasr_packs_are_catalogued_from_their_release() {
+        use crate::managers::model::{DiskStatus, runs_on_cpu_only};
+        const RELEASE: &str =
+            "https://github.com/NairoDorian/transcribe.cpp/releases/download/0.6.0-fork.1";
+
+        for (pack, languages) in [
+            ("en-es-it-pt", &["en", "es", "it", "pt"][..]),
+            ("en-ru-uk", &["en", "ru", "uk"][..]),
+            ("fr-de", &["fr", "de"][..]),
+        ] {
+            let filename = format!("tinyasr-{pack}-Q8_0.gguf");
+            let repo = format!("Nairod785/tinyasr-{pack}-gguf");
+            let (desc, file) = file_in_catalog(&filename, Some(&repo)).expect("catalogued");
+            assert_eq!(desc.id, format!("{repo}/{filename}"));
+            assert_eq!(desc.files.len(), 1);
+            assert_eq!(file.url, Some(format!("{RELEASE}/{filename}")));
+            assert_eq!(file.sha256.as_deref().map(str::len), Some(64));
+
+            let info = desc.to_model_info(&DiskStatus::default());
+            assert_eq!(info.supported_languages, languages);
+            assert!(info.supports_streaming);
+            assert!(info.supports_language_selection);
+            // Nothing in the model finds the language: Auto must become one.
+            assert!(!info.supports_language_detection);
+            assert!(info.native_streaming_latency_kind.is_none());
+            assert!(runs_on_cpu_only(&info.id));
+        }
+        // Every other file still comes from Hugging Face.
+        assert!(CATALOG.iter().all(|d| {
+            d.caps.architecture.as_deref() == Some("tinyasr")
+                || d.files.iter().all(|f| f.url.is_none())
+        }));
+    }
+
     #[test]
     fn parakeet_ultra_and_redux_are_catalogued() {
         for (file, repo) in [

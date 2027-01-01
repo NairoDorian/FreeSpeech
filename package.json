@@ -1,7 +1,7 @@
 {
   "name": "freespeech",
   "private": true,
-  "version": "0.10.1",
+  "version": "0.11.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -61,7 +61,7 @@
     "postinstall": "bun scripts/check-nix-deps.ts"
   },
   "dependencies": {
-    "@solidjs/web": "2.0.5",
+    "@solidjs/web": "2.0.6",
     "@tailwindcss/vite": "4.3.5",
     "@tauri-apps/api": "3.0.0-alpha.4",
     "@tauri-apps/plugin-dialog": "3.0.0-alpha.4",
@@ -70,25 +70,25 @@
     "@tauri-apps/plugin-os": "3.0.0-alpha.3",
     "@tauri-apps/plugin-process": "3.0.0-alpha.3",
     "@tauri-apps/plugin-updater": "3.0.0-alpha.3",
-    "i18next": "27.2.12",
-    "solid-js": "2.0.5",
+    "i18next": "27.2.17",
+    "solid-js": "2.0.6",
     "tailwindcss": "4.3.5",
     "tauri-plugin-macos-permissions-api": "git+https://github.com/NairoDorian/tauri-plugin-macos-permissions.git"
   },
   "devDependencies": {
-    "@playwright/test": "1.67.0-alpha-2026-12-14",
+    "@playwright/test": "1.67.0-alpha-2026-12-31",
     "@solidjs/vite-plugin": "3.0.1",
     "@tauri-apps/cli": "3.0.0-alpha.6",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "@types/node": "26.6.12",
-    "bun-types": "1.5.0-canary.20261214T141253",
+    "bun-types": "1.5.1-canary.20261231T140934",
     "cheerio": "^1.2.0",
     "eslint-plugin-i18next": "^6.1.5",
-    "oxlint": "1.98.0",
+    "oxlint": "1.100.0",
     "prettier": "4.0.0-alpha.13",
     "turndown": "7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
-    "typescript": "7.2.0-dev.20261214.1",
-    "vite": "8.4.3"
+    "typescript": "7.2.0-dev.20261217.1",
+    "vite": "8.4.6"
   }
 }

@@ -377,7 +377,8 @@ FreeSpeech is a cross-platform desktop speech-to-text application built with Tau
     lives in the app's own folder under its real name,
     `<app data>/models/<publisher>/<repo>/<file>` (`local_model_path`: the
     path is the model id), never in the shared Hugging Face cache. A download
-    goes straight to the file's `resolve/<revision>` URL into
+    goes straight to the file's `resolve/<revision>` URL (or the catalog
+    file's own `url`: TinyASR's packs are on a GitHub release) into
     `<file>.partial` (resumed over 4 attempts, size and sha256 checked
     against the catalog), then the mirror. At startup
     `adopt_hf_cache_models` moves what earlier versions left in the HF cache
@@ -396,12 +397,16 @@ FreeSpeech is a cross-platform desktop speech-to-text application built with Tau
     worker, `extra_engines` (Multi-STT), idle unload watcher. Custom words
     reach a batch run as `RunOptions::vocabulary` on models with
     `Feature::Vocabulary` (Whisper, Qwen3-ASR, FunASR-Nano, Granite, MOSS,
-    and since engine `60644e11` Parakeet's TDT / RNN-T heads as phrase
+    TinyASR, and since engine `60644e11` Parakeet's TDT / RNN-T heads as phrase
     boosting; `vocabulary_for_model`), and the fuzzy post-correction runs exactly when
     they were not sent; a result that is only the word list read back is
-    dropped (`echoes_vocabulary`). Live streams do not send it (R2T2's
-    streaming ticks decode without the run params while the model advertises
-    the feature), so they keep the fuzzy correction. A run that fails in the
+    dropped (`echoes_vocabulary`). Live streams send it on TinyASR,
+    Parakeet and Nemotron (`vocabulary_for_stream`; R2T2's streaming ticks
+    decode without the run params while the model advertises the feature), so
+    the others keep the fuzzy correction. TinyASR loads on the CPU whatever the accelerator or
+    the model's own backend says (`runs_on_cpu_only`, mirrored by
+    `runsOnCpuOnly` in `src/lib/modelId.ts`): the engine refuses it on a GPU.
+    A run that fails in the
     compute backend (`ErrorKind::Backend`, carried as `BackendRunError`)
     drops its engine; `transcribe_recovering` / `transcribe_with_extra_recovering`
     reload the model once on its backend and retry, then on CPU for the rest
@@ -1136,7 +1141,7 @@ hotkey until the user sets one — a deliberate consequence of the performance-m
   (global or a Multi-STT slot's), when the model lacks the feature, or when it
   knows none of the listed languages. Upstream's name and meaning for
   `spoken_languages`, so a shared store reads the same. On a model that
-  cannot detect a language itself (Canary, Cohere, Voxtral, Granite NAR) the
+  cannot detect a language itself (Canary, Cohere, Voxtral, Granite NAR, TinyASR) the
   list also drives the detector: one compatible language → that language, two
   or more → `language_detection` picks from the first seconds of speech
 - `chinese_script` (`as_transcribed` / `simplified` / `traditional_tw` /

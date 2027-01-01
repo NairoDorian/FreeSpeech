@@ -32,7 +32,7 @@ The process is entirely local:
 
 - Silence is filtered using VAD (Voice Activity Detection) with Earshot, a pure-Rust detector with threshold hysteresis (sensitivity adjustable in Settings → Advanced)
 - Transcription uses your choice of models from the bundled catalog:
-  - **GGUF models only**, all through transcribe.cpp with GPU acceleration when available: Whisper family (Small/Medium/Turbo/Large), **Parakeet**, Moonshine, SenseVoice, Canary, Cohere, Voxtral, Qwen3-ASR, …
+  - **GGUF models only**, all through transcribe.cpp with GPU acceleration when available: Whisper family (Small/Medium/Turbo/Large), **Parakeet**, Moonshine, SenseVoice, Canary, Cohere, Voxtral, Qwen3-ASR, TinyASR (70 MB, live, on the CPU), …
 - Works on Windows, macOS, and Linux
 
 ### Multi-STT Mode (Fork Feature)
@@ -477,7 +477,13 @@ Download the models you want from below
 
 - Q8_0: `https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v3-gguf/resolve/main/parakeet-tdt-0.6b-v3-Q8_0.gguf`
 
-Every `.gguf` the in-app catalog offers is downloadable straight from its
+**TinyASR (single `.gguf` files, live, CPU only):**
+
+- French, German (70 MB): `https://github.com/NairoDorian/transcribe.cpp/releases/download/0.6.0-fork.1/tinyasr-fr-de-Q8_0.gguf`
+- English, Spanish, Italian, Portuguese (70 MB): `https://github.com/NairoDorian/transcribe.cpp/releases/download/0.6.0-fork.1/tinyasr-en-es-it-pt-Q8_0.gguf`
+- English, Russian, Ukrainian (72 MB): `https://github.com/NairoDorian/transcribe.cpp/releases/download/0.6.0-fork.1/tinyasr-en-ru-uk-Q8_0.gguf`
+
+Every other `.gguf` the in-app catalog offers is downloadable straight from its
 Hugging Face repository, and the model's id in FreeSpeech _is_ that repo slug plus the
 quant's filename — `handy-computer/parakeet-unified-en-0.6b-gguf/parakeet-unified-en-0.6b-Q8_0.gguf`.
 `freespeech --list-models` prints the ids, so any quant can be fetched by hand the
@@ -645,6 +651,8 @@ open-source: its mention here is attribution, not affiliation.
 - **Handy** by CJ Pais — the MIT-licensed speech-to-text application this project was forked from
 - **Whisper** by OpenAI for the speech recognition model
 - **ggml and transcribe.cpp** for amazing cross-platform speech-to-text inference/acceleration
+- **TinyASR** by Telegram ([TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR), Apache-2.0),
+  small live speech models, ported to transcribe.cpp by patricksamuelevans
 - **Earshot** (pykeio) for a fast voice activity detector, ported into transcribe.cpp
 - **RNNoise** (Xiph) and **nnnoiseless** for noise suppression, ported into transcribe.cpp
   (their license texts ship with the app under `resources/licenses/transcribe/`)

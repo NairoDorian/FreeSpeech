@@ -50,6 +50,7 @@ pub const KNOWN_ARCHES: &[&str] = &[
     "funasr_nano",
     "medasr",
     "moss",
+    "tinyasr",
     "sortformer",
     "nemotron3_diar",
     "ecapa_tdnn",

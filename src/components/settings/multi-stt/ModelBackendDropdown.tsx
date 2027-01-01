@@ -5,6 +5,7 @@ import { useSettings } from "@/hooks/useSettings";
 import {
   BACKEND_ORDER,
   backendLabel,
+  backendsForModel,
   loadAvailableBackends,
 } from "@/components/model-selector/ModelBackendPanel";
 import type { ModelBackendSetting } from "@/bindings";
@@ -42,9 +43,10 @@ export const ModelBackendDropdown = (
   void loadAvailableBackends().then((names) => setAvailable(names));
 
   const options = createMemo<DropdownOption[]>(() =>
-    BACKEND_ORDER.filter((backend) => available().includes(backend)).map(
-      (backend) => ({ value: backend, label: backendLabel(backend, t) }),
-    ),
+    backendsForModel(
+      BACKEND_ORDER.filter((backend) => available().includes(backend)),
+      props.modelId,
+    ).map((backend) => ({ value: backend, label: backendLabel(backend, t) })),
   );
 
   const selected = (): ModelBackendSetting =>

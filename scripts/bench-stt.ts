@@ -309,7 +309,9 @@ if (targetDevices.length === 0) {
 
 for (const target of targetDevices) {
   for (const model of selected) {
-    const supportsStreaming = /nemotron|r2t2/i.test(model.id);
+    // The engine refuses to load TinyASR on a GPU.
+    if (/tinyasr/i.test(model.id) && target.kind !== "cpu") continue;
+    const supportsStreaming = /nemotron|r2t2|tinyasr/i.test(model.id);
     for (const streaming of supportsStreaming ? [false, true] : [false]) {
       const name = `${model.id.split("/").at(-1)}.${target.tag}.${streaming ? "stream" : "batch"}`;
       console.log(name);
@@ -326,7 +328,7 @@ for (const target of targetDevices) {
           "--json",
         ];
         if (streaming) {
-          if (/r2t2/i.test(model.id)) {
+          if (/r2t2|tinyasr/i.test(model.id)) {
             args.push("--stream-chunk-ms", "320");
           } else {
             args.push("--stream-chunk-ms", "16", "--stream-att-right", "6");

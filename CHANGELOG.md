@@ -22,6 +22,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
+### Added
+
+- **TinyASR (2026-12-31).** Telegram's small live speech models are in the
+  catalog as three packs of about 70 MB each: French and German; English,
+  Spanish, Italian and Portuguese; English, Russian and Ukrainian. They write
+  capitals and punctuation while you speak, always run on the CPU (the backend
+  lists leave the GPUs out), and work as the main model and in Multi-STT. A
+  pack does not find out the language: pick one of its languages, or list the
+  ones you speak. Your custom words reach it live as well, not only at the
+  end. The files come from the engine's release `0.6.0-fork.1` on GitHub,
+  checked against the catalog's size and sha256 like every other model.
+  Apache-2.0.
+- **Custom words reach live Parakeet and Nemotron (2027-01-01).** Their live
+  streams now decode with your custom words, as their finished recordings
+  already did, instead of having the text corrected afterwards.
+
+### Changed
+
+- **The engine moves to transcribe.cpp `3cac337f`** (release
+  `0.6.0-fork.3`) with ggml 1.4.0 and the TinyASR model family.
+- **Dependencies to their newest**: Solid 2.0.6, Vite 8.4.6, tokio 1.55.1,
+  reqwest 0.13.6, rubato 5.2.0, zip 9.10.1 and others. The Tauri family stays
+  at alpha.6 (`docs/FORKS.md`), and rusqlite at 0.43 because
+  `rusqlite_migration` 2.9.0 asks for it.
+
+### Fixed
+
+- **R2T2 live could lose the last word** where the recording stops right after
+  it (engine).
+- **Live text could stop being confirmed** on Nemotron after a token that is a
+  lone space; it goes on now (engine).
+- **Parakeet Unified live streams kept all their audio in memory**, about
+  230 MB an hour; they keep one window now (engine).
+- **Parakeet Unified live streams could give no text on CUDA** when a padded
+  frame was fully masked (engine).
+- **Qwen3-ASR could cut long Hindi or Bengali recordings short** (engine).
+
+## [0.10.1] - 2026-12-18
+
+### Added
+
+- **Confucius4-R2T2 0.6B, and new 1.7B quants (2026-12-17).** Sizes and
+  accuracy are in `src/content/release-notes/0.10.1.md`.
+
 ### Changed
 
 - **Models live in FreeSpeech's own folder, under their real names

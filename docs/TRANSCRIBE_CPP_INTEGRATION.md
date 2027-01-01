@@ -475,3 +475,42 @@ suite (see the dependency commit).
     and C ABI `catch (...)` in `denoise`/`vad_gate`.
   - No C ABI or Rust wrapper API changes; FreeSpeech builds against the new pin
     unchanged.
+
+## Update: 2026-12-31 (`transcribe.cpp` `3cac337f`: ggml 1.4.0, TinyASR)
+
+- **Engine pin updated (`bb2e1d34` → `3cac337f`):**
+  - `src-tauri/Cargo.lock` pins the three `transcribe-cpp*` crates at that
+    commit, moved by `bun scripts/check-transcribe-deps.ts`.
+  - Pulls in ggml 1.4.0 and the `tinyasr` family. The full model set, which
+    every lane builds, includes it.
+- **TinyASR in the app** (Telegram's streaming recognizers, Apache-2.0;
+  the engine's page is its `docs/models/tinyasr.md`):
+  - Three catalog entries (`AUTHORED_MODELS` in `scripts/gen_catalog.py`):
+    `fr-de`, `en-es-it-pt`, `en-ru-uk`, Q8_0. The files are on the engine's
+    GitHub release `0.6.0-fork.1`, which must therefore stay; a catalog file's
+    `url` is what downloads from outside Hugging Face. The speed and accuracy
+    scores are provisional.
+  - The engine answers a GPU request with an error, so `resolve_model_backend`
+    gives CPU to every TinyASR file (`runs_on_cpu_only`), and the backend
+    pickers offer Auto and CPU only.
+  - A pack hears one language per run and detects none. The app already turns
+    Auto into a language for such models: in a batch run through the spoken
+    languages and the detector, in a live stream through the one spoken
+    language, else English, else the pack's first.
+  - Its streams decode with `RunOptions::vocabulary`, so live runs send the
+    custom words and skip the fuzzy correction (`vocabulary_for_stream`).
+  - No latency control: a pack gives text every 320 ms (`fr-de` 640 ms). The
+    end-of-turn head of two packs is not used.
+- **Parakeet and Nemotron streams take the vocabulary too** (engine `0ca4c37`),
+  so `vocabulary_for_stream` sends it to every Parakeet model with
+  `Feature::Vocabulary` (the CTC heads have none). R2T2's streams still do not
+  read it.
+- **Engine mends the app gets without a change** (`2da3b7b`): committed text
+  that stopped growing after a lone-space token, Parakeet Unified streams
+  keeping all their audio, aborted Parakeet feeds losing finished chunks, short
+  Hindi and Bengali transcripts on Qwen3-ASR. Sessions with more than 512
+  threads are refused; the app never sets a thread count.
+- ggml 1.4.0's Vulkan build compiles and runs a small shaderc test program, and
+  fuses ops with shaders compiled at run time. If a Vulkan device misbehaves,
+  `GGML_VK_DISABLE_CODEGEN=1` and `GGML_VK_DISABLE_GRAPH_REPLAY=1` tell which
+  half is at fault.

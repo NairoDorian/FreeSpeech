@@ -34,6 +34,14 @@ export function displayModelId(modelId: string): string {
 }
 
 /**
+ * Whether the engine runs this model on the CPU only: the backend pickers
+ * leave the GPUs out for it. Mirrors `runs_on_cpu_only` in the backend's
+ * `managers/model.rs`, which decides what the model really loads on.
+ */
+export const runsOnCpuOnly = (modelId: string | null | undefined): boolean =>
+  /tinyasr/i.test(modelId ?? "");
+
+/**
  * Look up a per-model setting across quant variants and base repo IDs.
  *
  * If `modelId` has a direct entry in `map`, returns it.

@@ -88,6 +88,13 @@ pub fn native_streaming_latency_kind(hint: &str) -> Option<NativeStreamingLatenc
     }
 }
 
+/// Whether the engine runs this model on the CPU only and refuses to load it
+/// on a GPU. Matches on the id like [`native_streaming_latency_kind`], and
+/// `runsOnCpuOnly` in `src/lib/modelId.ts` is its mirror.
+pub fn runs_on_cpu_only(model_id: &str) -> bool {
+    model_id.to_ascii_lowercase().contains("tinyasr")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 pub struct ModelInfo {
     pub id: String,
@@ -218,6 +225,11 @@ pub struct QuantFile {
     /// Pinned revision of [`Self::repo`]; required whenever `repo` is set.
     #[serde(default)]
     pub revision: Option<String>,
+    /// Where to download a file that is not on Hugging Face (TinyASR's, on a
+    /// GitHub release). Its model keeps a `<publisher>/<repo>` id like any
+    /// other, so everything but the download treats it the same.
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 impl QuantFile {
@@ -2270,7 +2282,10 @@ impl ModelManager {
             crate::catalog::file_in_catalog(&filename, Some(&repo_id)).map(|(_, f)| f);
         let expected_size = catalog_file.map(|f| f.size_bytes);
         let expected_sha256 = catalog_file.and_then(|f| f.sha256.clone());
-        let url = format!("https://huggingface.co/{repo_id}/resolve/{revision}/{filename}");
+        let url = match catalog_file.and_then(|f| f.url.clone()) {
+            Some(url) => url,
+            None => format!("https://huggingface.co/{repo_id}/resolve/{revision}/{filename}"),
+        };
         info!(
             "Downloading {} from {} into {}",
             model_id,
@@ -2328,13 +2343,13 @@ impl ModelManager {
 
         if let Some(hf_error) = hf_error {
             error!(
-                "Hugging Face download failed for {} after {} attempt(s): {:#}",
-                model_id, attempt, hf_error
+                "Download failed for {} from {} after {} attempt(s): {:#}",
+                model_id, url, attempt, hf_error
             );
             let mirrors = crate::catalog::mirror_fallbacks(&model_id);
             if mirrors.is_empty() {
                 return Err(anyhow::anyhow!(
-                    "Hugging Face download failed after {} attempt(s): {}",
+                    "Download failed after {} attempt(s): {}",
                     attempt,
                     hf_error
                 ));
@@ -2364,7 +2379,7 @@ impl ModelManager {
             }
             if !completed {
                 return Err(anyhow::anyhow!(
-                    "Download failed from Hugging Face ({}) and {} mirror(s)",
+                    "Download failed from its own host ({}) and {} mirror(s)",
                     hf_error,
                     mirrors.len()
                 ));
@@ -3228,6 +3243,7 @@ mod tests {
                     sha256: None,
                     repo: None,
                     revision: None,
+                    url: None,
                 },
                 QuantFile {
                     filename: "model-Q8_0.gguf".to_string(),
@@ -3236,6 +3252,7 @@ mod tests {
                     sha256: None,
                     repo: None,
                     revision: None,
+                    url: None,
                 },
             ],
             default_quant: Some("Q8_0".to_string()),
