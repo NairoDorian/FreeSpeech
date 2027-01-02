@@ -10,6 +10,7 @@ members = [
     "crates/fs-store",
     "crates/fs-audio",
     "crates/fs-engine",
+    "crates/fs-app",
     "crates/fs-build-info",
     "crates/fs-update",
     "crates/fs-platform",
@@ -31,6 +32,7 @@ fs-settings = { path = "crates/fs-settings", version = "0.0.0" }
 fs-store = { path = "crates/fs-store", version = "0.0.0" }
 fs-audio = { path = "crates/fs-audio", version = "0.0.0" }
 fs-engine = { path = "crates/fs-engine", version = "0.0.0" }
+fs-app = { path = "crates/fs-app", version = "0.0.0" }
 fs-build-info = { path = "crates/fs-build-info", version = "0.0.0" }
 fs-update = { path = "crates/fs-update", version = "0.0.0" }
 fs-platform = { path = "crates/fs-platform", version = "0.0.0" }
