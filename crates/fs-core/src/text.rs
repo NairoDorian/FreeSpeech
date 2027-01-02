@@ -423,6 +423,11 @@ fn remove_filler_matches(text: &str, pattern: &Regex) -> String {
     let mut capital_owed = false;
 
     for filler in pattern.find_iter(text) {
+        let before = text[..filler.start()].chars().next_back();
+        let after = text[filler.end()..].chars().next();
+        if before == Some('-') || after == Some('-') {
+            continue;
+        }
         push_restoring_capital(&mut kept, &text[resume..filler.start()], &mut capital_owed);
         let capitalized = filler.as_str().starts_with(char::is_uppercase);
         capital_owed |= capitalized && opens_sentence(&kept);

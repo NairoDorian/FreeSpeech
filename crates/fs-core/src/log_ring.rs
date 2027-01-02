@@ -148,7 +148,9 @@ impl FlightRecorder {
     /// Captures the retained tail of the ring buffer as a UTF-8 string.
     ///
     /// When the ring has wrapped, drops any truncated leading partial line up to
-    /// the first newline so diagnostics begin cleanly on a record boundary.
+    /// the first newline (only when further bytes follow) so diagnostics begin cleanly
+    /// on a record boundary. Because writes are lock-free, a concurrent snapshot taken
+    /// mid-push may observe torn bytes; any NUL bytes from uninitialized slots are stripped.
     #[must_use]
     pub fn snapshot(&self) -> String {
         let end = self.write_pos.load(Ordering::Acquire);
@@ -162,11 +164,16 @@ impl FlightRecorder {
         let mut bytes = Vec::with_capacity(len);
         for offset in 0..len {
             let idx = ((start as usize).wrapping_add(offset)) % self.capacity;
-            bytes.push(self.buf[idx].load(Ordering::Relaxed));
+            let b = self.buf[idx].load(Ordering::Relaxed);
+            if b != 0 {
+                bytes.push(b);
+            }
         }
 
         let slice = if wrapped {
-            if let Some(pos) = bytes.iter().position(|&b| b == b'\n') {
+            if let Some(pos) = bytes.iter().position(|&b| b == b'\n')
+                && pos + 1 < bytes.len()
+            {
                 &bytes[pos + 1..]
             } else {
                 &bytes[..]

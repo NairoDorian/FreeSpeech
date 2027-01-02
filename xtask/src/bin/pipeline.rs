@@ -55,11 +55,22 @@ fn run(cli: Cli) -> Result<()> {
         step_aside();
     }
 
+    let head_out = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .context("cannot run `git rev-parse HEAD`")?;
+    if !head_out.status.success() {
+        bail!("git rev-parse HEAD failed");
+    }
+    let head_sha = String::from_utf8_lossy(&head_out.stdout).trim().to_owned();
+
     let limit = cli.limit.to_string();
     let output = Command::new("gh")
         .args([
             "run",
             "list",
+            "--commit",
+            &head_sha,
             "--limit",
             &limit,
             "--json",
@@ -78,11 +89,16 @@ fn run(cli: Cli) -> Result<()> {
         serde_json::from_slice(&output.stdout).context("gh run list returned invalid JSON")?;
     let list = runs.as_array().context("expected JSON array from gh")?;
     if list.is_empty() {
-        println!("pipeline: no workflow runs found");
+        let short = &head_sha[..head_sha.len().min(8)];
+        if cli.wait {
+            bail!("pipeline: no workflow runs registered yet for commit {short}");
+        }
+        println!("pipeline: no workflow runs found for commit {short}");
         return Ok(());
     }
 
-    let mut active_id = None;
+    let mut active_ids = Vec::new();
+    let mut failed_ids = Vec::new();
     for r in list {
         let id = r["databaseId"].as_u64().unwrap_or_default();
         let name = r["workflowName"].as_str().unwrap_or("?");
@@ -92,22 +108,32 @@ fn run(cli: Cli) -> Result<()> {
         let sha = r["headSha"].as_str().unwrap_or("?");
         let short_sha = &sha[..sha.len().min(8)];
         println!("  #{id} {name} [{branch} {short_sha}] {status} / {conclusion}");
-        if active_id.is_none() && status != "completed" {
-            active_id = Some(id);
+        if status != "completed" {
+            active_ids.push(id);
+        } else if !matches!(conclusion, "success" | "skipped" | "neutral") {
+            failed_ids.push((id, conclusion.to_owned()));
         }
     }
 
-    if cli.wait
-        && let Some(id) = active_id
-    {
-        eprintln!("pipeline: waiting for run #{id}...");
-        let status = Command::new("gh")
-            .args(["run", "watch", &id.to_string(), "--exit-status"])
-            .status()
-            .context("cannot run `gh run watch`")?;
-        if !status.success() {
-            bail!("workflow run #{id} failed");
+    if cli.wait {
+        for id in active_ids {
+            eprintln!("pipeline: waiting for run #{id}...");
+            let status = Command::new("gh")
+                .args(["run", "watch", &id.to_string(), "--exit-status"])
+                .status()
+                .context("cannot run `gh run watch`")?;
+            if !status.success() {
+                failed_ids.push((id, "failed".to_owned()));
+            }
         }
+    }
+
+    if !failed_ids.is_empty() {
+        let summary: Vec<String> = failed_ids
+            .iter()
+            .map(|(id, c)| format!("#{id} ({c})"))
+            .collect();
+        bail!("workflow run(s) failed: {}", summary.join(", "));
     }
     Ok(())
 }

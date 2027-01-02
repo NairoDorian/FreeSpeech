@@ -9,9 +9,9 @@ here"); `bun run brief` prints it. The history is in git.
 
 ### In flight (2027-01-02)
 
-- **Master plan locked & updated to "Speech-to-Text Ultimate" Edition:** `docs/2027-01-freespeech-gpui-master-plan.md` — preserves and supercharges Live FFT (`live_fft/dsp.rs`), circular/linear/wave `OverlayScope`, improved `RecordingOverlay`, Live Canvas, Multi-STT (fixed merge prompt + matured streaming), Recall vault, File Transcription, gapless Live Mode, Statistics (GPU charts), Local `llama-server` (Noodle hardening), and Handy/AIVORelay `xtask upstream` tracking while dropping WebView/Tauri/JS/GTK3 and dead code.
-- **Done:** Root GPUI workspace (`Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`) and pure-Rust `xtask` (`layers`, `upstream`, `gate`, `dev`/`build`, `brief`, `prune`, `xtask-pipeline`) landed and passing (`cargo test -p xtask` 9/9, 0 clippy warnings).
-- **Next:** Integrate Phase 0 spike (`crates/fs-platform` + `apps/freespeech-spike`) and Wave 1A (`crates/fs-core`, `crates/fs-settings`), cross-verify with Claude Opus/Sonnet 5.6, and prove Kill-Gate 0.
+- **Kill-Gate 0 PASSED:** `freespeech-spike` + `fs-platform` overlay/tray + `fs-core` + `xtask` all pass 40/40 tests (including `#[gpui_kit::test]` headless GPUI), `clippy --workspace --all-targets -- -D warnings` (0 warnings), `cargo xtask gate --check-fresh` (0 rebuilt GPUI units), `--list-devices` (RTX 4070 Vulkan + Iris Xe + CPU + WASAPI), `--self-test` (`uses_direct_composition: true`, `cold_reveal_ms: 2.84–3.19 ms`, `warm_median_ms: 1.18–1.38 ms`), and continuous 5 ms focus-steal monitoring (0 focus steals across 80 samples / 21 show-hide cycles over Notepad). All 33 Claude Sonnet/Opus 5.6 audit fixes applied.
+- **Wave 1B / Phase 2 / Phase 5 Integration Queue:** `fs-settings`, `fs-store`, `fs-audio` (Noodle AVX2+FMA Multi-FFT + circular/linear/wave `ScopeEngine` + 11 Opus audit fixes + 6-primitive RT `no_allocation.rs`), and `fs-engine` (Multi-STT, TinyASR, live vocab, `audiocpp` seam) are audited and ready for sequential integration; `fs-app`, Phase 2 `fs-platform` OS modules, and Phase 5 `fs-update`/`fs-build-info`/NSIS are authoring in parallel Claude 5.6 worktrees.
+- **Next:** Sequentially integrate, compile, test, clippy, commit & push each Wave 1B crate (`fs-settings` → `fs-store` → `fs-audio` → `fs-engine` → `fs-app`), Phase 2 `fs-platform` + `apps/cli`, Phase 3 `fs-ui` Ultimate Overlay + `apps/freespeech`, Phase 4 8-Workspace Shell, and Phase 5 updater/CI.
 
 ### Previous state (2027-01-01)
 

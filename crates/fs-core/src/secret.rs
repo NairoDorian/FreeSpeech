@@ -115,19 +115,22 @@ pub fn is_secret_key_name(name: &str) -> bool {
 }
 
 static BEARER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}").expect("valid bearer regex")
+    Regex::new(
+        r"(?i)\b(?:(Bearer)\s+[A-Za-z0-9._~+/=-]{6,}|(Authorization\s*:\s*Basic)\s+[A-Za-z0-9+/=]{6,}|(Basic)\s+(?:[A-Za-z0-9+/=]*[0-9+/=][A-Za-z0-9+/=]*))",
+    )
+    .expect("valid bearer regex")
 });
 
 static SERVICE_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"\b(?:sk-[A-Za-z0-9_-]{13,}|hf_[A-Za-z0-9]{13,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{19,}|glpat-[A-Za-z0-9_-]{14,}|xox[bp]-[A-Za-z0-9-]{15,}|AKIA[0-9A-Z]{16,}|AIza[0-9A-Za-z_-]{26,})\b",
+        r"(?-u:\b)(?:sk-[A-Za-z0-9_-]{13,}|hf_[A-Za-z0-9]{13,}|ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{19,}|glpat-[A-Za-z0-9_-]{14,}|xox[bp]-[A-Za-z0-9-]{15,}|AKIA[0-9A-Z]{16,}|AIza[0-9A-Za-z_-]{26,})(?-u:\b)",
     )
     .expect("valid service token regex")
 });
 
 static KEY_VALUE_SECRET_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)((?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|auth[_-]?token|access[_-]?token|password|passwd|passphrase)\s*["']?\s*[:=]\s*["']?)([^"'\s&,;}{<>]+)"#,
+        r#"(?i)((?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|access[_-]?token|refresh[_-]?token|secret|token|password|passwd|passphrase)\s*["']?\s*[:=]\s*(?:Some\s*\(\s*)?)("[^"]*"|'[^']*'|[^"'\s&,;}{<>()]+)"#,
     )
     .expect("valid key-value secret regex")
 });
@@ -135,8 +138,20 @@ static KEY_VALUE_SECRET_RE: LazyLock<Regex> = LazyLock::new(|| {
 static URL_CREDS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(://[^/\s:@]+:)([^/\s@]+)(@)").expect("valid url creds regex"));
 
+fn strip_quotes(value: &str) -> &str {
+    if value.len() >= 2
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\'')))
+    {
+        &value[1..value.len() - 1]
+    } else {
+        value
+    }
+}
+
 fn is_placeholder(value: &str) -> bool {
-    value.starts_with('$') || value.starts_with('<') || value.contains('{')
+    let inner = strip_quotes(value).trim();
+    inner.is_empty() || inner.starts_with('$') || inner.starts_with('<') || inner.contains('{')
 }
 
 fn is_service_key_word(word: &str) -> bool {
@@ -185,7 +200,11 @@ pub fn redact_secrets(text: &str) -> Cow<'_, str> {
     }
 
     let step1 = BEARER_RE.replace_all(text, |caps: &regex::Captures<'_>| {
-        let scheme = caps.get(1).map_or("Bearer", |m| m.as_str());
+        let scheme = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .or_else(|| caps.get(3))
+            .map_or("Bearer", |m| m.as_str());
         format!("{scheme} {REDACTED}")
     });
 
@@ -209,6 +228,10 @@ pub fn redact_secrets(text: &str) -> Cow<'_, str> {
         if is_placeholder(val) {
             caps.get(0)
                 .map_or_else(String::new, |m| m.as_str().to_owned())
+        } else if val.starts_with('"') && val.ends_with('"') {
+            format!("{prefix}\"{REDACTED}\"")
+        } else if val.starts_with('\'') && val.ends_with('\'') {
+            format!("{prefix}'{REDACTED}'")
         } else {
             format!("{prefix}{REDACTED}")
         }

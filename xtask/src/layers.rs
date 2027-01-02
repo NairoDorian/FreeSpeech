@@ -107,6 +107,17 @@ pub fn workspace_packages(metadata: &Value) -> Result<Vec<Package>> {
     Ok(out)
 }
 
+fn is_headless_forbidden_dep(dep: &str) -> bool {
+    HEADLESS_FORBIDDEN.contains(&dep)
+        || dep == "gpui"
+        || dep.starts_with("gpui-")
+        || dep.starts_with("gpui_")
+}
+
+fn is_engine_isolated_dep(dep: &str) -> bool {
+    dep == "transcribe-cpp" || dep.starts_with("transcribe-cpp-")
+}
+
 /// Check downward-only layer edges, unplaced crates, `APP_ONLY`, `HEADLESS_FORBIDDEN`,
 /// `ENGINE_ISOLATED`, and dependency cycles.
 pub fn check_packages(packages: &[Package]) -> Vec<String> {
@@ -124,17 +135,15 @@ pub fn check_packages(packages: &[Package]) -> Vec<String> {
         };
 
         for dep in &pkg.deps {
-            if HEADLESS_CRATES.contains(&pkg.name.as_str())
-                && HEADLESS_FORBIDDEN.contains(&dep.as_str())
-            {
+            if HEADLESS_CRATES.contains(&pkg.name.as_str()) && is_headless_forbidden_dep(dep) {
                 problems.push(format!(
                     "`{}` is headless and must not depend on `{dep}`",
                     pkg.name
                 ));
             }
-            if dep == "transcribe-cpp" && !ENGINE_ISOLATED.contains(&pkg.name.as_str()) {
+            if is_engine_isolated_dep(dep) && !ENGINE_ISOLATED.contains(&pkg.name.as_str()) {
                 problems.push(format!(
-                    "`{}` depends on `transcribe-cpp`, which is isolated to: {}",
+                    "`{}` depends on `{dep}`, which is isolated to: {}",
                     pkg.name,
                     ENGINE_ISOLATED.join(", ")
                 ));

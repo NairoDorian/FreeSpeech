@@ -201,7 +201,9 @@ impl FailureLedger {
         } else {
             rung
         };
-        let reason = sanitize_single_line(&reason.to_string(), MAX_RUNG_NOTE_CHARS);
+        let raw_reason = reason.to_string();
+        let redacted_reason = crate::secret::redact_secrets(&raw_reason);
+        let reason = sanitize_single_line(&redacted_reason, MAX_RUNG_NOTE_CHARS);
         let reason = if reason.is_empty() {
             "failed".to_owned()
         } else {
