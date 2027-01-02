@@ -2468,6 +2468,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "freespeech-cli"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "fs-app",
+ "fs-audio",
+ "fs-build-info",
+ "fs-core",
+ "fs-engine",
+ "fs-platform",
+ "fs-settings",
+ "fs-store",
+ "log",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "freespeech-spike"
 version = "0.0.0"
 dependencies = [

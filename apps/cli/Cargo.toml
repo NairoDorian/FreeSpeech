@@ -1,0 +1,33 @@
+[package]
+name = "freespeech-cli"
+description = "Headless command-line front end: devices, models, transcription, dictation daemon, engine worker, MCP bridge, benchmarks and Recall export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "freespeech-cli"
+path = "src/main.rs"
+
+[dependencies]
+fs-core.workspace = true
+fs-settings.workspace = true
+fs-store.workspace = true
+fs-audio.workspace = true
+fs-engine.workspace = true
+fs-app.workspace = true
+fs-platform.workspace = true
+fs-build-info.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+# `signal` only: Ctrl+C / SIGTERM for the daemon's clean shutdown without `unsafe`.
+tokio = { workspace = true, features = ["signal"] }
+
+[lints]
+workspace = true

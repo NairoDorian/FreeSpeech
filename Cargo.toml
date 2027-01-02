@@ -15,6 +15,7 @@ members = [
     "crates/fs-update",
     "crates/fs-platform",
     "crates/fs-ui",
+    "apps/cli",
     "apps/freespeech-spike",
     "xtask",
 ]
