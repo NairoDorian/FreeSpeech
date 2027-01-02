@@ -1,0 +1,90 @@
+name: GPUI Workspace CI
+
+# Lean pure-Rust verification for the GPUI workspace (`Cargo.toml` root).
+# Runs alongside the v0.11.x Tauri workflows during Phases 0–5 without touching
+# `upstream-watch.yml` or `gpu-backends.yml`.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "crates/**"
+      - "apps/**"
+      - "xtask/**"
+      - "packaging/**"
+      - ".github/workflows/gpui-ci.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/**"
+      - "crates/**"
+      - "apps/**"
+      - "xtask/**"
+      - "packaging/**"
+      - ".github/workflows/gpui-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: gpui-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  TRANSCRIBE_MODEL_SET: full
+  TRANSCRIBE_CMAKE_ARGS: "-DTRANSCRIBE_CUDA=OFF"
+
+jobs:
+  layers-and-headless:
+    name: Layers, Format & Headless Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux audio/UI system headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libdbus-1-dev libxkbcommon-dev libwayland-dev cmake ninja-build
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Enforce 7-layer workspace DAG
+        run: cargo xtask layers
+      - name: Test xtask & pure-Rust headless crates (0 GPUI, 0 C++)
+        run: |
+          cargo test --locked \
+            -p xtask \
+            -p fs-core \
+            -p fs-settings \
+            -p fs-store \
+            -p fs-audio \
+            -p fs-build-info \
+            -p fs-update \
+            -p fs-app
+      - name: Clippy on headless crates
+        run: |
+          cargo clippy --locked --all-targets \
+            -p xtask \
+            -p fs-core \
+            -p fs-settings \
+            -p fs-store \
+            -p fs-audio \
+            -p fs-build-info \
+            -p fs-update \
+            -p fs-app \
+            -- -D warnings
+      - name: Build & smoke-test headless freespeech-cli
+        run: |
+          cargo test --locked -p freespeech-cli
+          cargo run --locked -p freespeech-cli -- --version

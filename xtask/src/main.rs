@@ -6,6 +6,7 @@ mod brief;
 mod build;
 mod gate;
 mod layers;
+mod package;
 mod prune;
 mod upstream;
 
@@ -38,6 +39,10 @@ enum Command {
     Brief(BriefArgs),
     /// Remove stale artifacts from `target/`.
     Prune(PruneArgs),
+    /// Stage Windows NSIS & portable payloads (`packaging/windows/installer.nsi`).
+    Package(package::PackageArgs),
+    /// Build 18-key `latest.json` updater manifest and `SHA256SUMS.txt`.
+    Release(package::ReleaseArgs),
 }
 
 #[derive(Args)]
@@ -152,6 +157,8 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Brief(args) => brief::run(args.quick),
         Command::Prune(args) => prune::run(args.dry_run),
+        Command::Package(args) => package::run_package(&args),
+        Command::Release(args) => package::run_release(&args),
     }
 }
 
