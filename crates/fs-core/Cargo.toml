@@ -1,0 +1,24 @@
+[package]
+name = "fs-core"
+description = "Layer 0 base crate: identity, structured errors, failure ledger, secret redaction, flight recorder, text post-filters, and core traits/DTOs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+ferrous-opencc = "0.4.0"
+natural = "0.5.0"
+regex = "1.13.2"
+strsim = "0.11.1"
+
+[lints]
+workspace = true
