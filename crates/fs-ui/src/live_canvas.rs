@@ -1,0 +1,627 @@
+//! Live Canvas: the dictation in large type over a full-bleed analyser.
+//!
+//! Words arrive one at a time and settle from the accent into the text colour. When the model
+//! rewrites words that are already on screen, only the characters that changed light up again; the
+//! rest stay where they are.
+//!
+//! **Cost.** One frame callback while the view is active. It repaints for a new scope `seq`, a new
+//! word or a fade that moved on by one of its [`FADE_STEPS`]; the text is laid out again only for
+//! the last two.
+
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use fs_settings::OverlayScopeSettings;
+use gpui_kit::{
+    AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Rgba, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
+};
+
+use crate::overlay_scope::{OverlayScopeConfig, ScopeMode, ScopeReader, overlay_scope, poll_scope};
+use crate::stream_reveal::{
+    CanvasTranscript, canvas_correction, char_index_ranges, floor_boundary, step_canvas_word,
+};
+use crate::theme::{ThemeTokens, Typefaces, mix, space, text_size};
+use crate::transcript_text::{
+    TranscriptContent, TranscriptLayout, TranscriptStyle, transcript_canvas,
+};
+use crate::value_ladder::{LadderSpec, ValueLadder, tidy};
+use crate::widgets::{ViewAction, chip, chip_strip, text_button};
+
+/// Time between two words while the text is caught up.
+const WORD_INTERVAL: Duration = Duration::from_millis(45);
+/// Hidden text, in bytes, for which one more word is shown per interval.
+const BACKLOG_PER_WORD: usize = 80;
+/// Most intervals made up for at once after a stall.
+const MAX_INTERVALS_PER_FRAME: u32 = 4;
+/// How long a new word takes to settle.
+const FADE: Duration = Duration::from_millis(260);
+/// Colours a word passes through while it settles.
+pub const FADE_STEPS: u32 = 8;
+const MIN_FONT_SIZE: f32 = 14.0;
+const MAX_FONT_SIZE: f32 = 96.0;
+const DEFAULT_OPACITY: f32 = 0.35;
+
+/// A stretch of text on its way to the text colour.
+#[derive(Clone, Debug, PartialEq)]
+struct Fade {
+    range: Range<usize>,
+    since: Instant,
+    /// Steps done, as last painted.
+    step: u32,
+}
+
+impl Fade {
+    fn step_at(&self, now: Instant) -> u32 {
+        let passed = now.saturating_duration_since(self.since).as_millis() as u64;
+        let step = passed * u64::from(FADE_STEPS) / FADE.as_millis() as u64;
+        step.min(u64::from(FADE_STEPS)) as u32
+    }
+}
+
+/// The Live Canvas page.
+pub struct LiveCanvasView {
+    reader: ScopeReader,
+    tokens: ThemeTokens,
+    faces: Typefaces,
+    scope_settings: OverlayScopeSettings,
+    mode: ScopeMode,
+    opacity: f32,
+    font_size: f32,
+    font_ladder: Entity<ValueLadder>,
+    opacity_ladder: Entity<ValueLadder>,
+
+    is_active: bool,
+    is_poll_armed: bool,
+    last_seq: u64,
+    repaints: u64,
+
+    transcript: CanvasTranscript,
+    /// Bytes of the running chunk's stream, and how many of them Clear has hidden.
+    stream_bytes: usize,
+    cleared_bytes: usize,
+    target: String,
+    shown: String,
+    last_word: Option<Instant>,
+    fades: Vec<Fade>,
+    content: Rc<TranscriptContent>,
+    layout: Rc<RefCell<TranscriptLayout>>,
+}
+
+impl LiveCanvasView {
+    /// An inactive canvas; [`Self::set_active`] starts it.
+    pub fn new(
+        reader: ScopeReader,
+        scope_settings: OverlayScopeSettings,
+        tokens: ThemeTokens,
+        faces: Typefaces,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let view = cx.entity().downgrade();
+        let sized = view.clone();
+        let font_ladder = cx.new(|cx| {
+            ValueLadder::new(
+                LadderSpec {
+                    id: "canvas-size",
+                    label: "Size".into(),
+                    min: tidy(MIN_FONT_SIZE),
+                    max: tidy(MAX_FONT_SIZE),
+                    step: 2.0,
+                    decimals: 0,
+                    unit: " px",
+                    is_whole: true,
+                    presets: vec![24.0, 34.0, 56.0],
+                },
+                tidy(text_size::DISPLAY),
+                tokens,
+                Rc::new(move |value, _, cx| {
+                    let _ = sized.update(cx, |this, cx| this.change_font_size(value as f32, cx));
+                }),
+                cx,
+            )
+        });
+        let opacity_ladder = cx.new(|cx| {
+            ValueLadder::new(
+                LadderSpec {
+                    id: "canvas-opacity",
+                    label: "Scope".into(),
+                    min: 0.0,
+                    max: 100.0,
+                    step: 5.0,
+                    decimals: 0,
+                    unit: " %",
+                    is_whole: true,
+                    presets: vec![0.0, 35.0, 100.0],
+                },
+                f64::from(DEFAULT_OPACITY * 100.0),
+                tokens,
+                Rc::new(move |value, _, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.change_opacity(value as f32 / 100.0, cx);
+                    });
+                }),
+                cx,
+            )
+        });
+        Self {
+            reader,
+            tokens,
+            faces,
+            scope_settings,
+            mode: ScopeMode::default(),
+            opacity: DEFAULT_OPACITY,
+            font_size: text_size::DISPLAY,
+            font_ladder,
+            opacity_ladder,
+            is_active: false,
+            is_poll_armed: false,
+            last_seq: 0,
+            repaints: 0,
+            transcript: CanvasTranscript::default(),
+            stream_bytes: 0,
+            cleared_bytes: 0,
+            target: String::new(),
+            shown: String::new(),
+            last_word: None,
+            fades: Vec::new(),
+            content: Rc::new(TranscriptContent::new(String::new(), tokens.text)),
+            layout: Rc::default(),
+        }
+    }
+
+    /* ───────── Host interface ───────── */
+
+    /// Starts or stops polling. A canvas that is not on screen must be inactive.
+    pub fn set_active(&mut self, is_active: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_active = is_active;
+        if is_active {
+            self.arm_poll(window, cx);
+        } else {
+            // Nothing will reveal the rest any more, so it does not stop half way.
+            self.show_everything();
+        }
+        cx.notify();
+    }
+
+    /// A new session: everything of the last one goes.
+    pub fn begin_session(&mut self, cx: &mut Context<Self>) {
+        self.stream_bytes = 0;
+        self.cleared_bytes = 0;
+        self.transcript.clear();
+        self.empty(cx);
+    }
+
+    /// Takes the running chunk's stream: what the model will not rewrite, and its volatile tail.
+    pub fn set_stream(&mut self, committed: &str, tentative: &str, cx: &mut Context<Self>) {
+        self.stream_bytes = committed.len() + tentative.len();
+        let (committed, tentative) = skip_bytes(committed, tentative, self.cleared_bytes);
+        let target = self.transcript.stream(committed, tentative);
+        self.retarget(target, Instant::now(), cx);
+    }
+
+    /// Takes the running chunk's final text; the next stream continues after it.
+    pub fn finish_chunk(&mut self, text: &str, cx: &mut Context<Self>) {
+        let target = self.transcript.finish(text, self.cleared_bytes);
+        self.stream_bytes = 0;
+        self.cleared_bytes = 0;
+        self.retarget(target, Instant::now(), cx);
+    }
+
+    /// Hides everything said so far. What is said next appears on an empty canvas, even within
+    /// the running chunk.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.cleared_bytes = self.stream_bytes;
+        self.transcript.clear();
+        self.empty(cx);
+    }
+
+    /// Puts the whole transcript, hidden words included, on the clipboard.
+    pub fn copy(&self, cx: &mut Context<Self>) {
+        if !self.target.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.target.clone()));
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: ScopeMode, cx: &mut Context<Self>) {
+        if self.mode != mode {
+            self.mode = mode;
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn mode(&self) -> ScopeMode {
+        self.mode
+    }
+
+    /// Sets the type size in logical pixels, its control included.
+    pub fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        self.change_font_size(size, cx);
+        let size = tidy(self.font_size);
+        self.font_ladder
+            .update(cx, |ladder, cx| ladder.set_value(size, cx));
+    }
+
+    #[must_use]
+    pub fn font_size(&self) -> f32 {
+        self.font_size
+    }
+
+    /// Sets the analyser's strength (`0.0..=1.0`), its control included.
+    pub fn set_scope_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
+        self.change_opacity(opacity, cx);
+        let percent = tidy(self.opacity * 100.0);
+        self.opacity_ladder
+            .update(cx, |ladder, cx| ladder.set_value(percent, cx));
+    }
+
+    #[must_use]
+    pub fn scope_opacity(&self) -> f32 {
+        self.opacity
+    }
+
+    pub fn set_theme(&mut self, tokens: ThemeTokens, faces: Typefaces, cx: &mut Context<Self>) {
+        self.tokens = tokens;
+        self.faces = faces;
+        for ladder in [&self.font_ladder, &self.opacity_ladder] {
+            ladder.update(cx, |ladder, cx| ladder.set_tokens(tokens, cx));
+        }
+        self.layout = Rc::default();
+        self.rebuild_content();
+        cx.notify();
+    }
+
+    /// The words on screen.
+    #[must_use]
+    pub fn shown_text(&self) -> &str {
+        &self.shown
+    }
+
+    /// Everything said, words still to appear included.
+    #[must_use]
+    pub fn full_text(&self) -> &str {
+        &self.target
+    }
+
+    /// Repaints the poll has asked for since the view was made.
+    #[must_use]
+    pub fn repaints(&self) -> u64 {
+        self.repaints
+    }
+
+    /* ───────── Changes ───────── */
+
+    // The two below answer a ladder from within its own update, so they must not touch it.
+
+    fn change_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        let size = if size.is_finite() {
+            size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE)
+        } else {
+            text_size::DISPLAY
+        };
+        if size != self.font_size {
+            self.font_size = size;
+            cx.notify();
+        }
+    }
+
+    fn change_opacity(&mut self, opacity: f32, cx: &mut Context<Self>) {
+        let opacity = if opacity.is_finite() {
+            opacity.clamp(0.0, 1.0)
+        } else {
+            DEFAULT_OPACITY
+        };
+        if opacity != self.opacity {
+            self.opacity = opacity;
+            cx.notify();
+        }
+    }
+
+    fn empty(&mut self, cx: &mut Context<Self>) {
+        self.target.clear();
+        self.show_everything();
+        cx.notify();
+    }
+
+    fn retarget(&mut self, target: String, now: Instant, cx: &mut Context<Self>) {
+        if target == self.target {
+            return;
+        }
+        self.target = target;
+        if !self.is_active {
+            self.show_everything();
+            cx.notify();
+        } else if self.correct(now) {
+            cx.notify();
+        }
+    }
+
+    /// Applies a rewrite of words already on screen. Returns whether there was one.
+    fn correct(&mut self, now: Instant) -> bool {
+        let Some(fix) = canvas_correction(&self.shown, &self.target) else {
+            return false;
+        };
+        self.shown = fix.corrected;
+        // The old fades' places may have moved.
+        self.fades.clear();
+        for range in char_index_ranges(&self.shown, &fix.new_changed) {
+            self.fades.push(Fade {
+                range,
+                since: now,
+                step: 0,
+            });
+        }
+        self.rebuild_content();
+        true
+    }
+
+    fn show_everything(&mut self) {
+        self.shown.clone_from(&self.target);
+        self.last_word = None;
+        self.fades.clear();
+        self.rebuild_content();
+    }
+
+    /* ───────── Polling ───────── */
+
+    fn arm_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_poll_armed {
+            self.is_poll_armed = true;
+            cx.on_next_frame(window, Self::poll_frame);
+        }
+    }
+
+    fn poll_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.is_poll_armed = false;
+        if self.is_active {
+            self.poll_once(cx);
+            self.arm_poll(window, cx);
+        }
+    }
+
+    /// Looks for anything new and repaints only then. Returns whether it did.
+    pub fn poll_once(&mut self, cx: &mut Context<Self>) -> bool {
+        self.poll_at(Instant::now(), cx)
+    }
+
+    pub(crate) fn poll_at(&mut self, now: Instant, cx: &mut Context<Self>) -> bool {
+        // A scope that cannot be seen is no reason to repaint.
+        let has_frame = poll_scope(&self.reader, &mut self.last_seq) && self.opacity > 0.0;
+        let has_words = self.reveal_due_words(now);
+        let has_faded = self.step_fades(now);
+        if has_words || has_faded {
+            self.rebuild_content();
+        }
+        let has_news = has_frame || has_words || has_faded;
+        if has_news {
+            self.repaints += 1;
+            cx.notify();
+        }
+        has_news
+    }
+
+    fn reveal_due_words(&mut self, now: Instant) -> bool {
+        if self.shown.len() >= self.target.len() {
+            self.last_word = None;
+            return false;
+        }
+        let due = match self.last_word {
+            // The first word after a pause does not wait.
+            None => {
+                self.last_word = Some(now);
+                1
+            }
+            Some(last) => {
+                let passed = now.saturating_duration_since(last).as_millis();
+                let due = (passed / WORD_INTERVAL.as_millis()) as u32;
+                self.last_word = Some(last + WORD_INTERVAL * due);
+                due.min(MAX_INTERVALS_PER_FRAME)
+            }
+        };
+        let backlog = self.target.len() - self.shown.len();
+        let words = due as usize * (1 + backlog / BACKLOG_PER_WORD);
+        let mut has_changed = false;
+        for _ in 0..words {
+            let Some(word) = step_canvas_word(&self.shown, &self.target) else {
+                break;
+            };
+            let start = self.shown.len();
+            self.shown.push_str(word);
+            self.fades.push(Fade {
+                range: start..self.shown.len(),
+                since: now,
+                step: 0,
+            });
+            has_changed = true;
+        }
+        has_changed
+    }
+
+    fn step_fades(&mut self, now: Instant) -> bool {
+        let mut has_changed = false;
+        self.fades.retain_mut(|fade| {
+            let step = fade.step_at(now);
+            has_changed |= step != fade.step;
+            fade.step = step;
+            step < FADE_STEPS
+        });
+        has_changed
+    }
+
+    /// Makes the painted content from the words and their fades.
+    fn rebuild_content(&mut self) {
+        let mut content = TranscriptContent::new(self.shown.clone(), self.tokens.text);
+        content.spans = self
+            .fades
+            .iter()
+            .map(|fade| (fade.range.clone(), fade_color(fade.step, &self.tokens)))
+            .collect();
+        self.content = Rc::new(content);
+    }
+
+    /* ───────── Parts ───────── */
+
+    fn scope_config(&self) -> OverlayScopeConfig {
+        OverlayScopeConfig {
+            opacity: self.opacity,
+            ..OverlayScopeConfig::single(self.mode, &self.scope_settings)
+        }
+    }
+
+    fn controls(&self, cx: &mut Context<Self>) -> Div {
+        let tokens = self.tokens;
+        let modes = ScopeMode::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(index, mode)| {
+                chip(
+                    ("canvas-mode", index),
+                    format!("canvas-mode-{index}"),
+                    mode.label(),
+                    mode == self.mode,
+                    &tokens,
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_mode(mode, cx);
+                }))
+            })
+            .collect();
+        let view = cx.entity().downgrade();
+        let cleared = view.clone();
+        let copy: ViewAction = Rc::new(move |_, cx| {
+            let _ = view.update(cx, |this, cx| this.copy(cx));
+        });
+        let clear: ViewAction = Rc::new(move |_, cx| {
+            let _ = cleared.update(cx, |this, cx| this.clear(cx));
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .flex_none()
+            .items_center()
+            .gap(px(space::L))
+            .p(px(space::L))
+            .bg(tokens.ground.alpha(0.82))
+            .border_t_1()
+            .border_color(tokens.hairline)
+            .child(chip_strip("Mode", &tokens, modes))
+            .child(self.font_ladder.clone())
+            .child(self.opacity_ladder.clone())
+            .child(div().flex_1())
+            .child(text_button(
+                "canvas-copy",
+                "Copy",
+                tokens.accent,
+                1.0,
+                &tokens,
+                Some(copy),
+            ))
+            .child(text_button(
+                "canvas-clear",
+                "Clear",
+                tokens.danger,
+                1.0,
+                &tokens,
+                Some(clear),
+            ))
+    }
+}
+
+impl Render for LiveCanvasView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = self.tokens;
+        let style = TranscriptStyle {
+            size: self.font_size,
+            leading: self.font_size * 1.35,
+            doubt: tokens.warning,
+            is_centred: true,
+        };
+        let scope = overlay_scope(Rc::clone(&self.reader), self.scope_config(), tokens)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full();
+        let words =
+            transcript_canvas(Rc::clone(&self.content), Rc::clone(&self.layout), style).size_full();
+        div()
+            .debug_selector(|| "live-canvas".to_owned())
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(tokens.ground)
+            .text_color(tokens.text)
+            .font_family(self.faces.ui.clone())
+            .child(scope)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .px(px(space::XL * 2.0))
+                    .py(px(space::XL))
+                    .font_family(self.faces.transcript.clone())
+                    .child(words),
+            )
+            .child(self.controls(cx))
+    }
+}
+
+/// The colour of a word `step` steps into its fade: a faint accent first, the text colour last.
+fn fade_color(step: u32, tokens: &ThemeTokens) -> Rgba {
+    let t = step as f32 / FADE_STEPS as f32;
+    mix(tokens.accent, tokens.text, t).alpha(0.3 + 0.7 * t)
+}
+
+/// A stream cut in two, without its first `skip` bytes.
+fn skip_bytes<'a>(committed: &'a str, tentative: &'a str, skip: usize) -> (&'a str, &'a str) {
+    let from_committed = floor_boundary(committed, skip);
+    let rest = skip.saturating_sub(committed.len());
+    (
+        &committed[from_committed..],
+        &tentative[floor_boundary(tentative, rest)..],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cleared_prefix_is_skipped_across_the_seam() {
+        assert_eq!(skip_bytes("one ", "two", 0), ("one ", "two"));
+        assert_eq!(skip_bytes("one ", "two", 4), ("", "two"));
+        assert_eq!(skip_bytes("one ", "two", 6), ("", "o"));
+        assert_eq!(skip_bytes("one ", "two", 99), ("", ""));
+        assert_eq!(skip_bytes("天气", "", 4), ("气", ""));
+    }
+
+    #[test]
+    fn a_fade_ends_on_the_text_colour() {
+        let tokens = ThemeTokens::default();
+        assert!(fade_color(0, &tokens).a < 0.5);
+        let last = fade_color(FADE_STEPS, &tokens);
+        assert!((last.r - tokens.text.r).abs() < 1e-5);
+        assert!((last.a - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_fade_moves_in_whole_steps() {
+        let start = Instant::now();
+        let fade = Fade {
+            range: 0..1,
+            since: start,
+            step: 0,
+        };
+        assert_eq!(fade.step_at(start), 0);
+        assert_eq!(fade.step_at(start + FADE / 2), FADE_STEPS / 2);
+        assert_eq!(fade.step_at(start + FADE * 5), FADE_STEPS);
+    }
+}

@@ -2636,6 +2636,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs-ui"
+version = "0.0.0"
+dependencies = [
+ "fs-audio",
+ "fs-core",
+ "fs-platform",
+ "fs-settings",
+ "gpui-kit",
+ "log",
+]
+
+[[package]]
 name = "fs-update"
 version = "0.0.0"
 dependencies = [

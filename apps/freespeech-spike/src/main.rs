@@ -45,6 +45,7 @@ const TOGGLE_HOTKEY: &str = "Ctrl+Alt+Space";
 const SELF_TEST_WARM_CYCLES: usize = 20;
 
 fn main() -> ExitCode {
+    let _ = fs_platform::cpu_qos::prefer_p_cores_for_current_process();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
 
     // Fast CLI path before any GPUI, D3D11, or window-server initialization.

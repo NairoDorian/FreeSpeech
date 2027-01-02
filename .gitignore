@@ -64,7 +64,7 @@ Thumbs.db
 
 /target/
 src-tauri/transcribe-libs/
-recording_*
+recording_*.wav
 
 # TypeScript build info (tsc -b project references)
 *.tsbuildinfo
