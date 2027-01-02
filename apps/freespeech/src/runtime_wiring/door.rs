@@ -2,13 +2,12 @@
 //! request before it arrives here, on a thread of its own that may block.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fs_app::door::{DEFAULT_DICTATION_MS, DoorBackend, DoorGrants, DoorVerb};
-use fs_app::session::files::{AudioDecoder as _, WavDecoder, segment_boundaries};
-use fs_app::session::pipeline::{Services, transcribe_all};
+use fs_app::session::files::{AudioDecoder as _, WavDecoder};
+use fs_app::session::pipeline::Services;
 use fs_core::FsError;
 use fs_settings::Settings;
 use fs_store::{DiskStatus, HistoryStore, StatisticsRange};
@@ -18,7 +17,8 @@ use serde_json::{Value, json};
 use super::audio::ScopeTap;
 use super::desktop::SettingsCell;
 use super::engines::model_file;
-use super::{RuntimeCommand, UiEvent, UiSink, cancelled};
+use super::voice::Voice;
+use super::{RuntimeCommand, UiEvent, UiSink, transcribe_samples};
 
 /// A one-shot dictation ends after this much silence, once something was said.
 const END_OF_SPEECH: Duration = Duration::from_millis(1500);
@@ -42,6 +42,11 @@ pub struct AppDoor {
     models: PathBuf,
     /// The text of a recording started with `DictateStart`.
     session: Mutex<Option<Text>>,
+    voice: Option<Arc<Voice>>,
+}
+
+fn unsupported() -> FsError {
+    FsError::new("door.unsupported", "This version cannot do that yet")
 }
 
 fn closing() -> FsError {
@@ -73,7 +78,18 @@ impl AppDoor {
             services,
             models,
             session: Mutex::new(None),
+            voice: None,
         }
+    }
+
+    /// Lets agents speak through the app's voice.
+    pub fn with_voice(mut self, voice: Option<Arc<Voice>>) -> Self {
+        self.voice = voice;
+        self
+    }
+
+    fn voice(&self) -> Result<&Arc<Voice>, FsError> {
+        self.voice.as_ref().ok_or_else(unsupported)
     }
 
     fn send(&self, command: RuntimeCommand) -> Result<(), FsError> {
@@ -171,30 +187,7 @@ impl AppDoor {
         if let Some(language) = language {
             settings.recognition.selected_language = language.to_owned();
         }
-        let rate = fs_audio::WHISPER_SAMPLE_RATE as usize;
-        let minutes = settings.file_transcription.max_segment_minutes.max(1) as usize;
-        let mut text = String::new();
-        // Cuts at the quietest tenth of a second in the last 20 before a limit.
-        for (start, end) in segment_boundaries(&samples, minutes * 60 * rate, 20 * rate, rate / 10)
-        {
-            if lease.cancel.load(Ordering::Acquire) {
-                return Err(cancelled());
-            }
-            let heard = transcribe_all(
-                &settings,
-                &lease.engines,
-                false,
-                &samples[start..end],
-                settings.text.remove_fillers,
-                &lease.services.ledger,
-            )?;
-            let heard = heard.primary();
-            if !heard.is_empty() && !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(heard);
-        }
-        Ok(json!({ "text": text }))
+        Ok(json!({ "text": transcribe_samples(&lease, &settings, &samples)? }))
     }
 }
 
@@ -260,9 +253,27 @@ impl DoorBackend for AppDoor {
                 Ok(json!({ "cancelled": true }))
             }
             DoorVerb::Ping => Ok(json!({})),
-            DoorVerb::ModelSelect { .. } | DoorVerb::Speak { .. } | DoorVerb::StopSpeaking => Err(
-                FsError::new("door.unsupported", "This version cannot do that yet"),
-            ),
+            DoorVerb::Speak { text, voice } => {
+                let speaker = self.voice()?;
+                let ui = Arc::clone(&self.ui);
+                // First: a short utterance can be over before `speak` returns.
+                (self.ui)(UiEvent::Speaking(true));
+                // Answers once the audio is ready and playing.
+                let spoken = speaker.speak(text, voice.as_deref(), move || {
+                    ui(UiEvent::Speaking(false));
+                });
+                if spoken.is_err() {
+                    (self.ui)(UiEvent::Speaking(false));
+                }
+                spoken?;
+                Ok(json!({ "speaking": true }))
+            }
+            DoorVerb::StopSpeaking => {
+                self.voice()?.stop();
+                (self.ui)(UiEvent::Speaking(false));
+                Ok(json!({ "speaking": false }))
+            }
+            DoorVerb::ModelSelect { .. } => Err(unsupported()),
         }
     }
 }

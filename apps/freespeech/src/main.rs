@@ -2,6 +2,7 @@
 //!
 //! - [`cli`]: the command line, and what it forwards to a running instance
 //! - [`runtime_wiring`]: microphone, models, hotkeys, history, door
+//! - [`models`]: the speech models on disk
 //! - [`app`]: the shell that owns the windows and the tray icon
 //! - [`lifecycle`]: which windows exist (headless, warm, active)
 //! - [`overlay_window`], [`main_window`]: the two windows
@@ -16,6 +17,7 @@ mod cli;
 mod lifecycle;
 mod logging;
 mod main_window;
+mod models;
 mod overlay_window;
 mod probe;
 mod runtime_wiring;
@@ -35,7 +37,7 @@ use clap::Parser as _;
 use fs_core::FailureLedger;
 use fs_platform::paths::AppPaths;
 use fs_platform::single_instance::{Launch, PrimaryInstance, acquire_or_forward};
-use fs_ui::apply_theme;
+use fs_ui::apply_theme_with_appearance;
 use gpui_kit::{App, QuitMode};
 
 use crate::app::{Failure, FailureSlot, Start};
@@ -85,6 +87,27 @@ fn main() -> ExitCode {
             drop(instance);
             restart_without_direct_composition(&why, &args, cli.smoke_test)
         }
+        Err(Failure::Update(update)) => {
+            // The new version must not find this one still holding its place.
+            drop(instance);
+            match update.install() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(why) => {
+                    log::error!("The update was not installed: {why}");
+                    start_again();
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    }
+}
+
+/// The user asked for a new version, not for no app at all.
+fn start_again() {
+    let started =
+        std::env::current_exe().and_then(|exe| std::process::Command::new(exe).spawn().map(drop));
+    if let Err(e) = started {
+        log::error!("Could not start again: {e}");
     }
 }
 
@@ -128,7 +151,8 @@ fn run_app(
 
 fn run_smoke_test(cpu: CpuProbe, started: Instant) -> Result<(), Failure> {
     run_gpui(move |cx, failure| {
-        let tokens = apply_theme(&fs_settings::Settings::default(), cx);
+        let dark = main_window::is_dark(cx.window_appearance());
+        let tokens = apply_theme_with_appearance(&fs_settings::Settings::default(), dark, cx);
         cx.spawn(async move |cx| {
             let ended = match smoke::run(cx, tokens, cpu, started).await {
                 Ok(true) => None,
@@ -155,9 +179,12 @@ fn run_gpui(launch: impl FnOnce(&mut App, FailureSlot) + 'static) -> Result<(), 
     let slot = Rc::clone(&failure);
     let ran = catch_unwind(AssertUnwindSafe(move || {
         gpui_kit::application()
+            // The kit's SVG icons; without them every icon draws as nothing.
+            .with_assets(gpui_kit::assets::Assets)
             .with_quit_mode(QuitMode::Explicit)
             .run(move |cx| {
                 gpui_kit::init(cx);
+                fs_ui::register_fonts(cx);
                 launch(cx, slot);
             });
     }));

@@ -6,15 +6,16 @@
 //! while nothing is on screen.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, TryLockError, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use fs_audio::{
-    Aggregation, AnalysisSink, AudioRecorder, Ballistics, DEFAULT_SPEECH_PAUSE_HOLD_MS,
-    DbReference, FftFrame, Interpolation, KaiserBeta, Level, MultiFft, Normalization, OutputBins,
-    Scale, ScopeConfig, ScopeEngine, ScopeFrame, ShelfEqParams, SpectrumConfig, SpectrumStyle,
-    TripleBuffer, TripleBufferReader, TripleBufferWriter, VadPolicy, Weighting, WindowKind,
+    Aggregation, AnalysisSink, AudioRecorder, Ballistics, ChunkTap, DEFAULT_SPEECH_PAUSE_HOLD_MS,
+    DbReference, FftFrame, Interpolation, KaiserBeta, Level, LiveMeterAtomics, LiveMeterSnapshot,
+    MultiFft, Normalization, OutputBins, Scale, ScopeConfig, ScopeEngine, ScopeFrame,
+    ShelfEqParams, SpectrumConfig, SpectrumStyle, TripleBuffer, TripleBufferReader,
+    TripleBufferWriter, VAD_STREAMING_HANGOVER_MS, VadControls, VadPolicy, Weighting, WindowKind,
 };
 use fs_core::{FailureLedger, FrameDenoiser, FrameVad, FsError, VadDecision};
 use fs_engine::{DenoiseParams, EarshotVadGate, RnnoiseDenoiser};
@@ -55,6 +56,27 @@ pub struct ScopeTap {
     /// Milliseconds since `epoch`; 0 when nothing was said yet.
     last_voiced_ms: AtomicU64,
     buffer: Mutex<TapBuffer>,
+    /// The app itself is speaking, so no microphone listens (half duplex).
+    speaking: Arc<AtomicBool>,
+    /// The dictation's speech while it is being recorded, for the live preview.
+    chunks: Arc<ChunkTap>,
+    /// Never touched by an audio thread.
+    links: Mutex<Vec<RecorderLink>>,
+}
+
+/// The lock-free ends of one recorder.
+struct RecorderLink {
+    owner: TapOwner,
+    meter: Arc<LiveMeterAtomics>,
+    controls: Arc<VadControls>,
+}
+
+/// How long the detector keeps listening around speech.
+fn apply_timing(controls: &VadControls, settings: &Settings) {
+    let hang = u64::from(settings.input.vad_hang_ms);
+    controls.set_prefill_ms(u64::from(settings.input.vad_prefill_ms));
+    // A stream decoder needs its longer tail whatever the setting says.
+    controls.set_hangover_ms(hang, hang.max(VAD_STREAMING_HANGOVER_MS));
 }
 
 fn source_index(source: FftSource) -> u8 {
@@ -80,6 +102,9 @@ impl ScopeTap {
                 samples: Vec::with_capacity(TAP_CAPACITY),
                 rate: 0,
             }),
+            speaking: Arc::new(AtomicBool::new(false)),
+            chunks: Arc::new(ChunkTap::new()),
+            links: Mutex::new(Vec::new()),
         }
     }
 
@@ -88,6 +113,44 @@ impl ScopeTap {
             .store(source_index(settings.live_fft.source), Ordering::Relaxed);
         self.threshold
             .store(settings.input.vad_threshold.to_bits(), Ordering::Relaxed);
+        for link in self.links().iter() {
+            apply_timing(&link.controls, settings);
+        }
+    }
+
+    fn links(&self) -> MutexGuard<'_, Vec<RecorderLink>> {
+        self.links.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Set while the app speaks; every recorder built on this tap pauses then.
+    pub fn speaking(&self) -> &Arc<AtomicBool> {
+        &self.speaking
+    }
+
+    pub fn chunks(&self) -> &Arc<ChunkTap> {
+        &self.chunks
+    }
+
+    /// The level of the microphone that is listened to now.
+    pub fn levels(&self) -> LiveMeterSnapshot {
+        self.links()
+            .iter()
+            .find(|link| self.hears(link.owner))
+            .map(|link| link.meter.snapshot())
+            .unwrap_or_default()
+    }
+
+    /// One recorder per owner; a new one replaces the old.
+    fn link(&self, owner: TapOwner, recorder: &AudioRecorder, settings: &Settings) {
+        let link = RecorderLink {
+            owner,
+            meter: recorder.meter(),
+            controls: recorder.vad_controls(),
+        };
+        apply_timing(&link.controls, settings);
+        let mut links = self.links();
+        links.retain(|link| link.owner != owner);
+        links.push(link);
     }
 
     pub fn set_dictating(&self, dictating: bool) {
@@ -239,7 +302,7 @@ impl FrameDenoiser for Untouched {
     fn reset(&mut self) {}
 }
 
-fn voice_detector(threshold: f32, ledger: &FailureLedger) -> Box<dyn FrameVad> {
+pub fn voice_detector(threshold: f32, ledger: &FailureLedger) -> Box<dyn FrameVad> {
     match EarshotVadGate::new(
         threshold.clamp(0.05, 0.95),
         fs_engine::VAD_OFFLINE_HANGOVER_MS,
@@ -281,7 +344,8 @@ pub fn build_recorder(
     let (vad_tap, vad_ledger) = (Arc::clone(tap), Arc::clone(ledger));
     let denoise_ledger = Arc::clone(ledger);
     let report_tap = Arc::clone(tap);
-    AudioRecorder::new()
+    let speaking = Arc::clone(tap.speaking());
+    let recorder = AudioRecorder::new()
         .with_vad_factory(move || {
             // The factory runs on the capture's consumer thread, which makes it
             // the place to raise that thread.
@@ -300,12 +364,19 @@ pub fn build_recorder(
                 report_tap.report_vad(report.score, report.voiced);
             }
         })
-        .with_pre_roll_enabled(owner == TapOwner::Dictation && input.pre_roll_enabled)
+        .with_vad_pause_check(move || speaking.load(Ordering::Acquire))
+        .with_pre_roll_enabled(owner == TapOwner::Dictation && input.pre_roll_enabled);
+    tap.link(owner, &recorder, settings);
+    match owner {
+        TapOwner::Dictation => recorder.with_chunk_tap(Arc::clone(tap.chunks())),
+        TapOwner::Monitor => recorder,
+    }
 }
 
 /* ───────────────────────── Monitor ───────────────────────── */
 
-/// The microphone kept open for the Live FFT page only. Nothing is stored.
+/// The microphone kept open for the Live FFT page or the microphone test.
+/// Nothing is stored.
 ///
 /// Dropping it ends the thread, which then closes the stream; nobody has to
 /// wait for that.

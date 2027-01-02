@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 
 use fs_audio::{FftFrame, ScopeFrame, TripleBuffer, TripleBufferWriter};
 use fs_settings::Settings;
-use fs_ui::shell::{ShellCommand, ShellSnapshot, VisualsTab, WorkspaceId};
+use fs_ui::shell::{
+    AudioPlaybackState, CliModelOption, DownloadProgress, HotkeyRecordingState, HotkeySlot,
+    LlamaRunState, LocalServerViewState, ShellCommand, ShellSnapshot, VisualsTab, WorkspaceId,
+};
 use fs_ui::{
     OverlayActions, OverlayCard, OverlayOptions, RecordingOverlayView, ThemeTokens, ViewAction,
     share_fft_reader, share_scope_reader,
@@ -215,6 +218,74 @@ fn snapshot_updates_flow_into_main_window_shell(cx: &mut TestAppContext) {
         root.shell().read(cx).snapshot().last_take_text.clone()
     });
     assert_eq!(seen, "hello from desktop");
+}
+
+/// The small updates arrive without a snapshot and leave the rest alone.
+#[gpui_kit::test]
+fn small_updates_reach_the_shell_without_a_snapshot(cx: &mut TestAppContext) {
+    let (view, _commands, _writers, cx) = main_window(cx);
+    let playback = AudioPlaybackState {
+        entry_id: Some(7),
+        is_playing: true,
+        position_ms: 500,
+        duration_ms: 2000,
+        ..AudioPlaybackState::default()
+    };
+    let recording = HotkeyRecordingState {
+        slot: HotkeySlot::LiveMode,
+        live_keys: "ctrl+alt".to_owned(),
+        error: None,
+    };
+    let litert = LocalServerViewState {
+        state: LlamaRunState::Ready,
+        port: 9379,
+        ..LocalServerViewState::default()
+    };
+    let agy = CliModelOption {
+        id: "one".to_owned(),
+        ..CliModelOption::default()
+    };
+    let download = DownloadProgress {
+        fraction: 0.5,
+        bytes_done: 10,
+        bytes_total: Some(20),
+    };
+    view.update(cx, |root, cx| {
+        root.set_levels(0.25, true, 0.5, cx);
+        root.set_download_progress("model".to_owned(), &download, cx);
+        root.set_live_stream("heard".to_owned(), "maybe".to_owned(), cx);
+        root.set_audio_playback(playback.clone(), cx);
+        root.set_hotkey_recording(Some(recording.clone()), cx);
+        root.set_litert_status(litert.clone(), cx);
+        root.set_cli_models(vec![agy.clone()], Vec::new(), cx);
+    });
+    cx.run_until_parked();
+    let shown = view.read_with(cx, |root, cx| root.shell().read(cx).snapshot().clone());
+    assert!(shown.is_speaking);
+    assert_eq!((shown.input_level, shown.peak_level), (0.25, 0.5));
+    assert_eq!(shown.download_details.get("model"), Some(&download));
+    assert_eq!(shown.live.segments, ["heard"]);
+    assert_eq!(shown.live.tentative, "maybe");
+    assert_eq!(shown.playback, playback);
+    assert_eq!(shown.hotkey_recording, Some(recording));
+    assert_eq!(shown.litert, litert);
+    assert_eq!(shown.agy_models, [agy]);
+    assert_eq!(shown.settings, Settings::default());
+}
+
+#[gpui_kit::test]
+fn the_shell_can_be_sent_to_a_page(cx: &mut TestAppContext) {
+    let (view, _commands, _writers, cx) = main_window(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |root, cx| {
+            root.show_workspace(WorkspaceId::System, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        view.read_with(cx, |root, cx| root.active_workspace_id(cx)),
+        "system"
+    );
 }
 
 #[gpui_kit::test]

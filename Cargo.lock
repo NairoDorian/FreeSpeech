@@ -2474,6 +2474,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "clap",
+ "embed-resource",
  "fs-app",
  "fs-audio",
  "fs-build-info",
@@ -2487,6 +2488,7 @@ dependencies = [
  "getrandom 0.4.4",
  "gpui-kit",
  "log",
+ "rfd",
  "serde",
  "serde_json",
 ]
@@ -10518,7 +10520,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]

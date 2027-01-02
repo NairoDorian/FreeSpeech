@@ -1,10 +1,10 @@
 //! Speech models: which ones the settings ask for, and loading them.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use fs_app::session::pipeline::{Engines, ExtraEngine};
-use fs_core::{FailureLedger, FsError, SttEngine};
+use fs_core::{FailureLedger, FsError};
 use fs_engine::backend::{BackendPreference, BackendResolver, ComputeBudgetManager};
 use fs_engine::{TranscribeEngine, TranscribeEngineConfig};
 use fs_settings::{Accelerator, Settings};
@@ -44,6 +44,29 @@ impl EngineSelection {
             spoken_languages: recognition.spoken_languages.clone(),
         }
     }
+
+    /// Whether any model is selected at all.
+    pub fn names_a_model(&self) -> bool {
+        !self.model.is_empty()
+    }
+}
+
+/// The primary recognizer as the engine it is: a live stream needs more than
+/// the pipeline's trait offers. Weak, so unloading still frees the memory.
+#[derive(Default)]
+pub struct StreamSource(Mutex<Weak<TranscribeEngine>>);
+
+impl StreamSource {
+    pub fn get(&self) -> Option<Arc<TranscribeEngine>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .upgrade()
+    }
+
+    fn set(&self, engine: &Arc<TranscribeEngine>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(engine);
+    }
 }
 
 /// Loads models. Slow: run it on a worker thread.
@@ -55,6 +78,7 @@ pub struct EngineLoader {
     budget: ComputeBudgetManager,
     ledger: Arc<FailureLedger>,
     backends: OnceLock<Result<(), String>>,
+    stream: Arc<StreamSource>,
 }
 
 impl EngineLoader {
@@ -66,7 +90,12 @@ impl EngineLoader {
             budget: ComputeBudgetManager::default(),
             ledger,
             backends: OnceLock::new(),
+            stream: Arc::default(),
         }
+    }
+
+    pub fn stream_source(&self) -> Arc<StreamSource> {
+        Arc::clone(&self.stream)
     }
 
     /// The compute backends, once per process: probing a GPU costs hundreds of
@@ -96,6 +125,7 @@ impl EngineLoader {
         }
         self.init_backends()?;
         let primary = self.open(selection, &selection.model)?;
+        self.stream.set(&primary);
         let mut extras = Vec::with_capacity(selection.extras.len());
         for (slot, id) in &selection.extras {
             match self.open(selection, id) {
@@ -112,7 +142,11 @@ impl EngineLoader {
         Ok(Some(Engines { primary, extras }))
     }
 
-    fn open(&self, selection: &EngineSelection, id: &str) -> Result<Arc<dyn SttEngine>, FsError> {
+    fn open(
+        &self,
+        selection: &EngineSelection,
+        id: &str,
+    ) -> Result<Arc<TranscribeEngine>, FsError> {
         let path = model_file(&self.models_dir, id).ok_or_else(|| {
             FsError::new("engine.model_missing", format!("{id} is not downloaded"))
                 .with_remedy("Download it, or pick another model in the settings")
@@ -129,7 +163,7 @@ impl EngineLoader {
     }
 }
 
-fn preference(accelerator: Accelerator) -> BackendPreference {
+pub fn preference(accelerator: Accelerator) -> BackendPreference {
     match accelerator {
         Accelerator::Auto => BackendPreference::Auto,
         Accelerator::Cuda => BackendPreference::Cuda,
@@ -181,8 +215,7 @@ mod tests {
                 &EngineSelection::new(&Settings::default()),
                 "publisher/repo/model.gguf",
             )
-            .err()
-            .expect("the file does not exist");
+            .expect_err("the file does not exist");
         assert_eq!(error.code(), "engine.model_missing");
         assert!(error.remedy().is_some());
     }

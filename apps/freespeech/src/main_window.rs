@@ -8,13 +8,14 @@
 use std::rc::Rc;
 
 use fs_ui::shell::{
-    CommandSink, ShellReaders, ShellSnapshot, UltimateShellView, VisualsTab, WorkspaceId,
+    AudioPlaybackState, CliModelOption, CommandSink, DownloadProgress, HotkeyRecordingState,
+    LocalServerViewState, ShellReaders, ShellSnapshot, UltimateShellView, VisualsTab, WorkspaceId,
 };
 use fs_ui::{FftReader, ScopeReader};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, size,
+    IntoElement, ParentElement as _, Render, Styled as _, TitlebarOptions, Window,
+    WindowAppearance, WindowBounds, WindowOptions, div, px, size,
 };
 
 const DEFAULT_SIZE: (f32, f32) = (1280.0, 800.0);
@@ -33,6 +34,29 @@ pub fn workspace_probe_id(workspace: WorkspaceId) -> &'static str {
         WorkspaceId::Statistics => "statistics",
         WorkspaceId::System => "system",
     }
+}
+
+/// Whether the system asks for dark windows.
+#[must_use]
+pub fn is_dark(appearance: WindowAppearance) -> bool {
+    matches!(
+        appearance,
+        WindowAppearance::Dark | WindowAppearance::VibrantDark
+    )
+}
+
+/// Calls `on_change` when the system switches between light and dark, for as
+/// long as `window` is open.
+pub fn watch_appearance(
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+    on_change: impl Fn(bool) + 'static,
+) {
+    let _ = window.update(cx, |_, window, _| {
+        window
+            .observe_window_appearance(move |window, _| on_change(is_dark(window.appearance())))
+            .detach();
+    });
 }
 
 /// Everything needed to open the main window.
@@ -77,6 +101,63 @@ impl MainWindowRoot {
     ) {
         self.shell
             .update(cx, |shell, cx| shell.set_snapshot(snapshot, window, cx));
+    }
+
+    // The setters below change one part of the shell, so a meter or a progress
+    // bar never pays for a whole snapshot.
+
+    pub fn set_levels(&self, level: f32, speaking: bool, peak: f32, cx: &mut App) {
+        self.shell
+            .update(cx, |shell, cx| shell.set_levels(level, speaking, peak, cx));
+    }
+
+    pub fn set_download_progress(&self, id: String, progress: &DownloadProgress, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| {
+            shell.set_download_progress(
+                id,
+                progress.fraction,
+                progress.bytes_done,
+                progress.bytes_total,
+                cx,
+            );
+        });
+    }
+
+    pub fn set_live_stream(&self, committed: String, partial: String, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| {
+            shell.set_live_stream(committed, partial, cx);
+        });
+    }
+
+    pub fn set_audio_playback(&self, playback: AudioPlaybackState, cx: &mut App) {
+        self.shell
+            .update(cx, |shell, cx| shell.set_audio_playback(playback, cx));
+    }
+
+    pub fn set_hotkey_recording(&self, recording: Option<HotkeyRecordingState>, cx: &mut App) {
+        self.shell
+            .update(cx, |shell, cx| shell.set_hotkey_recording(recording, cx));
+    }
+
+    pub fn set_litert_status(&self, status: LocalServerViewState, cx: &mut App) {
+        self.shell
+            .update(cx, |shell, cx| shell.set_litert_status(status, cx));
+    }
+
+    pub fn set_cli_models(
+        &self,
+        agy: Vec<CliModelOption>,
+        claude: Vec<CliModelOption>,
+        cx: &mut App,
+    ) {
+        self.shell
+            .update(cx, |shell, cx| shell.set_cli_models(agy, claude, cx));
+    }
+
+    pub fn show_workspace(&self, workspace: WorkspaceId, window: &mut Window, cx: &mut App) {
+        self.shell.update(cx, |shell, cx| {
+            shell.show_workspace(workspace, window, cx);
+        });
     }
 
     /// Returns the currently selected workspace id for `FREESPEECH_GUI_LAYOUT`.
@@ -171,5 +252,18 @@ impl MainWindow {
         self.window
             .update(cx, |_, _, cx| read(view.read(cx), cx))
             .ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_dark_appearances_are_dark_and_both_light_ones_are_not() {
+        assert!(is_dark(WindowAppearance::Dark));
+        assert!(is_dark(WindowAppearance::VibrantDark));
+        assert!(!is_dark(WindowAppearance::Light));
+        assert!(!is_dark(WindowAppearance::VibrantLight));
     }
 }

@@ -104,6 +104,26 @@ impl OverlayWindow {
         self.handle.uses_direct_composition()
     }
 
+    pub fn window(&self) -> AnyWindowHandle {
+        self.window
+    }
+
+    /// Moves the overlay with the pointer and returns once the button is
+    /// released. Call it between GPUI updates.
+    pub fn begin_drag(&self) -> anyhow::Result<()> {
+        self.handle.begin_drag()
+    }
+
+    /// Where the overlay is, as [`OverlayAnchor::Custom`] expects it.
+    pub fn current_origin(&self) -> Option<(i32, i32)> {
+        self.handle.current_origin()
+    }
+
+    /// The size the view wants for what it shows now.
+    pub fn preferred_size(&self, cx: &mut AsyncApp) -> [f32; 2] {
+        self.view.update(cx, |view, _| view.preferred_size())
+    }
+
     /// Changes the view; nothing happens when the window is closing.
     pub fn update(
         &self,

@@ -19,7 +19,7 @@ use gpui_kit::AsyncApp;
 use serde::Serialize;
 
 use crate::lifecycle::WindowingState;
-use crate::main_window::{MainParts, MainWindow};
+use crate::main_window::{MainParts, MainWindow, is_dark};
 use crate::overlay_window::{OverlayWindow, anchor};
 use crate::probe::{self, CpuProbe, LayoutProbe};
 use crate::runtime_wiring::audio::{ScopeDemand, ScopeTap, ScopeWorker};
@@ -42,6 +42,8 @@ struct Report {
     warm_max_ms: f64,
     warm_reveal_ms: Vec<f64>,
     main_window_ms: f64,
+    /// The bundled typeface reached the text system.
+    libron_loaded: bool,
     layout: LayoutProbe,
 }
 
@@ -130,7 +132,7 @@ pub async fn run(
     let info = crate::cli::build_info();
     let snapshot = ShellSnapshot {
         settings,
-        system_is_dark: true,
+        system_is_dark: cx.update(|cx| is_dark(cx.window_appearance())),
         diagnostics: BuildDiagnosticsSnapshot {
             version: info.version.to_owned(),
             commit: info.commit.to_owned(),
@@ -181,6 +183,15 @@ pub async fn run(
         Some((&main, active_ws)),
         cpu,
     );
+    let libron_loaded = cx.update(|cx| {
+        cx.text_system()
+            .all_font_names()
+            .iter()
+            .any(|name| name == fs_ui::LIBRON_FAMILY)
+    });
+    if !libron_loaded {
+        failures.push(format!("the {} font is not loaded", fs_ui::LIBRON_FAMILY));
+    }
     if layout.windows.len() != 2 {
         failures.push(format!("{} of 2 windows are open", layout.windows.len()));
     }
@@ -218,6 +229,7 @@ pub async fn run(
         warm_max_ms,
         warm_reveal_ms: reveals,
         main_window_ms,
+        libron_loaded,
         layout,
     };
     println!(

@@ -34,8 +34,14 @@ fs-update.workspace = true
 getrandom.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
+# File dialogs with filters `fs_platform::dialog` does not offer.
+rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# The executable's icon and version information (`build.rs`).
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0.12"
 
 [lints]
 workspace = true
