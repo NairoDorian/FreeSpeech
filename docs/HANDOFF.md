@@ -5,171 +5,32 @@ here"); `bun run brief` prints it. The history is in git.
 
 ## State on 2027-01-02
 
-**FreeSpeech `main`** (`0.11.0`, pinned to `transcribe.cpp` `3cac337f` / `0.6.0-fork.3`, ggml `1.4.0`, TinyASR) is kicking off the **pure-Rust + GPUI (`gpui-kit = "=1.2.0"`) rewrite** documented in [`docs/2027-01-freespeech-gpui-master-plan.md`](2027-01-freespeech-gpui-master-plan.md). `src-tauri/` remains intact and shippable during Phases 0–5 while the new parallel workspace (`Cargo.toml`, `crates/fs-*`, `apps/*`, `xtask/`) comes up behind Kill-Gates 0–5. Upstream Handy and AIVORelay tracking stays active (`docs/upstream-watch.json`, `upstream-watch.yml`, and future `cargo xtask upstream`).
+**All Phases 0–5 of the FreeSpeech -> GPUI "Speech-to-Text Ultimate" rewrite are LANDED, CROSS-AUDITED, VERIFIED, AND PUSHED TO `origin/main` (`d9a594c4e`)!**
 
-### In flight (2027-01-02)
+The pure-Rust + GPUI (`gpui-kit = "=1.2.0"`) workspace spans **14 crates across 7 machine-enforced layers** (`cargo xtask layers`), passing **661 / 661 unit, RT zero-allocation, and headless GPUI tests**, **0 clippy warnings** (`--workspace --all-targets -- -D warnings`), **0 rebuilt GPUI units** (`cargo xtask gate --check-fresh` in 14.1 s), and **11 / 11 `bun run precommit` checks**.
 
-- **Kill-Gate 0 & Kill-Gate 1 PASSED:** All 10 pure-Rust backend & Phase 0/5 crates are landed and green on `main` (`xtask`, `fs-core` 17/17, `fs-settings`, `fs-store` 27/27 FTS5/TinyASR/Recall, `fs-audio` 123/123 incl. 10/10 zero-alloc Noodle AVX2 Multi-FFT + circular/linear/wave `ScopeEngine`, `fs-engine` 26/26 Multi-STT/TinyASR/worker IPC/audiocpp seam, `fs-app` 77/77 with **0 GPUI & 0 C++**, `fs-build-info`, `fs-update` + WebView2-free `packaging/windows/installer.nsi`, and Phase 0 `fs-platform` + `apps/freespeech-spike` at `1.2 ms` warm reveal & `0` focus steals).
-- **Next:** Land Phase 2 `crates/fs-platform` (`315bad1e2`, cross-audited & fixed) and `crates/fs-ui` (`c8cbb099f`, Noodle AMOLED theme, `ValueLadder`, GPU `OverlayScope` Linear/Wave/Circular FFT, `RecordingOverlayView`, `LiveFftView` waterfall + draggable VAD line, `LiveCanvasView`), then fan out `apps/cli` (Kill-Gate 2), `apps/freespeech` (Kill-Gate 3), and the Phase 4 8-Workspace Ultimate GPUI Shell (Kill-Gate 4).
+**Paused cleanly BEFORE Phase 6 cutover:** `src-tauri/`, `src/`, `package.json`, and `bun.lock` remain 100% intact and untouched pending explicit maintainer sign-off to soak and delete the legacy Tauri/SolidJS stack.
 
-### Previous state (2027-01-01)
+### Verified Kill-Gates (0–5 ALL GREEN)
 
-**FreeSpeech `main`** (`0.11.0`) moves to `transcribe.cpp` `3cac337f`
-(release `0.6.0-fork.3`, ggml 1.4.0) and offers TinyASR.
+- **Kill-Gate 0 (`2fefd6aa4`, `7a3870ca1`, `3466e1e51`):** `xtask` + `apps/freespeech-spike` + `fs-platform` overlay/tray hooks; `uses_direct_composition: true`, `0` focus steals over Notepad, `0` rebuilt GPUI units.
+- **Kill-Gate 1 (`c5243f3b9`, `b2bd88180`, `8af158ffd`, `7335ac1aa`, `b63cae3dc`, `310bafc1e`):** Layers 0–4 complete (`fs-core` 17/17, `fs-settings` 13/13 + v11 JSON migrator, `fs-store` 27/27 FTS5/TinyASR/Argon2id+XChaCha20-Poly1305 Recall vault, `fs-audio` 123/123 incl. 10/10 zero-alloc Noodle AVX2 Multi-FFT + circular/linear/wave `ScopeEngine`, `fs-engine` 26/26 Multi-STT/TinyASR/worker IPC/dynamic `audiocpp` TTS seam, `fs-app` 77/77 with **0 GPUI & 0 C++**, Noodle `merged_hearing` validator, hardened `LlamaSupervisor`, `fs-door` + `rmcp 3.17` MCP).
+- **Kill-Gate 2 (`c65d26512`, `7be941f4d`, `8d418d87c`):** Complete `fs-platform` (75/75 tests, incl. native Windows soft P-core CPU Sets `cpu_qos.rs`) + headless `apps/cli` (`freespeech-cli`, 24/24 tests, **0 GPUI / 0 `fs-ui`** in `cargo tree`, live `--version`, `--list-devices` RTX 4070/Iris Xe/CPU/WASAPI, `--list-models` detecting installed GGUF models).
+- **Kill-Gate 3 (`7be941f4d`, `d9a594c4e`):** `apps/freespeech` GPUI desktop app wired directly to Phase 4 `UltimateShellView` (56/56 tests, P-core self-boost `12P+8E`, DirectComposition crash guard, 3-state `Headless`/`Warm`/`Active`, durable log sink). Live `./target/debug/freespeech.exe --smoke-test` **`passed: true`**: `cold_reveal_ms: 2.044 ms`, `warm_median_ms: 0.806 ms` across 20 cycles (`0` focus steals), `main_window_ms: 66.9 ms`, `PrintWindow` screenshot visually verified.
+- **Kill-Gate 4 (`9adcb218d`):** Phase 4 8-Workspace `UltimateShellView` (`crates/fs-ui/src/shell/`, 16 files, 8,532 LOC) with `Ctrl+1..8`, `Ctrl+K` Command Palette, `F12` Log Console (redacted view-only filtering), 22 px Status Bar (4 popovers + Latency Receipts + Fix-Last-Take), native GPU `paint_quad` Statistics charts, embedded Overlay/Live FFT/Live Canvas, Recall vault, Multi-STT, and MCP grant toggles — **158/158 `fs-ui` tests** (beating `>= 100` by +58), 0 rebuilt GPUI units.
+- **Kill-Gate 5 (`3fce2b14e`, `7fd779df1`):** `fs-build-info` (3/3), `fs-update` (38/38: Ed25519 minisign + 18-key `latest.json` + signed-version replay guard + MSI detection), WebView2-free `packaging/windows/installer.nsi`, pure-Rust `cargo xtask package` / `release` (16/16 `xtask` tests incl. live Ed25519 sign->verify roundtrip; dry-run stages all 14 real payloads `freespeech.exe` + `freespeech-cli.exe` + `ggml*.dll` + portable marker), and lean `.github/workflows/gpui-ci.yml` (preserving `upstream-watch.yml` & `gpu-backends.yml`).
 
-### Done this session (2027-01-01)
+### Waiting on the Owner
 
-- **Engine bump (`bb2e1d34` → `3cac337f`)** through
-  `bun scripts/check-transcribe-deps.ts`.
-- **TinyASR**: three packs in the catalog, downloaded from the engine's GitHub
-  release, always on the CPU, live and in Multi-STT, custom words in streams.
-  What was decided and why: `docs/TRANSCRIBE_CPP_INTEGRATION.md`, the
-  2026-12-31 section.
-- **Custom words in live Parakeet and Nemotron streams**: the engine takes them
-  since `0ca4c37` (`stream_decodes_with_vocabulary`).
-- **Dependencies** raised in `package.json` and `src-tauri/Cargo.toml`. Held:
-  the Tauri / specta set and gtk (`docs/FORKS.md`), `windows*` and
-  `webview2-com` (`update-deps.ts`), rusqlite 0.43 (`rusqlite_migration` 2.9.0).
-- **Version 0.11.0**: changelog and release notes. The changelog had no section
-  for 0.10.1; what that release shipped now stands under its own heading.
+1. **Optional one-time elevated Windows P-Core boost (`scripts/windows/boost-pcores-admin.ps1`):** Run in an elevated PowerShell (`powershell -ExecutionPolicy Bypass -File scripts/windows/boost-pcores-admin.ps1`) to persist Windows `HETEROPOLICY=4` / `HETEROCONTAINMENTPOLICY=0` + Process Lasso soft P-core `CPUSets=(0-11)` on `config\prolasso.ini` and `config\Blank\prolasso.ini` (with timestamped backups; `-Revert` restores). FreeSpeech itself already applies soft P-core CPU Sets at startup via `crates/fs-platform/src/cpu_qos.rs`.
+2. **Try the live GPUI desktop app & CLI:**
+   - Desktop app: `cargo xtask dev --cpu` (or `.\target\debug\freespeech.exe`)
+   - Headless CLI: `.\target\debug\freespeech-cli.exe --list-devices` / `--list-models` / `--daemon`
+3. **Phase 6 Cutover Sign-Off:** Once satisfied after real-world soak on the GPUI app, give the go-ahead to delete legacy `src-tauri/`, `src/`, `package.json`, `bun.lock`, and switch `Cargo.toml` / release workflows exclusively to the GPUI workspace.
 
-### Traps & notes (2027-01-01)
+### Traps & Operational Notes
 
-- **Never install a published installer over a local `build:fast` one without
-  deleting `ggml-cuda.dll` first.** The published installer carries no CUDA
-  module and leaves the old one in place, built for another ggml, and the app
-  registers every module beside it at startup.
-- The Release workflow stops on the red `nix-build` check (bun2nix cannot read
-  `bun.lock`): dispatch it with `skip_ci_check=true`.
-- GitHub's macOS runners were not available for the builds of 12-24 and 12-26:
-  `gh run rerun <id> --failed` repeats only the failed jobs.
-
-- The packs download from `NairoDorian/transcribe.cpp` release `0.6.0-fork.1`:
-  deleting that release or its files breaks them for every installed version.
-- Their speed and accuracy scores are provisional (`scripts/gen_catalog.py`).
-- `scripts/mirror_models.py` fetches from Hugging Face only: run without
-  `--only`, it fails on these packs.
-
-### Previous state (2026-12-26)
-
-**FreeSpeech `main`** (`0.10.1`) is pinned to `transcribe.cpp` 0.6.0
-(`bb2e1d34`, code fixes in `957e07ee`: CUDA graph eviction locking, conformer
-GLU strided sigmoid cleanup, `align.cpp` `run_on_threads`, deadlock-free
-Earshot v1/v2 barrier abort, SIMD bounds and zero-bin magnitude fixes, Parakeet
-`token_confidence` NaN/Inf guards, `KaldiFbankFrontend` `n_threads`
-propagation, non-pow2 `pad_mode == "none"`, `RealFftPow2::ready()` guards, and
-C ABI `catch (...)`).
-
-### Done this session (2026-12-26)
-
-- **Engine bump (`60a7c1af` → `bb2e1d34`):**
-  - Updated `src-tauri/Cargo.lock` via `bun scripts/check-transcribe-deps.ts`
-    (only the 3 `transcribe-cpp*` `source` lines moved; `check:no-downgrade`
-    green).
-  - Documented the update in `docs/TRANSCRIBE_CPP_INTEGRATION.md`.
-  - Verified `bun run precommit:full`, built CUDA+Vulkan+CPU via
-    `bun run build:fast` with offline `GGML_VULKAN_SHADERC_SOURCE_DIR`, and
-    installed `FreeSpeech_0.10.1_x64-setup.exe /S` locally into
-    `C:\Users\Z\AppData\Local\FreeSpeech\`.
-
-### Previous state (2026-12-24)
-
-**FreeSpeech `main`** (`0.10.1`) is pinned to `transcribe.cpp` 0.6.0
-(`60a7c1af`, `ggml` 1.3.0 `1b7fc2e9` with runtime `shaderc` v2026.4, refreshed
-patches `0101`/`0102`/`0103`, dependency refreshes across Rust/npm/Python/CI/
-`clang-format 23.1.8`, and relocked `scripts/envs/*`).
-
-### Done this session (2026-12-24)
-
-- **Engine bump (`d89b743a` → `60a7c1af`):**
-  - Updated `src-tauri/Cargo.lock` via `bun scripts/check-transcribe-deps.ts`
-    with zero downgrades (`bun run check:no-downgrade` green).
-  - Updated `sccache` `0.22.0` → `0.23.0` and `bun` canary
-    `1.5.0-canary.1+83f125802` → `1.5.1-canary.1+f4d77acea`.
-  - Documented the `ggml v1.3.0` `GGML_VULKAN_SHADERC_SOURCE_DIR` offline
-    workaround in `docs/TRANSCRIBE_CPP_INTEGRATION.md`.
-  - Verified `bun run precommit:full`, `bun run build:fast`, and installed
-    `FreeSpeech_0.10.1_x64-setup.exe /S` locally into
-    `C:\Users\Z\AppData\Local\FreeSpeech\`.
-
-### Previous state (2026-12-14)
-
-**FreeSpeech `main`** is updated to `transcribe.cpp` 0.6.0 (`48f4fd70`, ggml
-1.2.0, Earshot 2.0.0 default VAD, mel/Parakeet CPU performance passes, and CUDA
-pool-trim capture lock) and now ships a full Rust-managed multi-channel
-auto-updater, compile-time build provenance, upgraded About/Footer update UI,
-and a Noodle-inspired multi-channel build/release/publishing pipeline with
-build provenance attestations and post-publish verification.
-
-### Done this session
-
-- **Updated `transcribe-cpp` engine pin to `48f4fd70` (`1b63016fa`):**
-  - Moved `transcribe-cpp`, `transcribe-cpp-sys`, and `transcribe-cpp-types` in
-    `src-tauri/Cargo.lock` from `c5d6ebe0` to `48f4fd70` with zero downgrades.
-  - Built and verified on the CPU lane (`audio_toolkit::vad` 8/8 pass,
-    `vad_speech_clock_probe` 2/2 pass) and updated
-    `docs/TRANSCRIBE_CPP_INTEGRATION.md`.
-- **Rust multi-channel auto-updater, build provenance & UI (`b68c96d53`):**
-  - Embedded compile-time provenance (`APP_BUILD_COMMIT`,
-    `APP_BUILD_COMMIT_TIME`, `APP_BUILD_CHANNEL`, `APP_BUILD_TARGET`) in
-    `src-tauri/build.rs` and `src-tauri/src/build_info.rs`, exposed via
-    `get_build_info`.
-  - Built `src-tauri/src/updater.rs` (`UpdaterManager`, `UpdateStatus`,
-    `UpdateStatusEvent`) and `src-tauri/src/commands/updater.rs` supporting
-    `Stable`, `Weekly`, `Nightly`, and `Dev` channels, commit/timestamp-aware
-    `decide_update`, 3-try transient 404/5xx backoff, local dev-build
-    protection, active-recording safety guard (before download and before
-    installer handoff), portable installer deep-linking, and a 6-hour periodic
-    background check.
-  - Added `UpdateChannel` (`update_channel`) to `src-tauri/src/settings.rs`,
-    `change_update_channel_setting` to `src-tauri/src/shortcut/mod.rs`, and
-    regenerated `src/bindings.ts` and `tests/harness/fixtures.generated.ts`.
-  - Upgraded `AboutSettings.tsx` (version + short commit + channel + Copy
-    diagnostics button, dedicated Updates group with `UpdateChecksToggle`,
-    `UpdateChannelSelector`, `ShowWhatsNewOnUpdate`, inline status and actions)
-    and `UpdateChecker.tsx` (footer status + Update Details dialog with version
-    diff, channel badge, scrollable release notes, portable/dev-build actions,
-    and inline install error banner).
-  - Synced all new i18n keys across all 29 locales (`1633` keys, 28/28 pass)
-    and added Playwright coverage (`35/35` pass).
-- **Release pipeline, atomic rolling channels & CLI (`scripts/release/*`, `.github/workflows/*`):**
-  - Created `scripts/release/manifest-lib.ts`, `src/lib/releaseManifest.test.ts`,
-    `scripts/release/build-updater-manifest.ts` (18-key Tauri v3 `latest.json`
-    - arch-qualified macOS tarballs + `SHA256SUMS.txt`),
-      `scripts/release/publish-rolling-release.ts` (atomic staging draft,
-      compare-API changelog, 30s draft-reversion watch loop, stale draft cleanup),
-      `scripts/release/verify-published.ts` (retry, schema/minisign/HEAD 200
-      checks, `SHA256SUMS.txt`, `gh attestation verify`), and `scripts/release.ts`
-      (`bun run release:check` / `bun run release:prepare`).
-  - Upgraded `.github/workflows/build.yml` (`timeout-minutes: 90`, `channel`
-    input -> `FREESPEECH_RELEASE_CHANNEL`, `.sig` and macOS `.app.tar.gz{,.sig}`
-    artifact uploads), `.github/workflows/main-build.yml` (`dev` lane +
-    `publish-dev` job with `actions/attest-build-provenance` v4, skipping
-    cleanly if `TAURI_SIGNING_PRIVATE_KEY` is unset), and
-    `.github/workflows/release.yml` (concurrency guard, `publish` &
-    `skip_ci_check` inputs, tag-exists & CI check, `src/content/release-notes`
-    body & `latest.json` injection, `finalize-release` with `SHA256SUMS.txt` +
-    attestations + optional publish & smoke check).
-  - Added `.github/workflows/publish-channel.yml`, `channel-nightly.yml` (daily
-    03:00 UTC), and `channel-weekly.yml` (Monday 03:30 UTC).
-  - Documented the release and updater architecture in
-    `docs/RELEASE_AND_UPDATER.md`.
-
-### Waiting on the owner
-
-- **Official stable release:** `APP.version` remains `0.10.0` (no public tag or
-  release was published). When ready for the next stable release, run
-  `bun run release:prepare <next-version>` and dispatch the `Release` workflow.
-- **Pre-existing stash:** `stash@{0}` in `Handy_V2` was left untouched.
-
-### Traps & notes
-
-- **Known pre-existing CI issue (`nix build check`):** `bun2nix 2.1.2` fails to
-  parse Bun 1.5's `bun.lock` (`docs/KNOWN_ISSUES.md:76`). Do not downgrade Bun.
-- **Solid 2 `onSettled` cleanup:** return a cleanup function from `onSettled`
-  rather than calling `onCleanup` inside `onSettled` (Solid 2 throws
-  `CLEANUP_IN_FORBIDDEN_SCOPE`).
-- **Playwright tagged-union fixtures:** `tests/harness/generate-fixtures.ts`
-  reduces tagged-object unions to the first literal string, so commands
-  returning tagged unions (`get_update_status`, `check_for_update`,
-  `get_language_status`) live in `tests/harness/tauri-mock.js`.
+- **CPU-lane build env:** Always set `RUSTC_WRAPPER=sccache`, `TRANSCRIBE_MODEL_SET=full`, `TRANSCRIBE_CMAKE_ARGS=-DTRANSCRIBE_CUDA=OFF`, and `TRANSCRIBE_CACHE_DIR=%LOCALAPPDATA%\handy\transcribe_cpp_cache\cpu-only` when running `cargo test`/`cargo build` locally (or simply run `cargo xtask gate --check-fresh`, which sets this posture automatically).
+- **Zero-rebuild GPUI invariant:** Never add new `windows 0.62.2` crate features to `fs-ui` or `apps/freespeech`, and keep `--features freespeech/ui-test,freespeech-spike/ui-test` aligned across dev and test runs (`0` rebuilt GPUI units).
+- **Git staging hygiene:** 15 untouched legacy files can show LF/CRLF stat noise in `git status --short`; always stage explicit paths instead of `git add -A`. Never touch `+ Handy_benchmarks` or `stash@{0}`.
+- **Product identity:** Never spell the former upstream name outside explicit MIT attribution or `scripts/check-identity.ts` exemptions (`bun run precommit` enforces `check:identity` on every commit).
