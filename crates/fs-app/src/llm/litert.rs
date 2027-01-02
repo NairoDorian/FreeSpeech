@@ -89,8 +89,7 @@ pub fn find_gemma4_preset(id: &str) -> Option<&'static Gemma4Preset> {
     let trimmed = id.trim();
     GEMMA4_PRESETS.iter().find(|preset| {
         preset.id.eq_ignore_ascii_case(trimmed)
-            || (trimmed.eq_ignore_ascii_case("gemma-4-26B-it")
-                && preset.id == "gemma-4-26B-A4B-it")
+            || (trimmed.eq_ignore_ascii_case("gemma-4-26B-it") && preset.id == "gemma-4-26B-A4B-it")
     })
 }
 
@@ -301,7 +300,11 @@ fn supervisor_config_path(port: u16) -> PathBuf {
 /// `litert-lm 0.21+` reads backend, cache, thinking, and speculative-decoding
 /// preferences from `--config <file>` rather than CLI flags on `serve`.
 #[must_use]
-pub fn build_serve_args(_settings: &LiteRtSettings, port: u16, config_path: &Path) -> Vec<OsString> {
+pub fn build_serve_args(
+    _settings: &LiteRtSettings,
+    port: u16,
+    config_path: &Path,
+) -> Vec<OsString> {
     vec![
         OsString::from("serve"),
         OsString::from("--config"),
@@ -363,7 +366,7 @@ pub fn import_preset_via_cli(
         .arg(preset.filename)
         .arg(preset.id)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -377,11 +380,20 @@ pub fn import_preset_via_cli(
     let stderr_thread = std::thread::Builder::new()
         .name("litert-import-err".into())
         .spawn(move || {
-            let mut out = Vec::new();
-            if let Some(pipe) = stderr_pipe {
-                let _ = pipe.take(MAX_STDERR_BYTES).read_to_end(&mut out);
+            let mut kept = Vec::new();
+            if let Some(mut pipe) = stderr_pipe {
+                let mut buf = [0_u8; 4096];
+                while let Ok(n) = pipe.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let room = (MAX_STDERR_BYTES as usize).saturating_sub(kept.len());
+                    if room > 0 {
+                        kept.extend_from_slice(&buf[..n.min(room)]);
+                    }
+                }
             }
-            out
+            kept
         })
         .ok();
     let status = loop {
@@ -1205,10 +1217,18 @@ mod tests {
         let cases = [
             (LiteRtBackend::Auto, None, None),
             (LiteRtBackend::Gpu, Some("gpu"), None),
-            (LiteRtBackend::TensorRtRtx, Some("npu"), Some("tensorrt_rtx")),
+            (
+                LiteRtBackend::TensorRtRtx,
+                Some("npu"),
+                Some("tensorrt_rtx"),
+            ),
             (LiteRtBackend::Vulkan, Some("gpu"), Some("vulkan")),
             (LiteRtBackend::DirectX12, Some("gpu"), Some("directx12")),
-            (LiteRtBackend::OpenVinoNpu, Some("npu"), Some("openvino_npu")),
+            (
+                LiteRtBackend::OpenVinoNpu,
+                Some("npu"),
+                Some("openvino_npu"),
+            ),
             (LiteRtBackend::CoreMl, Some("npu"), Some("coreml")),
             (LiteRtBackend::Cpu, Some("cpu"), None),
         ];

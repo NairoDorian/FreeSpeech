@@ -50,7 +50,11 @@ const MODEL_SORTS: [(ModelSort, &str, &str); 5] = [
 
 const LITERT_BACKENDS: [(LiteRtBackend, &str, &str); 7] = [
     (LiteRtBackend::Auto, "Auto", "litert-be-auto"),
-    (LiteRtBackend::TensorRtRtx, "TensorRT-RTX", "litert-be-trt"),
+    (
+        LiteRtBackend::TensorRtRtx,
+        "TensorRT-RTX (NPU path)",
+        "litert-be-trt",
+    ),
     (LiteRtBackend::Vulkan, "Vulkan", "litert-be-vulkan"),
     (LiteRtBackend::DirectX12, "DirectML", "litert-be-dx12"),
     (
@@ -1050,6 +1054,13 @@ impl UltimateShellView {
         };
         let is_up = matches!(status.state, LlamaRunState::Starting | LlamaRunState::Ready);
         let speculative = litert.speculative_decoding;
+        // The button fetches the preset the chips show as chosen, else the recommended one.
+        let active_preset = GEMMA4_PRESETS
+            .iter()
+            .find(|preset| litert.model_file == preset.filename)
+            .or_else(|| GEMMA4_PRESETS.iter().find(|preset| preset.recommended))
+            .map_or("gemma-4-E4B-it", |preset| preset.id)
+            .to_owned();
         let preset_chips = GEMMA4_PRESETS.iter().enumerate().map(|(index, preset)| {
             let is_on = litert.model_file == preset.filename;
             let pid = preset.id.to_owned();
@@ -1132,6 +1143,22 @@ impl UltimateShellView {
                         .flex_1()
                         .min_w(parts::sz(220.0))
                         .child(Input::new(&self.fields.litert_model)),
+                )
+                .child(
+                    parts::button_with(
+                        "litert-download-preset",
+                        "Download preset",
+                        Some(IconName::ArrowDown),
+                        parts::ButtonVariant::Default,
+                        tokens.accent,
+                        &tokens,
+                    )
+                    .when(!status.binary_found, |b| {
+                        b.opacity(parts::UNAVAILABLE_OPACITY)
+                    })
+                    .on_click(cx.listener(move |this, _, _, _| {
+                        this.emit(ShellCommand::DownloadLiteRtPreset(active_preset.clone()));
+                    })),
                 )
                 .child(
                     parts::button_with(

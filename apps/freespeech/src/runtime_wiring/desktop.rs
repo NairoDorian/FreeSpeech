@@ -8,9 +8,11 @@ use fs_app::session::Desktop;
 use fs_core::FsError;
 use fs_platform::paste::{
     ClipboardHandling, PasteMethod, PasteOptions, PasteOutcome, PasteRequest, PasteWorker,
-    foreground_app_name,
+    TypingTool, foreground_app_name,
 };
 use fs_settings::{AfterInsert, InsertMethod, Settings, TextSettings};
+
+use super::typing::LiveKeys;
 
 /// The current settings, for threads that ask now and then.
 pub struct SettingsCell(RwLock<Arc<Settings>>);
@@ -131,6 +133,44 @@ impl Desktop for PasteDesktop {
         let reply = self
             .worker
             .fix_last_take_replace(erase, format!("{text}{trailer}"));
+        self.settle(reply.wait())
+    }
+}
+
+impl LiveKeys for PasteDesktop {
+    fn focused_app(&self) -> Option<String> {
+        foreground_app_name()
+    }
+
+    fn type_text(&self, text: &str) -> PasteOutcome {
+        self.worker.type_text(text, TypingTool::default()).wait()
+    }
+
+    fn backspace(&self, count: usize) -> PasteOutcome {
+        self.worker.backspace(count).wait()
+    }
+
+    /// The text itself is there already, so a missing line break or Enter is no
+    /// reason to call the take lost.
+    fn finish(&self, after: AfterInsert) {
+        let options = options_for(
+            &self.settings.get().text,
+            InsertMethod::DirectStreaming,
+            after,
+        );
+        if let Err(e) = self.settle(self.worker.finish_live(options).wait()) {
+            log::warn!("Nothing was added after the live text: {e}");
+        }
+    }
+
+    fn copy(&self, text: &str) -> Result<(), FsError> {
+        let reply = self.worker.submit(PasteRequest {
+            text: text.to_owned(),
+            options: PasteOptions {
+                method: PasteMethod::ClipboardOnly,
+                ..PasteOptions::default()
+            },
+        });
         self.settle(reply.wait())
     }
 }

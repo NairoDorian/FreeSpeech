@@ -62,7 +62,7 @@ fn defaults_match_locked_spec() {
     );
 
     assert_eq!(s.interface.theme, Theme::Dark);
-    assert_eq!(s.interface.corner_style, CornerStyle::Square);
+    assert_eq!(s.interface.corner_style, CornerStyle::Sharp);
     assert!((s.interface.scale - 1.0).abs() < f32::EPSILON);
     assert_eq!(s.advanced.hold_threshold_ms, 300);
     assert_eq!(s.advanced.streaming_chunk_ms, None);

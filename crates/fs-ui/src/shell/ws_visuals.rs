@@ -32,13 +32,17 @@ impl UltimateShellView {
         let page = parts::column().child(parts::row().children(tabs));
         match self.visuals_tab {
             VisualsTab::Overlay => page.child(self.overlay_tab(cx)),
-            VisualsTab::LiveFft => page.flex_1().min_h(px(0.0)).child(
-                div()
-                    .debug_selector(|| "embed-fft".to_owned())
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .child(self.live_fft.clone()),
-            ),
+            VisualsTab::LiveFft => page
+                .flex_1()
+                .min_h(px(0.0))
+                .child(self.fft_listen_bar(cx))
+                .child(
+                    div()
+                        .debug_selector(|| "embed-fft".to_owned())
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(self.live_fft.clone()),
+                ),
             VisualsTab::Canvas => page.flex_1().min_h(px(0.0)).child(
                 div()
                     .debug_selector(|| "embed-canvas".to_owned())
@@ -47,6 +51,71 @@ impl UltimateShellView {
                     .child(self.canvas.clone()),
             ),
         }
+    }
+
+    /// The Live FFT page's microphone switch and the plain statement of whether it is open.
+    fn fft_listen_bar(&self, cx: &Context<Self>) -> Div {
+        let tokens = self.tokens;
+        let listening = self.is_fft_listening;
+        let (label, icon, variant) = if listening {
+            (
+                "Stop listening",
+                IconName::Square,
+                parts::ButtonVariant::Danger,
+            )
+        } else {
+            (
+                "Start listening",
+                IconName::Mic,
+                parts::ButtonVariant::Primary,
+            )
+        };
+        let (status, tone) = if listening {
+            ("Listening — live microphone spectrum active", tokens.accent)
+        } else {
+            (
+                "Microphone closed — click Start listening to inspect live spectrum",
+                tokens.dim,
+            )
+        };
+        div()
+            .debug_selector(|| "fft-listen-bar".to_owned())
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .flex_none()
+            .items_center()
+            .gap(parts::sz(10.0))
+            .p(parts::sz(8.0))
+            .bg(tokens.panel)
+            .border_1()
+            .border_color(if listening {
+                tokens.accent
+            } else {
+                tokens.hairline
+            })
+            .rounded(px(tokens.radius))
+            .child(
+                parts::button_with(
+                    "fft-listen-toggle",
+                    label,
+                    Some(icon),
+                    variant,
+                    tokens.accent,
+                    &tokens,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_fft_listening(!listening, window, cx);
+                })),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(parts::sz(6.0))
+                    .h(parts::sz(6.0))
+                    .bg(tone),
+            )
+            .child(parts::note(status, &tokens))
     }
 
     fn edit_scope(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut OverlayScopeSettings)) {

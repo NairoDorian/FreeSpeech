@@ -163,6 +163,22 @@ pub fn agy_models(settings: &CliAgentSettings) -> Result<Vec<CliModelOption>, Fs
         .collect())
 }
 
+/// The models a Claude subscription offers. The `claude` command cannot list
+/// them.
+pub fn claude_models() -> Vec<CliModelOption> {
+    [
+        ("claude-sonnet-5-6", "Claude Sonnet 5.6 (Fast)"),
+        ("claude-opus-5-6", "Claude Opus 5.6 (Deep Reasoning)"),
+    ]
+    .into_iter()
+    .map(|(id, label)| CliModelOption {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        family: Some("Anthropic".to_owned()),
+    })
+    .collect()
+}
+
 /// A supervised server: how it is, and the end of its output.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Server {
@@ -467,6 +483,15 @@ mod tests {
             [("NVIDIA GeForce RTX 4090", 89), ("Tesla, V100", 70)]
         );
         assert!(parse_gpus("").is_empty());
+    }
+
+    #[test]
+    fn the_claude_models_can_be_told_apart() {
+        let models = claude_models();
+        let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, ["claude-sonnet-5-6", "claude-opus-5-6"]);
+        assert_eq!(models[0].label, "Claude Sonnet 5.6 (Fast)");
+        assert_eq!(models[1].label, "Claude Opus 5.6 (Deep Reasoning)");
     }
 
     #[test]

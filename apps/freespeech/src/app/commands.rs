@@ -177,6 +177,7 @@ impl Shell {
             ShellCommand::StartLiteRt => self.start_litert(),
             ShellCommand::StopLiteRt => self.stop_litert(cx),
             ShellCommand::SelectLiteRtPreset(id) => self.select_litert_preset(cx, &id),
+            ShellCommand::DownloadLiteRtPreset(id) => self.download_litert_preset(&id),
             ShellCommand::ImportLiteRtModel => self.import_litert_model(cx),
             ShellCommand::SetLiteRtBackend(backend) => {
                 self.change_litert(cx, |litert| litert.backend = backend);

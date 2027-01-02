@@ -13,6 +13,7 @@ pub mod desktop;
 pub mod door;
 pub mod engines;
 pub mod live;
+pub mod typing;
 pub mod voice;
 
 use std::collections::VecDeque;
@@ -52,6 +53,7 @@ use desktop::{PasteDesktop, SettingsCell};
 use door::AppDoor;
 use engines::{EngineLoader, EngineSelection, StreamSource};
 use live::{LIVE_TICK, LiveSession, Preview, take_snapshot};
+use typing::{TypedDesktop, Typing, Typist};
 use voice::Voice;
 
 use crate::models;
@@ -196,6 +198,8 @@ pub enum UiEvent {
     HistoryChanged,
     /// The app started or stopped speaking on someone else's request.
     Speaking(bool),
+    /// An agent picked this downloaded model to dictate with.
+    ModelSelected(String),
 }
 
 /// Delivers an event to the shell from any thread, without blocking.
@@ -339,7 +343,9 @@ impl Runtime {
         let hotkeys = start_hotkeys(&notices, &ledger);
         bind_hotkeys(&hotkeys, &current, &notices);
         forward_hotkeys(&hotkeys, commands.clone())?;
-        let desktop: Arc<dyn Desktop> = Arc::new(PasteDesktop::new(paste, Arc::clone(&settings)));
+        let paste = Arc::new(PasteDesktop::new(paste, Arc::clone(&settings)));
+        let typist = Typist::new(paste.clone());
+        let desktop: Arc<dyn Desktop> = paste;
         let brain = Brain::new();
         let player = Arc::new(AudioPlayer::new());
         let voice = Arc::new(Voice::new(
@@ -357,6 +363,7 @@ impl Runtime {
             ledger,
             notices: Arc::clone(&notices),
             desktop: Arc::clone(&desktop),
+            typist,
             commands: commands.clone(),
             ui,
             brain: brain.clone(),
@@ -597,6 +604,7 @@ struct Boot {
     ledger: Arc<FailureLedger>,
     notices: Arc<NoticeManager>,
     desktop: Arc<dyn Desktop>,
+    typist: Typist,
     commands: mpsc::Sender<RuntimeCommand>,
     ui: UiSink,
     brain: Brain,
@@ -676,6 +684,7 @@ impl Boot {
             unloaded: false,
             take: CurrentTake::default(),
             stream_source: Some(stream_source),
+            typist: Some(self.typist),
             live: None,
             live_count: 0,
             last_entry: None,
@@ -749,6 +758,8 @@ struct CurrentTake {
     committed: String,
     partial: String,
     preview: Option<Preview>,
+    /// Types what the preview hears, until the take's own thread has the text.
+    typing: Option<Typing>,
 }
 
 impl Default for CurrentTake {
@@ -761,6 +772,7 @@ impl Default for CurrentTake {
             committed: String::new(),
             partial: String::new(),
             preview: None,
+            typing: None,
         }
     }
 }
@@ -796,6 +808,7 @@ struct Worker {
     unloaded: bool,
     take: CurrentTake,
     stream_source: Option<Arc<StreamSource>>,
+    typist: Option<Typist>,
     /// The Live Mode session that is running, or the last one, which can still
     /// be exported.
     live: Option<LiveSession>,
@@ -963,6 +976,10 @@ impl Worker {
                 partial,
             } => {
                 if take == self.take.number && self.take.recording {
+                    if let Some(typing) = &self.take.typing {
+                        // The two halves of one text, cut anywhere.
+                        typing.heard(format!("{committed}{partial}"));
+                    }
                     self.take.committed = committed;
                     self.take.partial = partial;
                     self.show_take(&MultiSttSlotStatus::Pending, false);
@@ -1076,6 +1093,10 @@ impl Worker {
             }
             Some(RuntimeEvent::Cancelled(_)) => {
                 self.recording_stopped();
+                // While a take is processed, its own thread does this.
+                if let Some(typing) = self.take.typing.take() {
+                    typing.erase();
+                }
                 self.answer_door(Err(cancelled()));
                 self.emit(UiEvent::Ended(TakeEnd::Cancelled));
             }
@@ -1142,6 +1163,15 @@ impl Worker {
             Some(brain) => brain.services(self.runtime.services(), &pending.context.settings),
             None => Arc::clone(self.runtime.services()),
         };
+        let typed = self
+            .take
+            .typing
+            .take()
+            .map(|typing| Arc::new(TypedDesktop::new(Arc::clone(&services.desktop), typing)));
+        let services = match &typed {
+            Some(typed) => with_desktop(&services, typed.clone()),
+            None => services,
+        };
         let commands = self.commands.clone();
         let spawned = std::thread::Builder::new()
             .name("take".to_owned())
@@ -1149,6 +1179,12 @@ impl Worker {
                 let result = guarded(&services.notices, "Transcription", || {
                     pending.run(&services)
                 });
+                // After an error, what was typed is all there is, so it stays.
+                if let Some(typed) = &typed
+                    && matches!(result, Ok(TakeOutcome::Cancelled | TakeOutcome::NoSpeech))
+                {
+                    typed.erase();
+                }
                 let _ = commands.send(RuntimeCommand::TakeDone(Box::new(result)));
             });
         if let Err(e) = spawned {
@@ -1189,8 +1225,32 @@ impl Worker {
             self.commands.clone(),
         );
         match started {
-            Ok(preview) => self.take.preview = Some(preview),
+            Ok(preview) => {
+                self.take.preview = Some(preview);
+                self.start_typing();
+            }
             Err(e) => log::warn!("No live preview for this take: {e}"),
+        }
+    }
+
+    /// Types the preview into the focused application, if the user wants that
+    /// there. Only a plain dictation: what the other kinds insert is another
+    /// text than the one that is heard, and the door's goes to its caller.
+    fn start_typing(&mut self) {
+        let Some(typist) = &self.typist else {
+            return;
+        };
+        if self.take.kind != TakeKind::Dictate || self.door_take.is_some() {
+            return;
+        }
+        let app = self.runtime.services().desktop.foreground_app();
+        let rule = self.runtime.settings().resolve_text_for_app(app.as_deref());
+        if rule.insert_method != InsertMethod::DirectStreaming {
+            return;
+        }
+        match typist.start(app) {
+            Ok(typing) => self.take.typing = Some(typing),
+            Err(e) => log::warn!("This take is not typed live: {e}"),
         }
     }
 
@@ -1832,6 +1892,20 @@ fn run_files(lease: &FileLease, paths: &[PathBuf], ui: &UiSink) {
     }
 }
 
+/// The same services, except that the text goes to `desktop`.
+fn with_desktop(services: &Services, desktop: Arc<dyn Desktop>) -> Arc<Services> {
+    Arc::new(Services {
+        desktop,
+        cleanup: services.cleanup.clone(),
+        post_process: services.post_process.clone(),
+        merge: services.merge.clone(),
+        history: services.history.clone(),
+        app_data: services.app_data.clone(),
+        notices: Arc::clone(&services.notices),
+        ledger: Arc::clone(&services.ledger),
+    })
+}
+
 /// The same settings, except that the text only goes back to the caller.
 fn without_insertion(settings: &Settings) -> Arc<Settings> {
     let mut settings = settings.clone();
@@ -1849,6 +1923,7 @@ mod tests {
     use fs_core::{SttEngine, SttOptions, SttOutput};
     use fs_settings::AfterInsert;
 
+    use super::typing::testing::FakeKeys;
     use super::*;
 
     struct FakeEngine;
@@ -1949,6 +2024,7 @@ mod tests {
             UiEvent::FixFailed(_) => "fix failed",
             UiEvent::HistoryChanged => "history",
             UiEvent::Speaking(_) => "speaking",
+            UiEvent::ModelSelected(_) => "model selected",
         }
     }
 
@@ -1996,6 +2072,7 @@ mod tests {
                 unloaded: false,
                 take: CurrentTake::default(),
                 stream_source: None,
+                typist: None,
                 live: None,
                 live_count: 0,
                 last_entry: None,
@@ -2037,6 +2114,98 @@ mod tests {
             self.worker
                 .on_command(RuntimeCommand::External(TakeKind::Dictate));
         }
+
+        /// Lets dictations type while they are spoken, into the document that
+        /// is returned.
+        fn types_live(&mut self) -> Arc<FakeKeys> {
+            let keys = Arc::new(FakeKeys::default());
+            self.worker.typist = Some(Typist::new(keys.clone()));
+            let mut settings = Settings::default();
+            settings.text.insert_method = InsertMethod::DirectStreaming;
+            self.worker
+                .on_command(RuntimeCommand::SetSettings(Arc::new(settings)));
+            keys
+        }
+
+        /// What the live preview does when it hears `text`. There is no model
+        /// to stream with here, so it is also what starts the typing.
+        fn hears(&mut self, committed: &str, partial: &str) {
+            if self.worker.take.typing.is_none() {
+                self.worker.start_typing();
+            }
+            self.worker.on_command(RuntimeCommand::PreviewText {
+                take: self.worker.take.number,
+                committed: committed.to_owned(),
+                partial: partial.to_owned(),
+            });
+        }
+    }
+
+    #[test]
+    fn a_dictation_typed_live_ends_as_the_final_text() {
+        let mut bench = Bench::ready();
+        let keys = bench.types_live();
+        bench.toggle();
+        bench.hears("hello", " wor");
+        keys.expect("hello wor");
+        bench.hears("hello wort", "h");
+        keys.expect("hello worth");
+        bench.toggle();
+        assert!(bench.worker.take.typing.is_none(), "the take has it now");
+        bench.pump();
+        assert_eq!(bench.seen().last(), Some(&"delivered"));
+        let typed = keys.document().text.to_lowercase();
+        assert_eq!(typed.matches("hello").count(), 1, "{typed}");
+        assert!(typed.contains("hello world"), "{typed}");
+        assert!(bench.inserted().is_empty(), "nothing is inserted twice");
+    }
+
+    #[test]
+    fn a_cancelled_dictation_leaves_nothing_behind() {
+        let mut bench = Bench::ready();
+        let keys = bench.types_live();
+        bench.toggle();
+        bench.hears("hello", "");
+        keys.expect("hello");
+        bench.worker.on_command(RuntimeCommand::Cancel);
+        keys.expect("");
+        // The next take starts from nothing.
+        bench.toggle();
+        bench.hears("again", "");
+        keys.expect("again");
+        assert!(bench.inserted().is_empty());
+    }
+
+    #[test]
+    fn only_a_plain_dictation_that_should_be_typed_live_is() {
+        let typing = |bench: &mut Bench| {
+            bench.hears("hello", "");
+            bench.worker.take.typing.is_some()
+        };
+        let mut bench = Bench::ready();
+        let _keys = bench.types_live();
+        bench
+            .worker
+            .on_command(RuntimeCommand::External(TakeKind::PostProcess));
+        assert!(!typing(&mut bench), "its text is another one");
+
+        let mut bench = Bench::ready();
+        let _keys = bench.types_live();
+        let (started, _has_started) = mpsc::channel();
+        bench.worker.on_command(RuntimeCommand::DoorStart {
+            limit: Duration::from_secs(30),
+            started,
+            text: mpsc::channel().0,
+        });
+        assert!(!typing(&mut bench), "the caller gets the text");
+
+        let mut bench = Bench::ready();
+        let _keys = bench.types_live();
+        bench
+            .worker
+            .on_command(RuntimeCommand::SetSettings(Arc::new(Settings::default())));
+        bench.toggle();
+        assert!(!typing(&mut bench), "the text is pasted at the end");
     }
 
     #[test]

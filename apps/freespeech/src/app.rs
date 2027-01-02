@@ -388,6 +388,7 @@ struct Shell {
     downloads: BTreeMap<String, services::Download>,
     llama_start: Arc<AtomicBool>,
     litert_start: Arc<AtomicBool>,
+    litert_download: Arc<AtomicBool>,
     /// Counts what is spoken, so the end of an old text does not hide a new one.
     speech: u64,
     update: Option<Box<fs_update::Update>>,
@@ -456,6 +457,7 @@ impl Shell {
                 channel: release_channel_from_setting(settings.app.update_channel),
                 state: UpdateState::Unknown,
             },
+            claude_models: library::claude_models(),
             ..ShellSnapshot::default()
         };
         Ok(Self {
@@ -510,6 +512,7 @@ impl Shell {
             downloads: BTreeMap::new(),
             llama_start: Arc::default(),
             litert_start: Arc::default(),
+            litert_download: Arc::default(),
             speech: 0,
             update: None,
             staged: None,
@@ -753,6 +756,7 @@ impl Shell {
             self.refresh_all(cx);
         }
         self.write_probe(cx);
+        self.schedule_update_check(cx);
         while self.fatal.is_none()
             && let Ok(event) = inbox.recv().await
         {
@@ -939,6 +943,11 @@ impl Shell {
                 self.refresh_statistics(cx);
             }
             UiEvent::Speaking(on) => self.speaking_elsewhere(cx, on),
+            // The runtime loads it, the file is saved once things settle.
+            UiEvent::ModelSelected(id) => {
+                self.change_settings(cx, |settings| settings.recognition.model = id);
+                self.push_snapshot(cx);
+            }
         }
     }
 

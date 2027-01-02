@@ -4,6 +4,10 @@
 //! rewrites words that are already on screen, only the characters that changed light up again; the
 //! rest stay where they are.
 //!
+//! The **épuré** presentation ([`LiveCanvasView::set_epure`]) is the full-bleed variant: true
+//! black, the circular scope with its inner waveform, white committed text with an electric-cyan
+//! tentative tail, and every control folded into a `TELEMETRY` drawer.
+//!
 //! **Cost.** One frame callback while the view is active. It repaints for a new scope `seq`, a new
 //! word or a fade that moved on by one of its [`FADE_STEPS`]; the text is laid out again only for
 //! the last two.
@@ -14,11 +18,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use fs_settings::OverlayScopeSettings;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Rgba, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
 };
 
 use crate::overlay_scope::{OverlayScopeConfig, ScopeMode, ScopeReader, overlay_scope, poll_scope};
@@ -84,6 +89,12 @@ pub struct LiveCanvasView {
 
     is_session_active: bool,
     is_chromeless: bool,
+    is_epure: bool,
+    is_telemetry_open: bool,
+    /// The scope mode to give back when the épuré presentation ends.
+    mode_before_epure: ScopeMode,
+    /// Bytes of the volatile tail at the end of `target`.
+    tail_len: usize,
     reduced_motion: bool,
     caret_on: bool,
     last_caret_at: Option<Instant>,
@@ -174,6 +185,10 @@ impl LiveCanvasView {
             repaints: 0,
             is_session_active: false,
             is_chromeless: false,
+            is_epure: false,
+            is_telemetry_open: false,
+            mode_before_epure: ScopeMode::default(),
+            tail_len: 0,
             reduced_motion: false,
             caret_on: true,
             last_caret_at: None,
@@ -219,7 +234,9 @@ impl LiveCanvasView {
         self.stream_bytes = committed.len() + tentative.len();
         let (committed, tentative) = skip_bytes(committed, tentative, self.cleared_bytes);
         let target = self.transcript.stream(committed, tentative);
+        let tail_moved = self.set_tail(tentative.len());
         self.retarget(target, Instant::now(), cx);
+        self.retint_if(tail_moved, cx);
     }
 
     /// Takes the running chunk's final text; the next stream continues after it.
@@ -227,7 +244,9 @@ impl LiveCanvasView {
         let target = self.transcript.finish(text, self.cleared_bytes);
         self.stream_bytes = 0;
         self.cleared_bytes = 0;
+        let tail_moved = self.set_tail(0);
         self.retarget(target, Instant::now(), cx);
+        self.retint_if(tail_moved, cx);
     }
 
     /// Hides everything said so far. What is said next appears on an empty canvas, even within
@@ -286,12 +305,67 @@ impl LiveCanvasView {
     pub fn set_theme(&mut self, tokens: ThemeTokens, faces: Typefaces, cx: &mut Context<Self>) {
         self.tokens = tokens;
         self.faces = faces;
+        self.repaint_theme(cx);
+    }
+
+    /// Hands the ladders the colours being painted and lays the words out again.
+    fn repaint_theme(&mut self, cx: &mut Context<Self>) {
+        let tokens = self.paint_tokens();
         for ladder in [&self.font_ladder, &self.opacity_ladder] {
             ladder.update(cx, |ladder, cx| ladder.set_tokens(tokens, cx));
         }
         self.layout = Rc::default();
         self.rebuild_content();
         cx.notify();
+    }
+
+    /// The theme's colours, or in the épuré presentation the dark palette on true black.
+    fn paint_tokens(&self) -> ThemeTokens {
+        if !self.is_epure {
+            return self.tokens;
+        }
+        let dark = if self.tokens.is_dark {
+            self.tokens
+        } else {
+            ThemeTokens::amoled()
+        };
+        ThemeTokens {
+            ground: rgb(0x00_00_00),
+            ..dark
+        }
+    }
+
+    /// Enters or leaves the full-bleed épuré presentation. Entering shows the circular scope with
+    /// the telemetry drawer folded; leaving gives the previous scope mode back.
+    pub fn set_epure(&mut self, epure: bool, cx: &mut Context<Self>) {
+        if self.is_epure == epure {
+            return;
+        }
+        self.is_epure = epure;
+        self.is_telemetry_open = false;
+        if epure {
+            self.mode_before_epure = self.mode;
+            self.mode = ScopeMode::Circular;
+        } else {
+            self.mode = self.mode_before_epure;
+        }
+        self.repaint_theme(cx);
+    }
+
+    #[must_use]
+    pub fn is_epure(&self) -> bool {
+        self.is_epure
+    }
+
+    /// Opens or folds the épuré presentation's drawer of controls.
+    pub fn toggle_telemetry(&mut self, cx: &mut Context<Self>) {
+        self.is_telemetry_open = !self.is_telemetry_open;
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn is_telemetry_open(&self) -> bool {
+        self.is_telemetry_open
     }
 
     /// The words on screen.
@@ -338,6 +412,7 @@ impl LiveCanvasView {
     pub fn set_chromeless(&mut self, chromeless: bool, cx: &mut Context<Self>) {
         if self.is_chromeless != chromeless {
             self.is_chromeless = chromeless;
+            self.rebuild_content();
             cx.notify();
         }
     }
@@ -408,8 +483,33 @@ impl LiveCanvasView {
 
     fn empty(&mut self, cx: &mut Context<Self>) {
         self.target.clear();
+        self.tail_len = 0;
         self.show_everything();
         cx.notify();
+    }
+
+    /// Records the volatile tail's length. Returns whether what is painted changes with it.
+    fn set_tail(&mut self, len: usize) -> bool {
+        let moved = self.tail_len != len;
+        self.tail_len = len;
+        moved && (self.is_epure || self.is_chromeless)
+    }
+
+    fn retint_if(&mut self, moved: bool, cx: &mut Context<Self>) {
+        if moved {
+            self.rebuild_content();
+            cx.notify();
+        }
+    }
+
+    /// Where the tinted tail starts in the words on screen; only the full-bleed presentations
+    /// tint it.
+    fn tail_from(&self) -> Option<usize> {
+        if !(self.is_epure || self.is_chromeless) || self.tail_len == 0 {
+            return None;
+        }
+        let from = self.target.len().checked_sub(self.tail_len)?;
+        (from < self.shown.len()).then(|| floor_boundary(&self.shown, from))
     }
 
     fn retarget(&mut self, target: String, now: Instant, cx: &mut Context<Self>) {
@@ -563,12 +663,22 @@ impl LiveCanvasView {
 
     /// Makes the painted content from the words and their fades.
     fn rebuild_content(&mut self) {
-        let mut content = TranscriptContent::new(self.shown.clone(), self.tokens.text);
-        content.spans = self
-            .fades
-            .iter()
-            .map(|fade| (fade.range.clone(), fade_color(fade.step, &self.tokens)))
-            .collect();
+        let tokens = self.paint_tokens();
+        let mut content = TranscriptContent::new(self.shown.clone(), tokens.text);
+        let tail_from = self.tail_from();
+        if let Some(from) = tail_from {
+            content.spans.push((from..self.shown.len(), tokens.accent));
+        }
+        // A later span wins, so a settling word overrides the tail and ends on its colour.
+        content.spans.extend(self.fades.iter().map(|fade| {
+            let color = if tail_from.is_some_and(|from| fade.range.start >= from) {
+                let t = fade.step as f32 / FADE_STEPS as f32;
+                tokens.accent.alpha(0.3 + 0.7 * t)
+            } else {
+                fade_color(fade.step, &tokens)
+            };
+            (fade.range.clone(), color)
+        }));
         self.content = Rc::new(content);
     }
 
@@ -582,8 +692,49 @@ impl LiveCanvasView {
         }
     }
 
+    fn telemetry_toggle(&self, cx: &mut Context<Self>) -> Div {
+        let tokens = self.paint_tokens();
+        let is_open = self.is_telemetry_open;
+        let icon = if is_open {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronUp
+        };
+        let lit = tokens.text;
+        let accent = tokens.accent;
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .justify_center()
+            .py(px(space::M))
+            .child(
+                div()
+                    .id("canvas-telemetry-toggle")
+                    .debug_selector(|| "canvas-telemetry-toggle".to_owned())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::M))
+                    .px(px(space::L))
+                    .py(px(space::S))
+                    .bg(tokens.ground)
+                    .border_1()
+                    .border_color(if is_open { accent } else { tokens.hairline })
+                    .rounded(px(tokens.radius))
+                    .text_size(px(text_size::LABEL))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(if is_open { accent } else { tokens.dim })
+                    .cursor_pointer()
+                    .hover(move |style| style.border_color(accent).text_color(lit))
+                    .child(Icon::new(icon).xsmall())
+                    .child("TELEMETRY")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_telemetry(cx))),
+            )
+    }
+
     fn slot_drawer(&self) -> Div {
-        let tokens = self.tokens;
+        let tokens = self.paint_tokens();
         let mono = self.faces.mono.clone();
         div()
             .debug_selector(|| "canvas-slot-drawer".to_owned())
@@ -677,7 +828,7 @@ impl LiveCanvasView {
     }
 
     fn controls(&self, cx: &mut Context<Self>) -> Div {
-        let tokens = self.tokens;
+        let tokens = self.paint_tokens();
         let modes = ScopeMode::ALL
             .into_iter()
             .enumerate()
@@ -768,20 +919,29 @@ impl LiveCanvasView {
                 &tokens,
                 Some(clear),
             ))
-            .child(text_button(
-                "canvas-chromeless-toggle",
-                "Compact",
-                tokens.highlight,
-                1.0,
-                &tokens,
-                Some(toggle_compact),
-            ))
+            .when(!self.is_epure, |bar| {
+                bar.child(text_button(
+                    "canvas-chromeless-toggle",
+                    "Compact",
+                    tokens.highlight,
+                    1.0,
+                    &tokens,
+                    Some(toggle_compact),
+                ))
+            })
     }
 }
 
 impl Render for LiveCanvasView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = self.tokens;
+        let tokens = self.paint_tokens();
+        let show_chrome = if self.is_epure {
+            self.is_telemetry_open
+        } else {
+            !self.is_chromeless
+        };
+        // The épuré ring floats clear of the window's edges.
+        let scope_inset = if self.is_epure { space::XL * 3.0 } else { 0.0 };
         let style = TranscriptStyle {
             size: self.font_size,
             leading: self.font_size * 1.35,
@@ -790,13 +950,14 @@ impl Render for LiveCanvasView {
         };
         let scope = overlay_scope(Rc::clone(&self.reader), self.scope_config(), tokens)
             .absolute()
-            .top_0()
+            .top(px(scope_inset))
+            .bottom(px(scope_inset))
             .left_0()
-            .size_full();
+            .right_0();
         let words =
             transcript_canvas(Rc::clone(&self.content), Rc::clone(&self.layout), style).size_full();
         let show_caret = self.is_session_active && (self.reduced_motion || self.caret_on);
-        let expand_pill = self.is_chromeless.then(|| {
+        let expand_pill = (self.is_chromeless && !self.is_epure).then(|| {
             let view = cx.entity().downgrade();
             let expand: ViewAction = Rc::new(move |_, cx| {
                 let _ = view.update(cx, |this, cx| this.set_chromeless(false, cx));
@@ -848,11 +1009,12 @@ impl Render for LiveCanvasView {
                     }),
             )
             .children(expand_pill)
-            .when(!self.is_chromeless && !self.slots.is_empty(), |canvas| {
+            .when(show_chrome && !self.slots.is_empty(), |canvas| {
                 canvas.child(self.slot_drawer())
             })
-            .when(!self.is_chromeless, |canvas| {
-                canvas.child(self.controls(cx))
+            .when(show_chrome, |canvas| canvas.child(self.controls(cx)))
+            .when(self.is_epure, |canvas| {
+                canvas.child(self.telemetry_toggle(cx))
             })
     }
 }

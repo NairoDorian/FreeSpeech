@@ -19,6 +19,7 @@ use super::desktop::SettingsCell;
 use super::engines::model_file;
 use super::voice::Voice;
 use super::{RuntimeCommand, UiEvent, UiSink, transcribe_samples};
+use crate::models;
 
 /// A one-shot dictation ends after this much silence, once something was said.
 const END_OF_SPEECH: Duration = Duration::from_millis(1500);
@@ -168,6 +169,29 @@ impl AppDoor {
         }))
     }
 
+    /// Dictates with another model from now on. The shell owns the settings, so
+    /// it makes the change; the model is loaded once no recording needs the old
+    /// one.
+    fn select_model(&self, model_id: &str) -> Result<Value, FsError> {
+        let id = model_id.trim();
+        if id.is_empty() {
+            return Err(FsError::new("engine.no_model", "No model was named")
+                .with_remedy("Pass the id of a downloaded model from list_models"));
+        }
+        // An id names one file of a model, or the model and so its default file.
+        let is_known =
+            models::find(id).is_some() || fs_store::catalog().iter().any(|model| model.id == id);
+        if !is_known || model_file(&self.models, id).is_none() {
+            return Err(FsError::new(
+                "engine.model_not_downloaded",
+                format!("The model {id} is not downloaded"),
+            )
+            .with_remedy("Download it in the app first, or pick a downloaded one"));
+        }
+        (self.ui)(UiEvent::ModelSelected(id.to_owned()));
+        Ok(json!({ "selected": id, "reloading": true }))
+    }
+
     fn statistics(&self, days: u32) -> Result<Value, FsError> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -273,7 +297,7 @@ impl DoorBackend for AppDoor {
                 (self.ui)(UiEvent::Speaking(false));
                 Ok(json!({ "speaking": false }))
             }
-            DoorVerb::ModelSelect { .. } => Err(unsupported()),
+            DoorVerb::ModelSelect { model_id } => self.select_model(model_id),
         }
     }
 }
@@ -310,6 +334,13 @@ mod tests {
     }
 
     fn door(ui: UiSink) -> (Arc<AppDoor>, mpsc::Receiver<RuntimeCommand>) {
+        door_with_models(ui, PathBuf::from("missing"))
+    }
+
+    fn door_with_models(
+        ui: UiSink,
+        models: PathBuf,
+    ) -> (Arc<AppDoor>, mpsc::Receiver<RuntimeCommand>) {
         let settings = Arc::new(Settings::default());
         let (commands, inbox) = mpsc::channel();
         let services = Services {
@@ -328,9 +359,54 @@ mod tests {
             ui,
             Arc::new(ScopeTap::new(&settings)),
             Arc::new(services),
-            PathBuf::from("missing"),
+            models,
         );
         (Arc::new(door), inbox)
+    }
+
+    #[test]
+    fn only_a_model_that_is_there_can_be_selected() {
+        let folder = std::env::temp_dir().join(format!("fs-door-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut ids = fs_store::catalog()
+            .iter()
+            .map(|model| model.id.as_str())
+            .filter(|id| models::find(id).is_some())
+            .filter(|id| fs_store::local_model_path(&folder, id).is_some());
+        let here = ids.next().expect("the catalog has a model");
+        let elsewhere = ids.next().expect("the catalog has another model");
+        for id in [here, "no/such/model.gguf"] {
+            let path = fs_store::local_model_path(&folder, id).expect("a model path");
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a folder");
+            std::fs::write(path, b"model").expect("written");
+        }
+
+        let selected = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&selected);
+        let ui: UiSink = Arc::new(move |event: UiEvent| {
+            if let UiEvent::ModelSelected(id) = event {
+                heard.lock().expect("not poisoned").push(id);
+            }
+        });
+        let (door, _inbox) = door_with_models(ui, folder.clone());
+        let select = |id: &str| {
+            door.perform(&DoorVerb::ModelSelect {
+                model_id: id.to_owned(),
+            })
+        };
+
+        let answer = select(&format!("  {here} ")).expect("selected");
+        assert_eq!(answer, json!({ "selected": here, "reloading": true }));
+        // Not downloaded, and a file the catalog does not know.
+        for id in [elsewhere, "no/such/model.gguf"] {
+            let refused = select(id).expect_err("refused");
+            assert_eq!(refused.code(), "engine.model_not_downloaded");
+            assert!(refused.remedy().is_some());
+        }
+        let nameless = select("  ").expect_err("refused");
+        assert_eq!(nameless.code(), "engine.no_model");
+        assert_eq!(*selected.lock().expect("not poisoned"), [here]);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

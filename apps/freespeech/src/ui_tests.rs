@@ -179,12 +179,13 @@ fn ultimate_shell_switches_workspaces_and_reports_visual_demand(cx: &mut TestApp
             });
         });
         cx.run_until_parked();
+        // Privacy: opening the Live FFT tab never opens the microphone until the user clicks Start listening.
         assert_eq!(
             view.read_with(cx, |root, cx| root.visuals_demand(cx)),
-            (false, true)
+            (false, false)
         );
         assert!(
-            commands
+            !commands
                 .lock()
                 .unwrap()
                 .contains(&ShellCommand::StartLiveFft)

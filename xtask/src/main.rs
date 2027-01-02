@@ -6,6 +6,7 @@ mod brief;
 mod build;
 mod edit_loop;
 mod gate;
+mod icons;
 mod layers;
 mod package;
 mod prune;
@@ -51,6 +52,8 @@ enum Command {
     Package(package::PackageArgs),
     /// Build 18-key `latest.json` updater manifest and `SHA256SUMS.txt`.
     Release(package::ReleaseArgs),
+    /// Regenerate the Resonant Acoustic Frame app icon, tray icons, and PNG assets.
+    Icons,
 }
 
 #[derive(Args)]
@@ -275,6 +278,7 @@ fn run(cli: Cli) -> Result<()> {
         Command::Prune(args) => prune::run(args.dry_run),
         Command::Package(args) => package::run_package(&args),
         Command::Release(args) => package::run_release(&args),
+        Command::Icons => icons::run(),
     }
 }
 

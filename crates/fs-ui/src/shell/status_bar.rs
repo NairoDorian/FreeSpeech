@@ -257,7 +257,7 @@ impl UltimateShellView {
             .child(body);
         let positioned = match popover {
             StatusPopover::Engine => panel.left(parts::sz(2.0)),
-            StatusPopover::Audio => panel.left(parts::sz(super::RAIL_WIDTH)),
+            StatusPopover::Audio => panel.left(parts::sz(self.rail_width())),
             StatusPopover::Latency => panel.right(parts::sz(180.0)),
             StatusPopover::Notices => panel.right(parts::sz(2.0)),
         };

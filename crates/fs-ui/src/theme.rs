@@ -1,4 +1,4 @@
-//! Design tokens: one compact, square, AMOLED-first palette and the kit theme derived from it.
+//! Design tokens: one compact, sharp, obsidian-first palette and the kit theme derived from it.
 //!
 //! [`ThemeTokens`] is `Copy`, so a canvas paint closure captures it without allocating. Views read
 //! tokens and never spell a colour by hand; [`apply_theme`] pushes the same values into the kit's
@@ -116,7 +116,7 @@ pub struct ThemeTokens {
     pub danger: Rgba,
     pub warning: Rgba,
     pub ok: Rgba,
-    /// Corner radius in logical pixels: [`CHAMFER`] or `0.0`.
+    /// Corner radius in logical pixels: `0.0` (sharp, the default) or [`CHAMFER`].
     pub radius: f32,
 }
 
@@ -127,44 +127,45 @@ impl Default for ThemeTokens {
 }
 
 impl ThemeTokens {
-    /// True-black palette with the neon-cyan accent and violet hover highlight.
+    /// **Obsidian Precision**, the default dark palette: cool slate surfaces, ice ink and an
+    /// electric-cyan accent whose hover highlight is a lighter cyan ice.
     #[must_use]
     pub fn amoled() -> Self {
         Self {
             is_dark: true,
-            ground: rgb(0x00_00_00),
-            raised: rgb(0x0b_0b_0c),
-            panel: rgb(0x11_11_14),
-            hairline: rgb(0x2c_2c_30),
-            text: rgb(0xff_ff_ff),
-            dim: rgb(0x9a_9a_a2),
+            ground: rgb(0x0b_0e_11),
+            raised: rgb(0x09_0c_0f),
+            panel: rgb(0x10_15_1c),
+            hairline: rgb(0x1f_2b_36),
+            text: rgb(0xe6_f1_f3),
+            dim: rgb(0x8a_9f_ab),
             accent: rgb(0x1f_e0_ff),
-            highlight: rgb(0xa0_8c_ff),
+            highlight: rgb(0x38_e8_ff),
             danger: rgb(0xff_4d_5e),
-            warning: rgb(0xe6_b4_50),
-            ok: rgb(0x3d_d6_8c),
-            radius: CHAMFER,
+            warning: rgb(0xf0_b8_4c),
+            ok: rgb(0x2e_e0_8a),
+            radius: 0.0,
         }
     }
 
-    /// Light palette. The accent, highlight and status colours are darkened so they stay readable
-    /// as text on white, and card borders use a firmer hairline for crisp separation.
+    /// **Technical Paper**, the light palette: white cards on cool paper, with the accent,
+    /// highlight and status colours deepened so they stay readable as text on every surface.
     #[must_use]
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            ground: rgb(0xff_ff_ff),
-            raised: rgb(0xf6_f6_f8),
-            panel: rgb(0xee_ee_f1),
-            hairline: rgb(0xb4_b4_be),
-            text: rgb(0x0b_0b_0c),
-            dim: rgb(0x5c_5c_66),
-            accent: rgb(0x00_73_8c),
-            highlight: rgb(0x5b_42_c4),
+            ground: rgb(0xf2_f4_f5),
+            raised: rgb(0xe8_ec_ef),
+            panel: rgb(0xff_ff_ff),
+            hairline: rgb(0xa6_b5_bf),
+            text: rgb(0x10_14_18),
+            dim: rgb(0x46_58_63),
+            accent: rgb(0x00_6b_80),
+            highlight: rgb(0x07_58_6b),
             danger: rgb(0xc4_1e_33),
             warning: rgb(0x86_5c_00),
-            ok: rgb(0x12_74_4a),
-            radius: CHAMFER,
+            ok: rgb(0x0e_72_4a),
+            radius: 0.0,
         }
     }
 
@@ -547,6 +548,19 @@ mod tests {
                 }
             }
             assert!(contrast_ratio(tokens.on_accent(), tokens.accent) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn the_cyan_family_never_drifts_into_violet() {
+        for tokens in [ThemeTokens::amoled(), ThemeTokens::light()] {
+            for color in [tokens.accent, tokens.highlight] {
+                assert!(
+                    color.g > color.r && color.b > color.r,
+                    "{color:?} is not cyan"
+                );
+            }
+            assert_eq!(tokens.radius, 0.0, "corners are sharp by default");
         }
     }
 

@@ -480,7 +480,7 @@ pub const GEMMA4_PRESETS: &[GemmaPresetInfo] = &[
         label: "Gemma 4 E2B",
         repo: "litert-community/gemma-4-E2B-it-litert-lm",
         filename: "gemma-4-E2B-it.litertlm",
-        approx_gb: "1.6 GB",
+        approx_gb: "~2.3 GB",
         recommended: false,
     },
     GemmaPresetInfo {
@@ -488,7 +488,7 @@ pub const GEMMA4_PRESETS: &[GemmaPresetInfo] = &[
         label: "Gemma 4 E4B",
         repo: "litert-community/gemma-4-E4B-it-litert-lm",
         filename: "gemma-4-E4B-it.litertlm",
-        approx_gb: "2.8 GB",
+        approx_gb: "~3.5 GB",
         recommended: true,
     },
     GemmaPresetInfo {
@@ -496,15 +496,15 @@ pub const GEMMA4_PRESETS: &[GemmaPresetInfo] = &[
         label: "Gemma 4 12B",
         repo: "litert-community/gemma-4-12B-it-litert-lm",
         filename: "gemma-4-12B-it.litertlm",
-        approx_gb: "7.4 GB",
+        approx_gb: "~7.5 GB",
         recommended: false,
     },
     GemmaPresetInfo {
-        id: "gemma-4-26B-it",
-        label: "Gemma 4 26B",
-        repo: "litert-community/gemma-4-26B-it-litert-lm",
-        filename: "gemma-4-26B-it.litertlm",
-        approx_gb: "15.8 GB",
+        id: "gemma-4-26B-A4B-it",
+        label: "Gemma 4 26B A4B",
+        repo: "litert-community/gemma-4-26B-A4B-it-litert-lm",
+        filename: "gemma-4-26B-A4B-it.litertlm",
+        approx_gb: "~16.9 GB",
         recommended: false,
     },
 ];
@@ -1301,6 +1301,8 @@ pub enum ShellCommand {
     StartLiteRt,
     StopLiteRt,
     SelectLiteRtPreset(String),
+    /// Fetches a curated preset (by id) from its repository.
+    DownloadLiteRtPreset(String),
     ImportLiteRtModel,
     SetLiteRtBackend(LiteRtBackend),
     SetLiteRtSpeculative(bool),

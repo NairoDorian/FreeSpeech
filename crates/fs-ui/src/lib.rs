@@ -7,6 +7,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod brand;
 pub mod live_canvas;
 pub mod live_fft_view;
 pub mod overlay_scope;
@@ -21,6 +22,7 @@ mod widgets;
 #[cfg(all(test, feature = "ui-test"))]
 mod ui_tests;
 
+pub use brand::{BrandState, brand_lockup, brand_mark};
 pub use live_canvas::LiveCanvasView;
 pub use live_fft_view::{
     FftReader, LiveFftActions, LiveFftView, WaterfallRing, frequency_to_note, share_fft_reader,

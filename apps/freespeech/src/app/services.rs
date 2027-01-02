@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use fs_app::llm::{AgyCompletion, ClaudeCodeCompletion, Completion as _};
+use fs_app::llm::{AgyCompletion, ClaudeCodeCompletion, Completion as _, Gemma4Preset};
 use fs_app::validator::PromptPair;
 use fs_core::{FsError, NoticeSeverity, NoticeSource};
-use fs_settings::LiteRtSettings;
+use fs_settings::{LiteRtSettings, Settings};
 use fs_store::DownloadEvent;
 use fs_ui::shell::{
     CliModelOption, DownloadProgress, LlamaRunState, LocalServerViewState, TtsReadiness,
@@ -30,6 +30,10 @@ const SERVER_POLL: Duration = Duration::from_secs(1);
 /// A model that was just unloaded may hold its file for a moment.
 const DELETE_ATTEMPTS: u32 = 10;
 const DELETE_PAUSE: Duration = Duration::from_millis(300);
+/// Long enough for the start to be over before the network is used.
+const STARTUP_UPDATE_CHECK: Duration = Duration::from_secs(15);
+/// The notice about a new version.
+const UPDATE_AVAILABLE: &str = "update.available";
 
 /// A model on its way.
 pub(super) struct Download {
@@ -43,6 +47,12 @@ fn renew(flag: &mut Arc<AtomicBool>) -> Arc<AtomicBool> {
     flag.store(true, Ordering::Release);
     *flag = Arc::new(AtomicBool::new(false));
     Arc::clone(flag)
+}
+
+/// Whether the look at startup is still wanted: the user may have switched it
+/// off or looked themselves meanwhile.
+fn wants_startup_check(settings: &Settings, now: &UpdateState) -> bool {
+    settings.app.update_checks && *now == UpdateState::Unknown
 }
 
 impl Shell {
@@ -365,21 +375,65 @@ impl Shell {
         self.push_snapshot(cx);
     }
 
-    pub(super) fn select_litert_preset(&mut self, cx: &mut AsyncApp, id: &str) {
-        let Some(preset) = fs_app::llm::find_gemma4_preset(id) else {
+    /// The Gemma model `id` names. A notice says so when there is none.
+    fn litert_preset(&self, id: &str) -> Option<&'static Gemma4Preset> {
+        let preset = fs_app::llm::find_gemma4_preset(id);
+        if preset.is_none() {
             self.raise(
                 NoticeSource::App,
                 NoticeSeverity::Error,
                 "llm.unknown_preset",
                 format!("There is no model named {id}"),
             );
+        }
+        preset
+    }
+
+    pub(super) fn select_litert_preset(&mut self, cx: &mut AsyncApp, id: &str) {
+        if let Some(preset) = self.litert_preset(id) {
+            self.change_litert(cx, |litert| use_preset(litert, preset));
+        }
+    }
+
+    /// Fetches a Gemma model with the `litert-lm` program and then uses it.
+    /// Asking again, for this model or another, ends the download before.
+    pub(super) fn download_litert_preset(&mut self, id: &str) {
+        let Some(preset) = self.litert_preset(id) else {
             return;
         };
-        self.change_litert(cx, |litert| {
-            preset.repo.clone_into(&mut litert.model_repo);
-            preset.filename.clone_into(&mut litert.model_file);
-            // An imported file would win over the preset.
-            litert.model_path = None;
+        let cancel = renew(&mut self.litert_download);
+        self.raise(
+            NoticeSource::App,
+            NoticeSeverity::Info,
+            "llm.litert_downloading",
+            format!(
+                "Downloading {} ({}) via litert-lm...",
+                preset.id, preset.approx_size_gb
+            ),
+        );
+        let (settings, events) = (self.settings.litert.clone(), self.events.clone());
+        self.thread("litert-download", move || {
+            let done = fs_app::llm::import_preset_via_cli(&settings, preset, &cancel);
+            events.post(move |shell, cx| {
+                // Whoever ended it knows.
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                match done {
+                    Ok(model) => {
+                        log::info!("litert-lm imported {model}");
+                        shell.raise(
+                            NoticeSource::App,
+                            NoticeSeverity::Info,
+                            "llm.litert_downloaded",
+                            format!("{} was downloaded and is used from now on", preset.id),
+                        );
+                        shell.change_litert(cx, |litert| use_preset(litert, preset));
+                        shell.refresh_programs(cx);
+                    }
+                    Err(e) => shell.report(NoticeSource::App, &e),
+                }
+            });
         });
     }
 
@@ -472,7 +526,7 @@ impl Shell {
 
     fn show_cli_models(&mut self, cx: &mut AsyncApp, agy: Vec<CliModelOption>) {
         self.view.agy_models.clone_from(&agy);
-        // The claude command cannot list its models; the view knows them.
+        // The claude command cannot list its models; the known ones stay.
         let claude = self.view.claude_models.clone();
         if let Some(main) = &self.main {
             main.update(cx, |root, _, cx| root.set_cli_models(agy, claude, cx));
@@ -627,9 +681,32 @@ impl Shell {
         self.update = None;
         self.staged = None;
         self.view.update.state = UpdateState::Unknown;
+        self.runtime
+            .notices()
+            .dismiss(NoticeSource::Updater, UPDATE_AVAILABLE);
+    }
+
+    /// Looks for an update once, a while after the start. Nobody asked, so no
+    /// window opens: a notice tells of a new version, and a failed look is only
+    /// shown where updates are.
+    pub(super) fn schedule_update_check(&self, cx: &AsyncApp) {
+        let wanted = self.settings.app.update_checks && !fs_update::disabled_by_environment();
+        if self.headless || !wanted {
+            return;
+        }
+        self.later(cx, STARTUP_UPDATE_CHECK, |shell, cx| {
+            if wants_startup_check(&shell.settings, &shell.view.update.state) {
+                shell.look_for_updates(cx, true);
+            }
+        });
     }
 
     pub(super) fn check_for_updates(&mut self, cx: &mut AsyncApp) {
+        self.look_for_updates(cx, false);
+    }
+
+    /// `announce` raises a notice for a new version.
+    fn look_for_updates(&mut self, cx: &mut AsyncApp, announce: bool) {
         self.forget_update();
         self.show_update(cx, UpdateState::Checking);
         let cancel = Arc::clone(&self.update_cancel);
@@ -644,18 +721,31 @@ impl Shell {
             },
             move |shell, cx, found| {
                 if !cancel.load(Ordering::Acquire) {
-                    shell.update_found(cx, found);
+                    shell.update_found(cx, found, announce);
                 }
             },
         );
     }
 
-    fn update_found(&mut self, cx: &mut AsyncApp, found: Result<CheckOutcome, String>) {
+    fn update_found(
+        &mut self,
+        cx: &mut AsyncApp,
+        found: Result<CheckOutcome, String>,
+        announce: bool,
+    ) {
         let state = match found {
             Ok(CheckOutcome::UpToDate | CheckOutcome::Ahead(_)) => UpdateState::UpToDate,
             Ok(CheckOutcome::Available(update)) => {
                 let version = update.version.to_string();
                 self.update = Some(update);
+                if announce {
+                    self.raise(
+                        NoticeSource::Updater,
+                        NoticeSeverity::Info,
+                        UPDATE_AVAILABLE,
+                        format!("Version {version} is available. Install it from the System page"),
+                    );
+                }
                 UpdateState::Available { version }
             }
             // Shown, but a development build is not replaced.
@@ -753,25 +843,54 @@ impl Shell {
         for download in self.downloads.values() {
             download.cancel.store(true, Ordering::Release);
         }
-        for flag in [&self.llama_start, &self.litert_start, &self.update_cancel] {
+        let flags = [
+            &self.llama_start,
+            &self.litert_start,
+            &self.litert_download,
+            &self.update_cancel,
+        ];
+        for flag in flags {
             flag.store(true, Ordering::Release);
         }
     }
 }
 
+/// Voices that come with the models the app can read with: id, label, language.
+const KNOWN_VOICES: [(&str, &str, Option<&str>); 8] = [
+    ("af_heart", "Heart (Kokoro)", Some("en-US")),
+    ("af_bella", "Bella (Kokoro)", Some("en-US")),
+    ("am_adam", "Adam (Kokoro)", Some("en-US")),
+    ("am_michael", "Michael (Kokoro)", Some("en-US")),
+    ("bf_emma", "Emma (Kokoro)", Some("en-GB")),
+    ("bm_george", "George (Kokoro)", Some("en-GB")),
+    ("F2", "F2 (TinyVoca)", None),
+    ("M2", "M2 (TinyVoca)", None),
+];
+
 /// The voices to choose from. The runtime cannot list what a model offers, so
-/// these are the model's own default and the one in the settings.
+/// these are the model's own default, the well-known ones, and the one in the
+/// settings.
 fn voices(configured: &str) -> Vec<VoiceOption> {
-    let voice = |id: &str, label: &str| VoiceOption {
+    let voice = |id: &str, label: &str, language: Option<&str>| VoiceOption {
         id: id.to_owned(),
         label: label.to_owned(),
-        language: None,
+        language: language.map(str::to_owned),
     };
-    let mut voices = vec![voice("", "Default")];
-    if !configured.trim().is_empty() {
-        voices.push(voice(configured, configured));
+    let mut voices = vec![voice("", "Default", None)];
+    voices.extend(KNOWN_VOICES.map(|(id, label, language)| voice(id, label, language)));
+    let configured = configured.trim();
+    if !voices.iter().any(|known| known.id == configured) {
+        voices.push(voice(configured, configured, None));
     }
     voices
+}
+
+/// Makes the server run `preset`.
+fn use_preset(litert: &mut LiteRtSettings, preset: &Gemma4Preset) {
+    preset.repo.clone_into(&mut litert.model_repo);
+    preset.filename.clone_into(&mut litert.model_file);
+    // An imported file would win over the preset.
+    litert.model_path = None;
 }
 
 fn report_unless(cancel: &AtomicBool, events: &Events, started: Result<(), FsError>) {
@@ -841,7 +960,49 @@ mod tests {
             let offered = voices(configured);
             offered.into_iter().map(|voice| voice.id).collect()
         };
-        assert_eq!(ids(""), [""]);
-        assert_eq!(ids("aria"), ["", "aria"]);
+        let offered = [
+            "",
+            "af_heart",
+            "af_bella",
+            "am_adam",
+            "am_michael",
+            "bf_emma",
+            "bm_george",
+            "F2",
+            "M2",
+        ];
+        assert_eq!(ids(""), offered);
+        assert_eq!(ids("  "), offered);
+        // One that is offered already is not offered twice.
+        assert_eq!(ids("bf_emma"), offered);
+        let with_own = ids("aria");
+        assert_eq!(with_own[..offered.len()], offered);
+        assert_eq!(with_own[offered.len()..], ["aria"]);
+    }
+
+    #[test]
+    fn a_downloaded_preset_wins_over_an_imported_file() {
+        let preset = fs_app::llm::find_gemma4_preset("gemma-4-E2B-it").expect("a known model");
+        let mut settings = LiteRtSettings {
+            model_path: Some("models/litert/mine.task".to_owned()),
+            ..LiteRtSettings::default()
+        };
+        use_preset(&mut settings, preset);
+        assert_eq!(settings.model_repo, preset.repo);
+        assert_eq!(settings.model_file, preset.filename);
+        assert_eq!(settings.model_path, None);
+        assert_eq!(litert_model(&settings), preset.id);
+    }
+
+    #[test]
+    fn updates_are_only_looked_for_at_startup_when_wanted_and_not_known_yet() {
+        let mut settings = Settings::default();
+        assert!(wants_startup_check(&settings, &UpdateState::Unknown));
+        // The user was faster: their check or download goes on.
+        assert!(!wants_startup_check(&settings, &UpdateState::Checking));
+        let downloading = UpdateState::Downloading { fraction: 0.5 };
+        assert!(!wants_startup_check(&settings, &downloading));
+        settings.app.update_checks = false;
+        assert!(!wants_startup_check(&settings, &UpdateState::Unknown));
     }
 }

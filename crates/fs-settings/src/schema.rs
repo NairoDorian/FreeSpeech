@@ -497,7 +497,7 @@ impl Default for InterfaceSettings {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
-            corner_style: CornerStyle::Square,
+            corner_style: CornerStyle::Sharp,
             scale: DEFAULT_UI_SCALE,
             colors: BTreeMap::new(),
         }
@@ -516,8 +516,8 @@ pub enum Theme {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CornerStyle {
-    #[default]
     Square,
+    #[default]
     Sharp,
 }
 

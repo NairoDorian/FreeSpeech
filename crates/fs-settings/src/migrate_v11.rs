@@ -614,8 +614,14 @@ fn map_interface(obj: &Map<String, Value>, s: &mut Settings) {
             s.interface.scale = sc.clamp(MIN_UI_SCALE, MAX_UI_SCALE);
         }
     }
+    // Skip legacy v11 default accents so migrated users receive the new
+    // Precision Acoustic electric-cyan identity while preserving genuine custom accents.
+    const LEGACY_DEFAULT_ACCENTS: &[&str] = &["#6366f1", "#faa2ca", "#ef6f9e", "#f472b6"];
     if let Some(accent) = opt_non_empty_str(obj, "custom_accent_color")
         && is_hex_color(&accent)
+        && !LEGACY_DEFAULT_ACCENTS
+            .iter()
+            .any(|legacy| accent.eq_ignore_ascii_case(legacy))
     {
         s.interface.colors.insert("accent".into(), accent);
     }

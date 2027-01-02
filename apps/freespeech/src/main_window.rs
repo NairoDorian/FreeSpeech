@@ -175,7 +175,7 @@ impl MainWindowRoot {
         }
         match shell.visuals_tab() {
             VisualsTab::Overlay | VisualsTab::Canvas => (true, false),
-            VisualsTab::LiveFft => (false, true),
+            VisualsTab::LiveFft => (false, shell.is_fft_listening()),
         }
     }
 }

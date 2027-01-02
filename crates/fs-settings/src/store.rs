@@ -1070,6 +1070,12 @@ fn read_interface(section: Option<&Table>, warnings: &mut Vec<String>) -> Interf
                 }
                 match v.as_str() {
                     Some(hex) if is_hex_color(hex) => {
+                        // Drop the unedited legacy v11 indigo default (`#6366f1`) that earlier
+                        // migrations copied over so users receive FreeSpeech's electric-cyan
+                        // identity; any other custom accent color is preserved verbatim.
+                        if k == "accent" && hex.eq_ignore_ascii_case("#6366f1") {
+                            continue;
+                        }
                         colors.insert(k.clone(), hex.to_owned());
                     }
                     _ => push_warning(

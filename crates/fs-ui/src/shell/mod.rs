@@ -1,7 +1,9 @@
 //! The eight-workspace shell of the settings window.
 //!
-//! [`UltimateShellView`] is a view over a [`ShellSnapshot`]: a workspace rail (`Ctrl+1..8`), a
-//! command palette (`Ctrl+K`), a log console (`F12`) and a 24 px status bar with four popovers.
+//! [`UltimateShellView`] is a view over a [`ShellSnapshot`]: a collapsible sidebar (`Ctrl+1..8`),
+//! a command palette (`Ctrl+K`), a log console (`F12`), a 24 px status bar with four popovers and
+//! a full-bleed Live Canvas mode (`Esc` leaves it). The microphone opens for the Live FFT page
+//! only when the user presses `Start listening`.
 //! It opens no device, file or socket. What the user does leaves as a [`ShellCommand`], and what
 //! the app knows comes in through [`UltimateShellView::set_snapshot`] or the lightweight 30 Hz
 //! setters (`set_levels`, `set_download_progress`, `set_live_stream`, `set_audio_playback`,
@@ -17,6 +19,7 @@ mod command_palette;
 mod controls;
 mod log_console;
 mod parts;
+mod sidebar;
 mod state;
 mod status_bar;
 mod ws_appearance;
@@ -39,13 +42,12 @@ use fs_store::HistoryEntry;
 use gpui_kit::component::input::Escape;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Global,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, rgb,
 };
 
 pub use command_palette::{PaletteAction, PaletteEntry, filter_entries, fuzzy_score};
@@ -69,6 +71,7 @@ use crate::live_fft_view::{FftReader, LiveFftActions, LiveFftView};
 use crate::overlay_scope::ScopeReader;
 use crate::recording_overlay::{OverlayActions, OverlayCard, OverlayOptions, RecordingOverlayView};
 use crate::theme::{ThemeTokens, Typefaces, apply_theme_with_appearance};
+use crate::widgets::ViewAction;
 
 gpui_kit::actions!(
     ultimate_shell,
@@ -89,11 +92,14 @@ gpui_kit::actions!(
 
 /// The key context of the shell's own shortcuts.
 pub const KEY_CONTEXT: &str = "UltimateShell";
-/// Width of the workspace rail, logical pixels at 1× scale.
-pub const RAIL_WIDTH: f32 = 196.0;
+/// Width of the expanded sidebar, logical pixels at 1× scale.
+pub const RAIL_WIDTH: f32 = 220.0;
+/// Width of the sidebar collapsed to icons, logical pixels at 1× scale.
+pub const RAIL_COLLAPSED_WIDTH: f32 = 56.0;
 /// Height of the status bar, logical pixels at 1× scale.
 pub const STATUS_BAR_HEIGHT: f32 = 24.0;
-const TOP_BAR_HEIGHT: f32 = 38.0;
+/// The top bar and the sidebar header share it, so their hairlines meet.
+const TOP_BAR_HEIGHT: f32 = 48.0;
 const PAGE_MAX_WIDTH: f32 = 920.0;
 
 struct ShellKeysBound;
@@ -171,8 +177,11 @@ pub struct UltimateShellView {
     live_fft: Entity<LiveFftView>,
     canvas: Entity<LiveCanvasView>,
     is_overlay_live: bool,
-    is_fft_live: bool,
+    /// Whether the user asked the Live FFT page to open the microphone.
+    is_fft_listening: bool,
     is_canvas_live: bool,
+    is_rail_collapsed: bool,
+    is_full_canvas: bool,
     pub(super) is_preview_running: bool,
     was_live_active: bool,
 
@@ -257,6 +266,20 @@ impl UltimateShellView {
         let canvas = cx
             .new(|cx| LiveCanvasView::new(canvas_reader, scope_settings, tokens, canvas_faces, cx));
         let was_live_active = snapshot.live.is_active;
+        let toggled = view.clone();
+        let start_stop: ViewAction = Rc::new(move |_: &mut Window, cx: &mut App| {
+            let _ = toggled.update(cx, |this, _| {
+                this.emit(if this.snapshot.live.is_active {
+                    ShellCommand::StopLiveMode
+                } else {
+                    ShellCommand::StartLiveMode
+                });
+            });
+        });
+        canvas.update(cx, |canvas, cx| {
+            canvas.set_on_start_stop(Some(start_stop));
+            canvas.set_session_active(was_live_active, cx);
+        });
         if was_live_active {
             let mut committed = snapshot.live.segments.join(" ");
             if !committed.is_empty() {
@@ -276,8 +299,8 @@ impl UltimateShellView {
                 this.is_preview_running = false;
                 this.emit(ShellCommand::StopOverlayPreview);
             }
-            if this.is_fft_live {
-                this.is_fft_live = false;
+            if this.is_fft_listening {
+                this.is_fft_listening = false;
                 this.emit(ShellCommand::StopLiveFft);
             }
         }));
@@ -308,8 +331,10 @@ impl UltimateShellView {
             live_fft,
             canvas,
             is_overlay_live: false,
-            is_fft_live: false,
+            is_fft_listening: false,
             is_canvas_live: false,
+            is_rail_collapsed: false,
+            is_full_canvas: false,
             is_preview_running: false,
             was_live_active,
             expanded_history: BTreeSet::new(),
@@ -357,6 +382,9 @@ impl UltimateShellView {
             view.set_vad_threshold(threshold, cx);
         });
         self.refresh_overlay(cx);
+        let is_session = self.snapshot.live.is_active;
+        self.canvas
+            .update(cx, |view, cx| view.set_session_active(is_session, cx));
 
         let note = self.snapshot.recall.open.clone();
         let note_id = note.as_ref().map(|note| note.id.clone());
@@ -565,6 +593,65 @@ impl UltimateShellView {
         self.console.is_open
     }
 
+    #[must_use]
+    pub fn is_rail_collapsed(&self) -> bool {
+        self.is_rail_collapsed
+    }
+
+    /// Whether the Live Canvas fills the window.
+    #[must_use]
+    pub fn is_full_canvas(&self) -> bool {
+        self.is_full_canvas
+    }
+
+    /// Whether the Live FFT page has the microphone open.
+    #[must_use]
+    pub fn is_fft_listening(&self) -> bool {
+        self.is_fft_listening
+    }
+
+    /// Fills the window with the épuré Live Canvas, or brings the chrome back. Entering selects
+    /// the Visuals workspace's canvas, which is also where leaving lands.
+    pub fn set_full_canvas(&mut self, full: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if full {
+            self.popover = None;
+            self.is_palette_open = false;
+            self.is_full_canvas = true;
+            self.workspace = WorkspaceId::VisualsOverlay;
+            self.visuals_tab = VisualsTab::Canvas;
+            self.canvas.update(cx, |view, cx| view.set_epure(true, cx));
+        } else {
+            self.leave_full_canvas(cx);
+        }
+        self.after_navigation(window, cx);
+    }
+
+    fn leave_full_canvas(&mut self, cx: &mut Context<Self>) {
+        self.is_full_canvas = false;
+        self.canvas.update(cx, |view, cx| view.set_epure(false, cx));
+    }
+
+    /// Opens or closes the microphone for the Live FFT page.
+    pub(super) fn set_fft_listening(
+        &mut self,
+        listening: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_fft_listening == listening {
+            return;
+        }
+        self.is_fft_listening = listening;
+        self.live_fft
+            .update(cx, |view, cx| view.set_active(listening, window, cx));
+        self.emit(if listening {
+            ShellCommand::StartLiveFft
+        } else {
+            ShellCommand::StopLiveFft
+        });
+        cx.notify();
+    }
+
     pub fn show_workspace(
         &mut self,
         workspace: WorkspaceId,
@@ -624,6 +711,8 @@ impl UltimateShellView {
             self.confirm_delete_model = None;
         } else if self.console.is_open {
             self.toggle_console(window, cx);
+        } else if self.is_full_canvas {
+            self.set_full_canvas(false, window, cx);
         } else {
             return false;
         }
@@ -824,15 +913,12 @@ impl UltimateShellView {
             self.overlay
                 .update(cx, |view, cx| view.set_active(overlay, window, cx));
         }
-        if fft != self.is_fft_live {
-            self.is_fft_live = fft;
-            self.live_fft
-                .update(cx, |view, cx| view.set_active(fft, window, cx));
-            self.emit(if fft {
-                ShellCommand::StartLiveFft
-            } else {
-                ShellCommand::StopLiveFft
-            });
+        // Privacy: arriving on the Live FFT page opens nothing; leaving it closes the microphone.
+        if !fft {
+            self.set_fft_listening(false, window, cx);
+        }
+        if !canvas && self.is_full_canvas {
+            self.leave_full_canvas(cx);
         }
         if canvas != self.is_canvas_live {
             self.is_canvas_live = canvas;
@@ -873,6 +959,39 @@ impl UltimateShellView {
             .notices
             .first()
             .map(|notice| SharedString::from(notice.message.clone()));
+        let title = div()
+            .flex()
+            .flex_row()
+            .flex_shrink_1()
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .items_center()
+            .gap(parts::sz(8.0))
+            .child(
+                Icon::new(self.workspace.icon())
+                    .small()
+                    .text_color(tokens.accent),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_size(parts::sz(parts::type_px::CARD_TITLE + 2.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(tokens.text)
+                    .child(self.workspace.title()),
+            );
+        // The search keeps its natural width: it is never the part that gives way.
+        let search = parts::button_with(
+            "top-search",
+            "Search commands…",
+            Some(IconName::Search),
+            parts::ButtonVariant::Default,
+            tokens.accent,
+            &tokens,
+        )
+        .whitespace_nowrap()
+        .child(parts::keycap("Ctrl+K"))
+        .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx)));
         div()
             .flex_none()
             .h(parts::sz(TOP_BAR_HEIGHT))
@@ -880,43 +999,13 @@ impl UltimateShellView {
             .flex_row()
             .items_center()
             .gap(parts::sz(10.0))
-            .px(parts::sz(12.0))
+            .px(parts::sz(14.0))
             .bg(tokens.raised)
             .border_b_1()
             .border_color(tokens.hairline)
-            .child(
-                parts::button_with(
-                    "top-search",
-                    "Search or run…",
-                    Some(IconName::Search),
-                    parts::ButtonVariant::Default,
-                    tokens.accent,
-                    &tokens,
-                )
-                .child(parts::keycap("Ctrl+K"))
-                .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .items_center()
-                    .gap(parts::sz(6.0))
-                    .child(
-                        Icon::new(self.workspace.icon())
-                            .small()
-                            .text_color(tokens.accent),
-                    )
-                    .child(
-                        div()
-                            .text_size(parts::sz(parts::type_px::CARD_TITLE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tokens.text)
-                            .child(self.workspace.title()),
-                    ),
-            )
+            .child(title)
             .child(div().flex_1().min_w(px(0.0)))
+            .child(search)
             .when_some(headline, |bar, headline| {
                 bar.child(
                     parts::button_with(
@@ -927,9 +1016,10 @@ impl UltimateShellView {
                         tokens.warning,
                         &tokens,
                     )
+                    .flex_shrink_1()
+                    .min_w(px(0.0))
                     .max_w(parts::sz(260.0))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
+                    .truncate()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_popover(StatusPopover::Notices, cx);
                     })),
@@ -944,104 +1034,44 @@ impl UltimateShellView {
                     dictate_tone,
                     &tokens,
                 )
+                .min_w(parts::sz(104.0))
                 .on_click(cx.listener(|this, _, _, _| this.emit(ShellCommand::ToggleDictation))),
             )
     }
 
-    fn render_rail(&self, cx: &Context<Self>) -> Div {
-        let tokens = self.tokens;
-        let hover = parts::hover_bg(&tokens);
-        let sel_bg = parts::selection_bg(&tokens);
-        let entries = WorkspaceId::ALL.into_iter().map(|workspace| {
-            let is_on = workspace == self.workspace;
-            let selector = workspace.rail_selector();
-            let tip = format!("{} ({})", workspace.title(), workspace.shortcut_hint());
-            let icon_color = if is_on { tokens.accent } else { tokens.dim };
-            div()
-                .id(selector)
-                .debug_selector(move || selector.to_owned())
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(parts::sz(8.0))
-                .h(parts::sz(32.0))
-                .px(parts::sz(10.0))
-                .border_l_2()
-                .border_color(if is_on { tokens.accent } else { tokens.raised })
-                .when(is_on, |entry| entry.bg(sel_bg))
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .child(Icon::new(workspace.icon()).small().text_color(icon_color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_size(parts::sz(parts::type_px::BODY))
-                        .font_weight(if is_on {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if is_on { tokens.text } else { tokens.dim })
-                        .child(workspace.title()),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.show_workspace(workspace, window, cx);
-                }))
-        });
+    /// The window while the Live Canvas fills it: true black, the canvas and one way out.
+    fn render_full_canvas(&self, cx: &Context<Self>) -> Div {
+        // The ground is black whatever the theme, so the exit control is dark too.
+        let tokens = if self.tokens.is_dark {
+            self.tokens
+        } else {
+            ThemeTokens::amoled()
+        };
+        let exit = parts::button_with(
+            "canvas-exit-full",
+            "Exit Live Canvas",
+            Some(IconName::Minimize),
+            parts::ButtonVariant::Default,
+            tokens.accent,
+            &tokens,
+        )
+        .child(parts::keycap("Esc"))
+        .on_click(cx.listener(|this, _, window, cx| this.set_full_canvas(false, window, cx)));
         div()
-            .flex_none()
-            .w(parts::sz(RAIL_WIDTH))
+            .debug_selector(|| "full-canvas".to_owned())
+            .relative()
             .flex()
             .flex_col()
-            .bg(tokens.raised)
-            .border_r_1()
-            .border_color(tokens.hairline)
-            .pt(parts::sz(6.0))
-            .children(entries)
-            .child(div().flex_1().min_h(px(0.0)))
-            .child(parts::hairline(&tokens))
+            .flex_1()
+            .min_h(px(0.0))
+            .bg(rgb(0x00_00_00))
+            .child(div().flex_1().min_h(px(0.0)).child(self.canvas.clone()))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(parts::sz(5.0))
-                    .p(parts::sz(8.0))
-                    .child(
-                        parts::button_with(
-                            "rail-model",
-                            self.snapshot.active_model_name(),
-                            Some(IconName::Cpu),
-                            parts::ButtonVariant::Ghost,
-                            tokens.accent,
-                            &tokens,
-                        )
-                        .justify_start()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_popover(StatusPopover::Engine, cx);
-                        })),
-                    )
-                    .child(
-                        parts::button_with(
-                            "rail-mic",
-                            self.snapshot.microphone_name(),
-                            Some(IconName::Mic),
-                            parts::ButtonVariant::Ghost,
-                            tokens.accent,
-                            &tokens,
-                        )
-                        .justify_start()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_popover(StatusPopover::Audio, cx);
-                        })),
-                    ),
+                    .absolute()
+                    .top(parts::sz(12.0))
+                    .right(parts::sz(12.0))
+                    .child(exit),
             )
     }
 
@@ -1119,7 +1149,6 @@ impl UltimateShellView {
 impl Render for UltimateShellView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = self.tokens;
-        let page = self.render_page(cx);
         let console = self.console.is_open.then(|| self.render_console(cx));
         let popover = self.popover.map(|popover| self.render_popover(popover, cx));
         let palette = self.is_palette_open.then(|| self.render_palette(cx));
@@ -1178,25 +1207,31 @@ impl Render for UltimateShellView {
                     cx.stop_propagation();
                 }
             }))
-            .child(self.render_top_bar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex()
-                    .flex_row()
-                    .child(self.render_rail(cx))
-                    .child(
+            .map(|root| {
+                if self.is_full_canvas {
+                    root.child(self.render_full_canvas(cx)).children(console)
+                } else {
+                    root.child(
                         div()
                             .flex_1()
-                            .min_w(px(0.0))
+                            .min_h(px(0.0))
                             .flex()
-                            .flex_col()
-                            .child(page)
-                            .children(console),
-                    ),
-            )
-            .child(self.render_status_bar(cx))
+                            .flex_row()
+                            .child(self.render_rail(cx))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .flex_col()
+                                    .child(self.render_top_bar(cx))
+                                    .child(self.render_page(cx))
+                                    .children(console),
+                            ),
+                    )
+                    .child(self.render_status_bar(cx))
+                }
+            })
             .children(popover)
             .children(palette)
     }

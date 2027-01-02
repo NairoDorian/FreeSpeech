@@ -1304,12 +1304,134 @@ fn the_visual_tabs_start_and_stop_the_analyser(cx: &mut TestAppContext) {
         return;
     }
     shell.expect_on_screen("embed-fft");
+    // Privacy: opening the page must not open the microphone.
+    assert!(!shell.sent(&ShellCommand::StartLiveFft));
+    shell.click("fft-listen-toggle");
     assert!(shell.sent(&ShellCommand::StartLiveFft));
+    assert!(shell.read(|view, _| view.is_fft_listening()));
     assert!(!shell.sent(&ShellCommand::StopLiveFft));
     shell.click("tab-canvas");
     shell.expect_on_screen("embed-canvas");
     assert!(shell.sent(&ShellCommand::StopLiveFft));
+    assert!(!shell.read(|view, _| view.is_fft_listening()));
     assert_eq!(shell.read(|view, _| view.visuals_tab()), VisualsTab::Canvas);
+}
+
+#[gpui_kit::test]
+fn the_microphone_opens_only_when_asked(cx: &mut TestAppContext) {
+    let mut shell = open(cx, populated());
+    let listens = |shell: &Shell<'_>| {
+        shell
+            .commands()
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    ShellCommand::StartLiveFft | ShellCommand::StopLiveFft
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // Visiting the page and leaving it again touches nothing.
+    shell.run(|view, window, cx| view.show_visuals(VisualsTab::LiveFft, window, cx));
+    shell.run(|view, window, cx| view.show_workspace(WorkspaceId::Dictate, window, cx));
+    assert!(listens(&shell).is_empty());
+
+    shell.run(|view, window, cx| view.show_visuals(VisualsTab::LiveFft, window, cx));
+    if !shell.click("fft-listen-toggle") {
+        return;
+    }
+    shell.click("fft-listen-toggle");
+    assert_eq!(
+        listens(&shell),
+        vec![ShellCommand::StartLiveFft, ShellCommand::StopLiveFft]
+    );
+    // Leaving while listening closes it.
+    shell.click("fft-listen-toggle");
+    shell.key("ctrl-1");
+    assert_eq!(listens(&shell).len(), 4);
+    assert!(!shell.read(|view, _| view.is_fft_listening()));
+}
+
+#[gpui_kit::test]
+fn the_sidebar_collapses_and_keeps_its_entries(cx: &mut TestAppContext) {
+    let mut snapshot = populated();
+    snapshot.vram_used_mb = Some(2458);
+    snapshot.vram_total_mb = Some(8192);
+    let mut shell = open(cx, snapshot);
+    shell.expect_on_screen("rail-vram");
+    let wide = shell.cx.debug_bounds("rail");
+    if !shell.click("rail-collapse-toggle") {
+        return;
+    }
+    assert!(shell.read(|view, _| view.is_rail_collapsed()));
+    let narrow = shell.cx.debug_bounds("rail");
+    if let (Some(wide), Some(narrow)) = (wide, narrow) {
+        assert!(narrow.size.width < wide.size.width);
+    }
+    for selector in ["rail-live-canvas", "rail-model", "rail-mic", "rail-vram"] {
+        shell.expect_on_screen(selector);
+    }
+    for workspace in WorkspaceId::ALL {
+        shell.click(workspace.rail_selector());
+        assert_eq!(shell.workspace(), workspace);
+    }
+    shell.click("rail-mic");
+    assert_eq!(shell.popover(), Some(StatusPopover::Audio));
+    shell.click("popover-close");
+    shell.click("rail-collapse-toggle");
+    assert!(!shell.read(|view, _| view.is_rail_collapsed()));
+}
+
+#[gpui_kit::test]
+fn the_live_canvas_button_fills_the_window_and_gives_it_back(cx: &mut TestAppContext) {
+    let mut shell = open(cx, populated());
+    if !shell.click("rail-live-canvas") {
+        return;
+    }
+    assert!(shell.read(|view, _| view.is_full_canvas()));
+    assert_eq!(shell.workspace(), WorkspaceId::VisualsOverlay);
+    assert_eq!(shell.read(|view, _| view.visuals_tab()), VisualsTab::Canvas);
+    shell.expect_on_screen("full-canvas");
+    assert!(!shell.on_screen("rail"));
+    assert!(!shell.on_screen("status-bar"));
+    // The controls wait in the telemetry drawer.
+    assert!(!shell.on_screen("canvas-mode-0"));
+    shell.click("canvas-telemetry-toggle");
+    shell.expect_on_screen("canvas-mode-0");
+    shell.click("canvas-start-stop");
+    assert!(shell.sent(&ShellCommand::StopLiveMode));
+
+    shell.click("canvas-exit-full");
+    assert!(!shell.read(|view, _| view.is_full_canvas()));
+    shell.expect_on_screen("status-bar");
+
+    shell.click("rail-live-canvas");
+    shell.key("escape");
+    assert!(!shell.read(|view, _| view.is_full_canvas()));
+
+    // Going to another page leaves the full canvas too.
+    shell.click("rail-live-canvas");
+    shell.key("ctrl-2");
+    assert!(!shell.read(|view, _| view.is_full_canvas()));
+    assert_eq!(shell.workspace(), WorkspaceId::Transcribe);
+}
+
+#[gpui_kit::test]
+fn the_litert_card_downloads_the_chosen_preset(cx: &mut TestAppContext) {
+    let mut shell = open_tall(cx, populated());
+    shell.run(|view, window, cx| view.show_models(ModelsTab::PostProcess, window, cx));
+    if !shell.click("litert-download-preset") {
+        return;
+    }
+    assert!(shell.sent(&ShellCommand::DownloadLiteRtPreset(
+        "gemma-4-E4B-it".to_owned()
+    )));
+    shell.click("litert-preset-0");
+    shell.click("litert-download-preset");
+    assert!(shell.sent(&ShellCommand::DownloadLiteRtPreset(
+        "gemma-4-E2B-it".to_owned()
+    )));
 }
 
 #[gpui_kit::test]
@@ -1467,9 +1589,16 @@ fn gemma4_presets_match_expected_tiers() {
             "gemma-4-E2B-it",
             "gemma-4-E4B-it",
             "gemma-4-12B-it",
-            "gemma-4-26B-it"
+            "gemma-4-26B-A4B-it"
         ]
     );
+    for preset in super::GEMMA4_PRESETS {
+        assert_eq!(preset.filename, format!("{}.litertlm", preset.id));
+        assert_eq!(
+            preset.repo,
+            format!("litert-community/{}-litert-lm", preset.id)
+        );
+    }
     assert!(
         super::GEMMA4_PRESETS
             .iter()

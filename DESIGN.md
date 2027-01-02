@@ -3,50 +3,52 @@ name: FreeSpeech
 description: Precision real-time speech interface and tactile acoustic terminal
 colors:
   dark-background: "#0b0e11"
+  dark-raised: "#090c0f"
+  dark-panel: "#10151c"
+  dark-hairline: "#1f2b36"
   dark-text: "#e6f1f3"
+  dark-dim: "#8a9fab"
   dark-accent: "#1fe0ff"
+  dark-highlight: "#38e8ff"
+  dark-danger: "#ff4d5e"
+  dark-warning: "#f0b84c"
+  dark-ok: "#2ee08a"
   light-background: "#f2f4f5"
+  light-raised: "#e8ecef"
+  light-panel: "#ffffff"
+  light-hairline: "#a6b5bf"
   light-text: "#101418"
-  light-accent: "#0c8fa3"
-  background-ui: "#0e94a8"
-  mid-gray: "#7c8a90"
-  warning-dark: "#fbbf24"
-  error-dark: "#f87171"
-  hairline: "rgba(230, 241, 243, 0.14)"
+  light-dim: "#465863"
+  light-accent: "#006b80"
+  light-highlight: "#07586b"
+  light-danger: "#c41e33"
+  light-warning: "#865c00"
+  light-ok: "#0e724a"
+  epure-background: "#000000"
 typography:
-  display:
-    fontFamily: "Libron, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif"
-    fontSize: "1.75rem"
+  page:
+    fontFamily: "Libron (interface role; user-selectable)"
+    fontSize: "18px"
     fontWeight: 600
-    lineHeight: 1.2
-    letterSpacing: "-0.01em"
-  headline:
-    fontFamily: "Libron, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif"
-    fontSize: "1.25rem"
-    fontWeight: 600
-    lineHeight: 1.3
   title:
-    fontFamily: "Libron, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif"
-    fontSize: "0.9375rem"
-    fontWeight: 500
-    lineHeight: 1.4
+    fontFamily: "Libron"
+    fontSize: "13px"
+    fontWeight: 600
   body:
-    fontFamily: "Libron, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif"
-    fontSize: "0.9375rem"
+    fontFamily: "Libron"
+    fontSize: "13px"
     fontWeight: 400
-    lineHeight: 1.5
   label:
-    fontFamily: "Libron (follows interface; user-selectable code and numbers role)"
-    fontSize: "0.75rem"
-    fontWeight: 500
-    lineHeight: 1.4
-    letterSpacing: "0.05em"
+    fontFamily: "Libron"
+    fontSize: "11px"
+    fontWeight: 600
+  micro:
+    fontFamily: "Code and numbers role"
+    fontSize: "10px"
+    fontWeight: 400
 rounded:
   default: "0px"
-  sm: "0px"
-  md: "0px"
-  lg: "0px"
-  pill: "9999px"
+  square-corner-style: "1px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -55,157 +57,164 @@ spacing:
   xl: "24px"
 components:
   button-primary:
-    backgroundColor: "{colors.background-ui}"
-    textColor: "#ffffff"
+    backgroundColor: "{colors.dark-accent}"
+    textColor: "black or white, whichever reads better on the accent"
     rounded: "{rounded.default}"
-    padding: "5px 16px"
-  button-secondary:
-    backgroundColor: "rgba(124, 138, 144, 0.1)"
+    height: "28px"
+  button-default:
+    backgroundColor: "{colors.dark-raised}"
     textColor: "{colors.dark-text}"
     rounded: "{rounded.default}"
-    padding: "5px 16px"
+    height: "28px"
 ---
 
 # Design System: FreeSpeech
 
 ## Overview
 
-### Creative North Star: The Precision Terminal
+### Creative North Star: The Precision Acoustic Terminal
 
-FreeSpeech is an acoustic instrument and real-time transcription engine built with the aesthetic discipline of high-end laboratory equipment and retro-futuristic terminal interfaces.
+FreeSpeech is an acoustic instrument and real-time transcription engine built with the aesthetic discipline of laboratory equipment and terminal interfaces. It rejects decorative SaaS fluff (bubbly cards, large corner radii, diffuse shadows, gradient text) and commits to:
 
-It rejects contemporary decorative SaaS fluff—bubbly cards, oversized corner radii, diffuse box shadows, and gratuitous gradient text. Instead, it commits to:
+- **Obsidian and technical paper**: a near-black ground (`#0b0e11`) with cold off-white text, or an off-white paper ground (`#f2f4f5`) with dark ink.
+- **One signal colour**: electric cyan (`#1fe0ff`) means live, active or selected. There is **no purple or violet** anywhere.
+- **Sharp edges**: zero corner radius by default.
+- **Dense and restrained**: 1px hairlines separate layers.
+- **Two presences**: a dense configuration shell for tuning, and a full-bleed **Épuré Live Canvas** on pure black (`#000000`) for dictation.
 
-- **Pure Dark Void**: High-contrast, near-black backgrounds (`#0b0e11`) paired with cold off-white text (`#e6f1f3`).
-- **Laser-Sharp Edges**: Zero corner radii on containers, modals, inputs, and cards.
-- **Electric Cyan Telemetry**: Live spectral feedback (FFT audio visualizers, peak meters, circular sweeps) rendered in electric cyan (`#1fe0ff`).
-- **Tactile & Restrained Density**: Clear structural hair-lines (1px crisp borders) separating dense information layers without visual noise.
-- **Multi-Layered Presence**: Deep configuration tools when tuning hardware models; an ultra-receded, minimal "épuré" dark window displaying only white transcription and circular audio geometry during dictation.
+The native desktop shell lives in `crates/fs-ui/` (GPUI). The tokens are `ThemeTokens` in `crates/fs-ui/src/theme.rs`; this document describes them, and the code is the source of truth.
+
+---
+
+## Brand: the Resonant Acoustic Frame
+
+One emblem for the window icon, the tray, the sidebar lockup and the exported assets. Two implementations draw the same design and must change together:
+
+- `crates/fs-ui/src/brand.rs`: `brand_mark` / `brand_lockup`, GPUI vector geometry.
+- `xtask/src/icons.rs`: `cargo xtask icons`, the rasteriser behind the `.ico` and PNG files.
+
+**Anatomy:** an obsidian square plate (`#0b0e11`, in both themes), a hairline border, four L-shaped aperture brackets at the corners, and an acoustic crest of vertical bars in an asymmetric harmonic profile.
+
+**Optical simplification:** five bars at 24px and above; three bolder bars below 24px, so small renderings stay sharp.
+
+**Live state tints:**
+
+| State                                        | Tint                                                                                                  |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Idle                                         | electric cyan                                                                                         |
+| Recording                                    | signal crimson                                                                                        |
+| Transcribing                                 | precision amber                                                                                       |
+| Warning (unresolved error or warning notice) | precision amber; the tray's idle-warning icon keeps cyan bars and adds amber brackets and a badge dot |
+
+The sidebar lockup is the emblem, the product name (read from `fs_core::identity`, never typed) and a short state word: `READY`, `REC`, `SYNC` or `WARN`, so the state never rests on colour alone. Collapsed, only the emblem shows.
 
 ---
 
 ## Colors
 
-The application operates on an explicit dual-palette system (Dark / Light) driven by `data-theme` on `<html>`. The `theme` setting defaults to **System**, so a fresh install follows the OS; Dark is the palette the product is designed around and the identity it ships as.
+Two palettes, chosen by the theme setting (Dark, Light or System). Users may override individual tokens; the values below are the shipped defaults.
 
-### Primary Palette (Dark — the product's identity)
+| Token       | Obsidian Dark | Technical Paper Light | Role                                   |
+| ----------- | ------------- | --------------------- | -------------------------------------- |
+| `ground`    | `#0b0e11`     | `#f2f4f5`             | window background                      |
+| `raised`    | `#090c0f`     | `#e8ecef`             | sidebar, top bar, resting buttons      |
+| `panel`     | `#10151c`     | `#ffffff`             | cards and fields                       |
+| `hairline`  | `#1f2b36`     | `#a6b5bf`             | 1px boundaries                         |
+| `text`      | `#e6f1f3`     | `#101418`             | primary text                           |
+| `dim`       | `#8a9fab`     | `#465863`             | secondary text, resting icons          |
+| `accent`    | `#1fe0ff`     | `#006b80`             | live, active, selected, telemetry      |
+| `highlight` | `#38e8ff`     | `#07586b`             | hover glow and selection tint          |
+| `danger`    | `#ff4d5e`     | `#c41e33`             | recording, faults, destructive actions |
+| `warning`   | `#f0b84c`     | `#865c00`             | transcribing, notices, high VRAM       |
+| `ok`        | `#2ee08a`     | `#0e724a`             | healthy, ready                         |
 
-- **Background (`--dark-color-background`)**: `#0b0e11` — Deep obsidian base.
-- **Text / Foreground (`--dark-color-text`)**: `#e6f1f3` — Crisp, cool off-white.
-- **Accent (`--dark-color-accent`)**: `#1fe0ff` — High-energy electric cyan for active state indicators, telemetry, and live frequency bins.
-- **UI Surface (`--color-background-ui`)**: `#0e94a8` — Deep cyan teal for primary action buttons.
-- **Mid Gray (`--color-mid-gray`)**: `#7c8a90` — Secondary descriptive copy, muted icons, and border bases.
-- **Hairline Border (`--color-hairline`)**: `color-mix(in srgb, var(--color-text) 14%, transparent)` — Subtle 1px structural dividing lines.
-- **Log / Scope Surface (`--color-log-surface`)**: `color-mix(in srgb, var(--color-background), black 6%)` — Receded terminal console backgrounds.
+The light accent and status colours are deepened so they stay readable as text on `ground`, `raised` and `panel`. Theme tests in `theme.rs` hold both palettes to that.
 
-### Light Mode Complement
+**Épuré Live Canvas:** ground is `#000000` whatever the theme, and the canvas takes the dark palette: white committed text (`#e6f1f3`) and a cyan tentative tail (`#1fe0ff`).
 
-- **Background (`--light-color-background`)**: `#f2f4f5` — Off-white technical paper ground.
-- **Text (`--light-color-text`)**: `#101418` — Stark, dark ink.
-- **Accent (`--light-color-accent`)**: `#0c8fa3` — Deep precision teal.
-
-### Semantic Alerts
-
-- **Warning**: Dark `#fbbf24` | Light `#d97706` — VAD boundary triggers, security warnings.
-- **Error / Danger**: Dark `#f87171` | Light `#dc2626` — Hardware capture faults, model load failures.
+**Web frontend** (`src/`, the Tauri app): it keeps its own CSS variables in `src/styles/theme.css` (light accent `#0c8fa3`, `--color-background-ui` `#0e94a8`). The table above is the native shell's.
 
 ---
 
 ## Typography
 
-Typographic hierarchy enforces the separation between natural human speech and machine telemetry:
-
-1. **Interface & Prose (`font-sans`)**:
-   - Default: bundled Libron v0.31. Choose installed or system families in **About → Fonts**. Menus, overlay chrome, transcripts and code/numbers have independent overrides and otherwise follow the interface font.
-   - Stack: `"Libron", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif`
-   - Weight: Regular (`400`) for body/settings labels; Medium (`500`) for section titles; Semibold (`600`) for top-level headers.
-   - Size Scale:
-     - Root `15px` with a `24px` line height (`src/App.css` `:root`).
-     - Section Headings: `text-xs`, uppercase and letter-spaced (`SettingsGroup`).
-     - Body Text: `text-sm` / `text-base`.
-     - Descriptions: `text-xs` / `text-sm` in `--color-mid-gray`.
-
-2. **Machine Telemetry & Tokens (`font-mono`)**:
-   - Default: follows the interface family (Libron). **Code and numbers font** can select System monospace or any installed family. System monospace resolves to `ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, monospace`.
-   - Role: Numerical metrics (FFT dB bins, latency ms, memory usage %, VAD confidence, shortcut chips).
-   - Character: High legibility, tabular numbers, uppercase tags. Transcript regions use the independent `--app-font-transcript` token in both webviews. Native system menus retain platform typography.
+- **Interface and prose:** bundled Libron v0.31 by default. Menus, overlay, transcript and code/numbers are independent roles that follow the interface font unless overridden (see `docs/TYPOGRAPHY.md`).
+- **Telemetry:** latency, VRAM, timings, key caps and other numbers use the code and numbers role.
+- **Scale** (logical pixels at 1×, scaled by the UI scale setting): page title 18, card title 13, body 13, label 11, micro 10.
+- **Weight:** regular for body, semibold for titles and buttons, bold for the top-bar title and the Live Canvas button.
 
 ---
 
 ## Layout
 
-1. **Density**: Compact and information-rich without clutter. Settings pages run on structured grids with clear vertical flow.
-2. **Settings Groups**: Structured into modular `<SettingsGroup>` boxes framed by 1px hairline borders.
-3. **Live Surface (Épuré Mode)**: Ultra-minimal canvas. Framing chrome hides itself while you speak — leaving:
-   - Centered live transcription text in high-contrast white, with the tentative tail in electric cyan.
-   - A real-time circular FFT scope with the waveform trace drawn inside it.
-   - A top status strip (state chip, elapsed timer, model) that auto-fades after a few seconds of speech, and a collapsible **TELEMETRY** drawer (WPM, words, speech duration, state) at the bottom. Both recede to nothing once the HUD idle timer fires.
-4. **Recording Overlay**: Floating desktop HUD anchored to screen edges, constrained to tight dimensions (`--ov-rest-w: 236px`), housing twin 48px scope canvases and recording state indicator.
+### Shell
+
+- **Collapsible sidebar, 220px or 56px.** From top to bottom:
+  1. **Brand lockup** and the collapse toggle.
+  2. **LIVE CANVAS** button: the one prominent action, with a 1px cyan border, a faint cyan wash and bold uppercase. A dot pulses while Live Mode is running. It opens the full-bleed canvas.
+  3. **Eight workspaces** (`Ctrl+1..8`). The active one has a 2px cyan left edge and a faint wash.
+  4. **Hardware telemetry strip:** active model, active microphone, and a VRAM readout with a 3px meter (cyan, amber from 85%) when the host reports VRAM.
+- Collapsed, every entry becomes an icon with a tooltip; nothing is removed.
+- **Top bar, 48px:** the workspace icon and title (no kicker), a "Search commands…" button with its `Ctrl+K` cap, the newest notice when there is one, and the Dictate / Stop button. The search button never clips; the notice is what truncates.
+- **Status bar, 24px**, with its popovers.
+- **Pages:** one centred column, at most 920px wide.
+
+### Épuré Live Canvas
+
+The sidebar, top bar and status bar are gone. What remains:
+
+- A circular FFT with the waveform inside it, centred on pure black.
+- Large committed text with the cyan tentative tail.
+- A collapsed **TELEMETRY** drawer at the bottom holding scope mode, scope opacity, type size, Multi-STT slots, Start/Stop, Copy and Clear.
+- An **Exit Live Canvas** button with an `Esc` cap, top right. `Esc` leaves.
+
+### Recording overlay
+
+A floating HUD anchored to a screen edge, tightly sized, with the analyser and the recording state.
 
 ---
 
 ## Elevation & Depth
 
-- **Strictly Flat & Layered**: FreeSpeech does not use blurred drop shadows (`box-shadow: 0 4px 20px ...` is prohibited).
-- **Hairline Separation**: All elevation tokens resolve to a 1px boundary:
-  ```css
-  --shadow-sm: 0 0 0 1px var(--color-hairline);
-  --shadow-md: 0 0 0 1px var(--color-hairline);
-  ```
-- **Tonal Layering**: Depth is achieved solely through subtle surface luminance shifts:
-  - Base window ground: `#0b0e11`
-  - Group container fill: `mid-gray/10` or `color-mix(in srgb, var(--color-background), black 6%)`
-  - Active interactive hover: `background-ui/20`
+- **Flat and layered.** No blurred drop shadows.
+- **Hairline separation:** every boundary is 1px.
+- **Tonal layering:** depth comes from `raised`, `ground` and `panel`.
 
 ---
 
 ## Shapes
 
-- **Absolute Sharp Corners (`0px`)**:
-  - Tailwind v4 radius tokens are globally overridden to `0` in `src/App.css`:
-    `--radius-xs: 0; --radius-sm: 0; --radius-md: 0; --radius-lg: 0; --radius-xl: 0;`
-    (plus `--radius-2xl`, `--radius-3xl`, `--radius-4xl`).
-  - `.rounded-full` is overridden to `border-radius: 0` in the utilities layer.
-  - Cards, modals, buttons, text inputs, dropdowns, and progress bars **must remain razor-sharp rectangles**.
-- **The Sole Exception**:
-  - Toggle switches and push-to-talk pill indicators use `@utility rounded-pill { border-radius: 9999px; }`. This exception is permitted only because toggle tracks and knobs require pill geometry to be immediately recognizable as switches.
+- **Zero radius** by default (`CornerStyle::Sharp`). The optional `Square` corner style softens corners by 1px.
+- Status dots, meters and the brand mark are rectangles.
 
 ---
 
 ## Components
 
-1. **Buttons**:
-   - **Primary**: Solid teal `bg-background-ui`, white text, sharp edges, 1px border. Hover shifts brightness subtly.
-   - **Primary-Soft**: Cyan tint `bg-accent/20`, border-transparent, text `var(--color-text)`.
-   - **Secondary / Ghost**: Hairline border `border-mid-gray/20`, background transparent or `mid-gray/10`.
-   - Padding: `px-4 py-[5px]` (medium), compact line-height.
-2. **Inputs & Textareas**:
-   - Background: Dark tonal fill `bg-background` or `bg-mid-gray/10`.
-   - Border: 1px hairline `border-mid-gray/20`.
-   - Focus: 1px crisp ring in electric cyan (`focus:ring-1 focus:ring-accent`), no blur.
-3. **Meters & Progress Bars**:
-   - Normalized `0…100%` range enforced by `clampPercent`.
-   - Track: Flat dark channel with 1px border.
-   - Fill: Electric cyan (`#1fe0ff`) or dynamic gradient without rounded caps.
-4. **Scopes & Visualizers**:
-   - Circular FFT scope, waveform trace, and bar spectrum.
-   - Direct HTML5 Canvas 2D rendering, painted on demand (a new frame, a hover, a resize) with zero layout thrash.
+- **Buttons** (28px high, 11px semibold):
+  - **Primary:** solid accent fill; black or white text, whichever reads better.
+  - **Default:** `raised` fill, hairline border; the border takes the action's tone on hover.
+  - **Ghost:** no fill or border until hovered.
+  - **Danger:** faint red fill, red border and text.
+- **Microphone controls** say what the microphone is doing. The Live FFT page opens nothing on navigation: it shows "Microphone closed" and a **Start listening** button, and leaving the page closes the microphone.
+- **Meters:** flat track, solid fill, no rounded caps.
+- **Scopes:** circular FFT, waveform trace and bar spectrum, repainted only for a new frame or change.
+- **Motion:** it reports state (a live dot, a caret, words settling from cyan into the text colour). Nothing moves for decoration.
 
 ---
 
 ## Do's and Don'ts
 
-### Do:
+### Do
 
-- **DO** keep every new card, dialog, dropdown, and button at `border-radius: 0`.
-- **DO** use `font-mono` for all numeric metrics, timestamps, percentages, shortcut hotkeys, and audio technical values.
-- **DO** use 1px hairlines (`var(--color-hairline)`) for visual boundaries instead of drop shadows.
-- **DO** maintain high contrast between text (`#e6f1f3`) and backgrounds (`#0b0e11`).
-- **DO** use the single source of truth for app branding via `src/lib/appIdentity.ts` (`APP_NAME`, `RELEASES_URL`, …) rather than hardcoding names.
+- **DO** take colours from `ThemeTokens`, never from a literal in a view (the brand plate and the épuré black are the exceptions).
+- **DO** set numbers, timings and key caps in the code and numbers font.
+- **DO** pair a colour state with a word or an icon.
+- **DO** read the product name from `fs_core::identity` (web: `src/lib/appIdentity.ts`).
 
-### Don't:
+### Don't
 
-- **DON'T** introduce soft drop shadows, blur glares, or floating pill containers (outside toggle switches).
-- **DON'T** use rounded buttons (`rounded-lg`, `rounded-full`) that bypass the 0-radius theme — every `rounded-*` utility already resolves to `0`, so reaching for one is a sign something wants `rounded-pill`.
-- **DON'T** use colorful saturated rainbows or pastel palettes; stick to obsidian ground + electric cyan telemetry.
-- **DON'T** clutter the live transcription canvas with unnecessary chrome when in focused dictation mode.
+- **DON'T** use purple, violet or a second accent hue.
+- **DON'T** add soft shadows, blur, gradients on text or rounded pills.
+- **DON'T** clutter the Épuré canvas: a new control goes in the telemetry drawer.
+- **DON'T** open the microphone because a page was visited.
