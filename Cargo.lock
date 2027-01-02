@@ -2202,7 +2202,6 @@ dependencies = [
  "handy-keys",
  "log",
  "raw-window-handle",
- "rtrb",
  "transcribe-cpp",
  "tray-icon",
 ]
@@ -2253,6 +2252,17 @@ dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
  "winreg",
+]
+
+[[package]]
+name = "fs-settings"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "serde",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -6769,12 +6779,6 @@ checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
 dependencies = [
  "memchr",
 ]
-
-[[package]]
-name = "rtrb"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
 
 [[package]]
 name = "rust-embed"

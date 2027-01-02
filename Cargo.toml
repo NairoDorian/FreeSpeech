@@ -6,6 +6,7 @@
 resolver = "3"
 members = [
     "crates/fs-core",
+    "crates/fs-settings",
     "crates/fs-platform",
     "apps/freespeech-spike",
     "xtask",
@@ -21,6 +22,7 @@ publish = false
 
 [workspace.dependencies]
 fs-core = { path = "crates/fs-core", version = "0.0.0" }
+fs-settings = { path = "crates/fs-settings", version = "0.0.0" }
 fs-platform = { path = "crates/fs-platform", version = "0.0.0" }
 
 # GPUI umbrella — pinned exact; never pin or bump `gpui` independently (Noodle D-13).
