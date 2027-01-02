@@ -35,12 +35,34 @@ pub const AUDIOCPP_LIB_FILENAME: &str = if cfg!(windows) {
     "libaudiocpp.so"
 };
 
-/// Resolves the canonical dynamic `audiocpp` library path under `app_data_dir`.
+/// Resolves the canonical dynamic `audiocpp` library path under `app_data_dir`,
+/// checking `AUDIOCPP_LIB_PATH` / `AUDIOCPP_LIB` env overrides first, then
+/// `<app_data_dir>/tts-runtime/<lib>`, then beside the running executable.
 #[must_use]
 pub fn tts_runtime_library_path(app_data_dir: &Path) -> PathBuf {
-    app_data_dir
+    for env_key in ["AUDIOCPP_LIB_PATH", "AUDIOCPP_LIB"] {
+        if let Some(val) = std::env::var_os(env_key).filter(|v| !v.is_empty()) {
+            let p = PathBuf::from(val);
+            if p.is_file() {
+                return p;
+            }
+        }
+    }
+    let isolated = app_data_dir
         .join(TTS_RUNTIME_DIR)
-        .join(AUDIOCPP_LIB_FILENAME)
+        .join(AUDIOCPP_LIB_FILENAME);
+    if isolated.is_file() {
+        return isolated;
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(AUDIOCPP_LIB_FILENAME);
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    isolated
 }
 
 /// Dynamic model option metadata surfaced from `audiocpp::Model::options()`
@@ -242,8 +264,8 @@ mod dynamic_impl {
     use std::sync::{Mutex, PoisonError};
 
     use audiocpp::{
-        Backend, BackendKind, Mode, Model, ModelConfig, OptionScope, Options, Registry, Request,
-        ResultData, Session, Status, Task,
+        Backend, BackendKind, CancelHandle, Mode, Model, ModelConfig, OptionScope, Options,
+        Registry, Request, ResultData, Session, Status, Task,
     };
 
     use crate::backend::{BackendPreference, ComputeBudgetManager};
@@ -372,6 +394,7 @@ mod dynamic_impl {
         family: String,
         request_options: Vec<TtsOptionDescriptor>,
         session: Mutex<Session>,
+        cancel_handle: CancelHandle,
         half_duplex: HalfDuplexHook,
     }
 
@@ -473,12 +496,24 @@ mod dynamic_impl {
                     )
                 })?;
 
+            let cancel_handle = session.cancel_handle();
             Ok(Self {
                 voice_id: default_voice_id.into(),
                 family: model.family(),
                 request_options,
                 session: Mutex::new(session),
+                cancel_handle,
                 half_duplex,
+            })
+        }
+
+        /// Requests cancellation of an in-flight offline TTS synthesis (C ABI 0.8+).
+        pub fn cancel(&self) -> Result<()> {
+            self.cancel_handle.cancel().map_err(|err| {
+                FsError::new(
+                    "engine.tts_cancel",
+                    format!("audiocpp cancel failed: {err}"),
+                )
             })
         }
 

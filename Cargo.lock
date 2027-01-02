@@ -741,7 +741,7 @@ dependencies = [
 [[package]]
 name = "audiocpp"
 version = "0.3.0"
-source = "git+https://github.com/NairoDorian/audiocpp-rs.git?rev=93b97a094283a1645f899fbfe78fd1ed93bd4f75#93b97a094283a1645f899fbfe78fd1ed93bd4f75"
+source = "git+https://github.com/NairoDorian/audiocpp-rs.git?rev=35bb15d4850da8df1ee9445900526c1d7e11527d#35bb15d4850da8df1ee9445900526c1d7e11527d"
 dependencies = [
  "audiocpp-sys",
  "log",
@@ -750,7 +750,7 @@ dependencies = [
 [[package]]
 name = "audiocpp-sys"
 version = "0.3.0"
-source = "git+https://github.com/NairoDorian/audiocpp-rs.git?rev=93b97a094283a1645f899fbfe78fd1ed93bd4f75#93b97a094283a1645f899fbfe78fd1ed93bd4f75"
+source = "git+https://github.com/NairoDorian/audiocpp-rs.git?rev=35bb15d4850da8df1ee9445900526c1d7e11527d#35bb15d4850da8df1ee9445900526c1d7e11527d"
 dependencies = [
  "libloading",
 ]

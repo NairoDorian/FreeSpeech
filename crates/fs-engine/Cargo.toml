@@ -8,7 +8,7 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-default = []
+default = ["tts"]
 # Day-1 dynamic TTS seam backed by audio.cpp (`audiocpp.dll` / `libaudiocpp.so` / `.dylib`)
 # loaded at runtime from an isolated `tts-runtime/` directory so ggml stays private.
 tts = ["dep:audiocpp"]
@@ -24,7 +24,7 @@ thiserror.workspace = true
 ureq.workspace = true
 zip = { version = "^9.10.1", default-features = false, features = ["deflate"] }
 
-audiocpp = { git = "https://github.com/NairoDorian/audiocpp-rs.git", rev = "93b97a094283a1645f899fbfe78fd1ed93bd4f75", optional = true, default-features = false, features = ["dynamic", "log"] }
+audiocpp = { git = "https://github.com/NairoDorian/audiocpp-rs.git", rev = "35bb15d4850da8df1ee9445900526c1d7e11527d", optional = true, default-features = false, features = ["dynamic", "log"] }
 
 [target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
 transcribe-cpp = { workspace = true, features = ["dynamic-backends", "cuda", "vulkan"] }
