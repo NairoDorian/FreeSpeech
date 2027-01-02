@@ -267,6 +267,7 @@ impl UltimateShellView {
             .top_0()
             .left_0()
             .size_full()
+            .occlude()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.popover = None;
                 cx.notify();

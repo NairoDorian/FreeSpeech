@@ -203,17 +203,8 @@ impl UltimateShellView {
         let faces = Typefaces::from_settings(&snapshot.settings.typography);
 
         let view = cx.entity().downgrade();
-        let cancel = view.clone();
-        let stop = view.clone();
-        let overlay_actions = OverlayActions {
-            on_cancel: Some(Rc::new(move |_: &mut Window, cx: &mut App| {
-                let _ = cancel.update(cx, |this, _| this.emit(ShellCommand::CancelDictation));
-            })),
-            on_stop: Some(Rc::new(move |_: &mut Window, cx: &mut App| {
-                let _ = stop.update(cx, |this, _| this.emit(ShellCommand::ToggleDictation));
-            })),
-            ..OverlayActions::default()
-        };
+        // Preview card inside the Settings window must not trigger or cancel real dictation.
+        let overlay_actions = OverlayActions::default();
         let overlay_options = OverlayOptions::from_settings(&snapshot.settings, tokens);
         let initial_card = match snapshot.settings.app.overlay_mode {
             fs_settings::OverlayMode::Pill => OverlayCard::Minimal,
@@ -429,6 +420,12 @@ impl UltimateShellView {
         } else {
             clamped_in
         };
+        if (self.snapshot.input_level - clamped_in).abs() < 1e-4
+            && self.snapshot.is_speaking == is_speaking
+            && (self.snapshot.peak_level - clamped_peak).abs() < 1e-4
+        {
+            return;
+        }
         self.snapshot.input_level = clamped_in;
         self.snapshot.is_speaking = is_speaking;
         self.snapshot.peak_level = clamped_peak;
@@ -486,6 +483,9 @@ impl UltimateShellView {
 
     /// Updates the single inline History audio player state at 30 Hz.
     pub fn set_audio_playback(&mut self, playback: AudioPlaybackState, cx: &mut Context<Self>) {
+        if self.snapshot.playback == playback {
+            return;
+        }
         self.snapshot.playback = playback;
         cx.notify();
     }
@@ -509,6 +509,9 @@ impl UltimateShellView {
 
     /// Updates the supervised LiteRT-LM (Gemma 4) server state and log tail.
     pub fn set_litert_status(&mut self, state: LocalServerViewState, cx: &mut Context<Self>) {
+        if self.snapshot.litert == state {
+            return;
+        }
         self.snapshot.litert = state;
         cx.notify();
     }
@@ -695,7 +698,7 @@ impl UltimateShellView {
     }
 
     /// A ladder was turned. Runs inside that ladder's update, so no ladder is touched here.
-    fn turn_dial(&mut self, dial: Dial, value: f64, _: &mut Window, cx: &mut Context<Self>) {
+    fn turn_dial(&mut self, dial: Dial, value: f64, window: &mut Window, cx: &mut Context<Self>) {
         let whole = value.round().max(0.0) as u32;
         match dial {
             Dial::VadThreshold => {
@@ -724,7 +727,7 @@ impl UltimateShellView {
             Dial::ChimeVolume => {
                 self.commit(SettingChange::AudioFeedbackVolume(value as f32), cx);
             }
-            Dial::UiScale => self.commit(SettingChange::UiScale(value as f32), cx),
+            Dial::UiScale => self.commit_style(SettingChange::UiScale(value as f32), window, cx),
             Dial::RetentionDays => self.commit(
                 SettingChange::HistoryRetention {
                     retention: HistoryRetention::Days(whole),

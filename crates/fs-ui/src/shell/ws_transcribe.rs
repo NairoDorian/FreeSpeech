@@ -1280,33 +1280,44 @@ impl UltimateShellView {
                 )
             });
         let encryption = if recall.encryption.enabled {
-            parts::column().child(
-                parts::row()
-                    .child(parts::status_badge("encrypted", tokens.ok, &tokens))
-                    .child(
-                        parts::button("recall-lock", "Lock", tokens.warning, &tokens).on_click(
-                            cx.listener(|this, _, _, _| this.emit(ShellCommand::LockRecall)),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .w(parts::sz(220.0))
-                            .child(Input::new(&self.fields.passphrase)),
-                    )
-                    .child(
-                        parts::button_with(
-                            "recall-decrypt",
-                            "Decrypt vault",
-                            None,
-                            parts::ButtonVariant::Danger,
-                            tokens.danger,
-                            &tokens,
+            parts::column()
+                .child(
+                    parts::row()
+                        .child(parts::status_badge("encrypted", tokens.ok, &tokens))
+                        .child(
+                            parts::button("recall-lock", "Lock", tokens.warning, &tokens).on_click(
+                                cx.listener(|this, _, _, _| this.emit(ShellCommand::LockRecall)),
+                            ),
                         )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.decrypt_recall(window, cx);
-                        })),
-                    ),
-            )
+                        .child(
+                            div()
+                                .w(parts::sz(220.0))
+                                .child(Input::new(&self.fields.passphrase)),
+                        )
+                        .child(
+                            parts::button_with(
+                                "recall-decrypt",
+                                "Decrypt vault",
+                                None,
+                                parts::ButtonVariant::Danger,
+                                tokens.danger,
+                                &tokens,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.decrypt_recall(window, cx);
+                                },
+                            )),
+                        ),
+                )
+                .when_some(
+                    self.recall_error
+                        .as_deref()
+                        .or(recall.unlock_error.as_deref()),
+                    |col, err| {
+                        col.child(parts::note(err.to_owned(), &tokens).text_color(tokens.danger))
+                    },
+                )
         } else {
             parts::column()
                 .child(

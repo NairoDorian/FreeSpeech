@@ -406,6 +406,12 @@ impl ValueLadder {
     }
 
     fn on_wheel(&mut self, ev: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Never hijack page scrolling when the pointer merely passes over a ladder; require
+        // explicit focus or a modifier key.
+        let has_mod = ev.modifiers.shift || ev.modifiers.control || ev.modifiers.alt;
+        if !self.focus.is_focused(window) && !has_mod {
+            return;
+        }
         cx.stop_propagation();
         self.scrolled += f32::from(ev.delta.pixel_delta(px(SCROLL_PIXELS_PER_STEP)).y);
         let steps = (self.scrolled / SCROLL_PIXELS_PER_STEP).trunc();

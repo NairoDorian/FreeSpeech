@@ -463,7 +463,9 @@ impl RecordingOverlayView {
         &self.slots
     }
 
-    pub fn set_options(&mut self, options: OverlayOptions, cx: &mut Context<Self>) {
+    pub fn set_options(&mut self, mut options: OverlayOptions, cx: &mut Context<Self>) {
+        // Preserve the detected DirectComposition runtime flag across settings/theme updates.
+        options.uses_direct_composition = self.options.uses_direct_composition;
         if self.options != options {
             self.options = options;
             self.layout = Rc::default();

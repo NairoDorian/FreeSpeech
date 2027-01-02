@@ -1640,8 +1640,13 @@ impl UltimateShellView {
                             &tokens,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
+                            let phrase = this.fields.tts_test_text.read(cx).value().trim().to_owned();
                             this.snapshot.tts_speaking = true;
-                            this.emit(ShellCommand::TestVoice);
+                            if phrase.is_empty() {
+                                this.emit(ShellCommand::TestVoice);
+                            } else {
+                                this.emit(ShellCommand::SpeakText(phrase));
+                            }
                             cx.notify();
                         })),
                     )
