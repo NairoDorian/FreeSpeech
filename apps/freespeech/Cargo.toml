@@ -1,0 +1,41 @@
+[package]
+name = "freespeech"
+description = "FreeSpeech desktop app: GPUI windows, tray, hotkeys and the speech runtime."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "freespeech"
+path = "src/main.rs"
+
+[features]
+default = []
+# Shared dev/test feature so GPUI compiles once across `cargo run` and `cargo test`.
+ui-test = ["gpui-kit/test-support", "fs-ui/ui-test"]
+
+[dependencies]
+anyhow.workspace = true
+async-channel.workspace = true
+clap.workspace = true
+fs-app.workspace = true
+fs-audio.workspace = true
+fs-build-info.workspace = true
+fs-core.workspace = true
+fs-engine.workspace = true
+fs-platform.workspace = true
+fs-settings.workspace = true
+fs-store.workspace = true
+fs-ui.workspace = true
+fs-update.workspace = true
+# Feature alignment only (Noodle plans/40 §1.3).
+getrandom.workspace = true
+gpui-kit.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

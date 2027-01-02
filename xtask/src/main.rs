@@ -94,8 +94,8 @@ impl PostureArgs {
 struct BuildLaneArgs {
     #[command(flatten)]
     posture: PostureArgs,
-    /// Workspace package to run (defaults to `freespeech-spike` until `freespeech` app lands).
-    #[arg(long, default_value = "freespeech-spike")]
+    /// Workspace package to run (defaults to `freespeech`).
+    #[arg(long, default_value = "freespeech")]
     pkg: String,
 }
 
