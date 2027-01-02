@@ -3,7 +3,16 @@
 Rewritten at the end of every session (AGENTS.md, "Working as an agent
 here"); `bun run brief` prints it. The history is in git.
 
-## State on 2027-01-01
+## State on 2027-01-02
+
+**FreeSpeech `main`** (`0.11.0`, pinned to `transcribe.cpp` `3cac337f` / `0.6.0-fork.3`, ggml `1.4.0`, TinyASR) is kicking off the **pure-Rust + GPUI (`gpui-kit = "=1.2.0"`) rewrite** documented in [`docs/2027-01-freespeech-gpui-master-plan.md`](2027-01-freespeech-gpui-master-plan.md). `src-tauri/` remains intact and shippable during Phases 0–5 while the new parallel workspace (`Cargo.toml`, `crates/fs-*`, `apps/*`, `xtask/`) comes up behind Kill-Gates 0–5. Upstream Handy and AIVORelay tracking stays active (`docs/upstream-watch.json`, `upstream-watch.yml`, and future `cargo xtask upstream`).
+
+### In flight (2027-01-02)
+
+- **Master plan locked & committed:** `docs/2027-01-freespeech-gpui-master-plan.md` (21-agent cross-family study across Gemini Neon/Helium and Claude Opus/Sonnet 5.6, modeled on `NodeVibeCode-NdVbCd/Noodle`).
+- **Next:** Phase 0 de-risking spike (`apps/freespeech-spike` + `crates/fs-platform` overlay/tray hooks) to prove Kill-Gate 0 (Windows non-activating transparent GPUI pop-up, mixed-DPI, D3D11 + `transcribe-cpp` coexistence, 0 GPUI dev↔test rebuilds, and `Headless ↔ Windowed` lifecycle).
+
+### Previous state (2027-01-01)
 
 **FreeSpeech `main`** (`0.11.0`) moves to `transcribe.cpp` `3cac337f`
 (release `0.6.0-fork.3`, ggml 1.4.0) and offers TinyASR.
