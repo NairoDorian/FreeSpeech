@@ -149,11 +149,19 @@ undocumented_unsafe_blocks = "deny"
 
 [profile.dev]
 debug = "line-tables-only"
-opt-level = 1
+opt-level = 0
 
 # Keep GPUI and audio/DSP dependencies smooth in dev while our crates rebuild fast.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false
+
+# Keep live FFT/DSP real-time smooth in dev builds.
+[profile.dev.package.fs-audio]
+opt-level = 2
+
+# Large UI crate: omit PDB debug tables in dev (panics still report exact file:line).
+[profile.dev.package.fs-ui]
 debug = false
 
 [profile.dev-release]

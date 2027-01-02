@@ -151,11 +151,12 @@ fn watch_git(dir: &Path) {
         return;
     };
 
-    let mut watched = vec![
-        git_dir.join("HEAD"),
-        git_dir.join("index"),
-        common_dir.join("packed-refs"),
-    ];
+    let mut watched = vec![git_dir.join("HEAD"), common_dir.join("packed-refs")];
+    // Watching `.git/index` in debug builds forces `fs-build-info -> fs-ui -> freespeech`
+    // to recompile & relink on every `git add`. Keep index tracking for release builds only.
+    if env("PROFILE").as_deref() != Some("debug") {
+        watched.push(git_dir.join("index"));
+    }
     if let Some(reference) = git(dir, &["symbolic-ref", "-q", "HEAD"]) {
         watched.push(common_dir.join(reference));
     }

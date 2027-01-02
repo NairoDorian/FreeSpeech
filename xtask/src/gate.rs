@@ -1,4 +1,5 @@
-//! `cargo xtask gate [--quick] [--check-fresh]` — the commit gate.
+//! `cargo xtask gate [--quick] [--changed] [--group <...>] [--headless] [--doc] [--check-fresh]`
+//! — the commit & release gate.
 
 use std::process::Command;
 use std::time::Instant;
@@ -6,8 +7,9 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use crate::build::{Posture, apply_posture};
+use crate::build::{Posture, append_selection_args, apply_posture, nextest_available};
 use crate::layers;
+use crate::select::{CrateGroup, Selection, resolve};
 
 /// Returns whether a cargo target name belongs to the GPUI rendering stack.
 fn is_gpui_unit(name: &str) -> bool {
@@ -21,7 +23,12 @@ fn is_gpui_unit(name: &str) -> bool {
         || name.starts_with("gpui_")
 }
 
-fn run_step(label: &str, args: &[&str], apply_cpu: bool, check_fresh: bool) -> Result<()> {
+pub(crate) fn run_step_with_posture(
+    label: &str,
+    args: &[&str],
+    posture: Option<Posture>,
+    check_fresh: bool,
+) -> Result<()> {
     let started = Instant::now();
     let mut full_args: Vec<&str> = Vec::with_capacity(args.len() + 1);
     if check_fresh {
@@ -40,8 +47,8 @@ fn run_step(label: &str, args: &[&str], apply_cpu: bool, check_fresh: bool) -> R
     eprintln!("==> {label}: cargo {}", full_args.join(" "));
     let mut cmd = Command::new("cargo");
     cmd.args(&full_args);
-    if apply_cpu {
-        apply_posture(&mut cmd, Posture::Cpu);
+    if let Some(p) = posture {
+        apply_posture(&mut cmd, p, false);
     }
     if check_fresh {
         let output = cmd
@@ -94,8 +101,36 @@ fn run_step(label: &str, args: &[&str], apply_cpu: bool, check_fresh: bool) -> R
     Ok(())
 }
 
-pub fn run(quick: bool, check_fresh: bool) -> Result<()> {
-    run_step("fmt", &["fmt", "--all", "--check"], false, false)?;
+pub(crate) fn run_clippy_selection(selection: &Selection, posture: Posture) -> Result<()> {
+    let mut args: Vec<String> = vec!["clippy".to_owned()];
+    append_selection_args(&mut args, selection);
+    args.push("--all-targets".to_owned());
+    if let Some(feats) = selection.ui_test_features() {
+        args.push("--features".to_owned());
+        args.push(feats);
+    }
+    args.extend(
+        ["--locked", "--", "-D", "warnings"]
+            .into_iter()
+            .map(str::to_owned),
+    );
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_step_with_posture("clippy", &refs, Some(posture), false)
+}
+
+pub struct GateOptions<'a> {
+    pub quick: bool,
+    pub check_fresh: bool,
+    pub pkgs: &'a [String],
+    pub group: Option<CrateGroup>,
+    pub changed: bool,
+    pub base_ref: Option<&'a str>,
+    pub doc: bool,
+    pub no_nextest: bool,
+}
+
+pub fn run(opts: &GateOptions<'_>) -> Result<()> {
+    run_step_with_posture("fmt", &["fmt", "--all", "--check"], None, false)?;
 
     let started = Instant::now();
     eprintln!("==> layers");
@@ -111,37 +146,46 @@ pub fn run(quick: bool, check_fresh: bool) -> Result<()> {
         eprintln!("    warning: {w}");
     }
 
-    if quick {
+    if opts.quick {
         return Ok(());
     }
 
-    run_step(
-        "clippy",
-        &[
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--features",
-            "freespeech/ui-test,freespeech-spike/ui-test",
-            "--locked",
-            "--",
-            "-D",
-            "warnings",
-        ],
-        true,
-        false,
-    )?;
-    run_step(
-        "test",
-        &[
-            "test",
-            "--workspace",
-            "--features",
-            "freespeech/ui-test,freespeech-spike/ui-test",
-            "--locked",
-        ],
-        true,
-        check_fresh,
-    )?;
-    Ok(())
+    let selection = resolve(opts.pkgs, opts.group, opts.changed, opts.base_ref)?;
+    if selection.is_empty() {
+        eprintln!("==> gate: no workspace crates affected by changes");
+        return Ok(());
+    }
+
+    run_clippy_selection(&selection, Posture::Cpu)?;
+
+    let use_nextest = !opts.no_nextest && !opts.doc && !opts.check_fresh && nextest_available();
+    if use_nextest {
+        let mut args: Vec<String> = vec!["nextest".to_owned(), "run".to_owned()];
+        append_selection_args(&mut args, &selection);
+        if let Some(feats) = selection.ui_test_features() {
+            args.push("--features".to_owned());
+            args.push(feats);
+        }
+        args.push("--locked".to_owned());
+        args.push("--no-fail-fast".to_owned());
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        return run_step_with_posture("nextest", &refs, Some(Posture::Cpu), false);
+    }
+
+    let mut args: Vec<String> = vec!["test".to_owned()];
+    append_selection_args(&mut args, &selection);
+    if !opts.doc {
+        args.extend(
+            ["--lib", "--bins", "--tests"]
+                .into_iter()
+                .map(str::to_owned),
+        );
+    }
+    if let Some(feats) = selection.ui_test_features() {
+        args.push("--features".to_owned());
+        args.push(feats);
+    }
+    args.push("--locked".to_owned());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_step_with_posture("test", &refs, Some(Posture::Cpu), opts.check_fresh)
 }

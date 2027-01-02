@@ -7,3 +7,17 @@ linker = "rust-lld.exe"
 [alias]
 xtask = "run --quiet --package xtask --"
 pipeline = "run --quiet --package xtask --bin xtask-pipeline --"
+
+# Unified workspace feature resolution + checksum freshness + no local ThinLTO in dev/test
+# (Noodle build-loop optimizations): `-p <crate>` and `--workspace` share one dependency graph
+# so switching crates never rebuilds GPUI or shared crates, and identical bytes skip rebuilds.
+[unstable]
+feature-unification = true
+profile-rustflags = true
+checksum-freshness = true
+
+[profile.dev]
+rustflags = ["-C", "lto=off"]
+
+[resolver]
+feature-unification = "workspace"

@@ -4,10 +4,12 @@
 
 mod brief;
 mod build;
+mod edit_loop;
 mod gate;
 mod layers;
 mod package;
 mod prune;
+mod select;
 mod upstream;
 
 use std::path::Path;
@@ -15,6 +17,8 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
+
+use crate::select::CrateGroup;
 
 #[derive(Parser)]
 #[command(name = "xtask", about = "FreeSpeech repository automation")]
@@ -31,10 +35,14 @@ enum Command {
     Upstream(UpstreamArgs),
     /// Run the repository gate (`fmt --check`, `layers`, `clippy`, `test`).
     Gate(GateArgs),
+    /// Run targeted tests (`--changed`, `-p`, `--group`, `--clippy`, nextest by default).
+    Test(TestArgs),
     /// Run a package in dev mode with the requested transcribe.cpp build posture.
     Dev(BuildLaneArgs),
-    /// Build a package with the requested transcribe.cpp build posture.
+    /// Build (or `--check`) selected packages or the workspace with the requested posture.
     Build(BuildArgs),
+    /// Measure real edit -> rebuild/test loop medians across key crates.
+    EditLoop(EditLoopArgs),
     /// Print a compact session brief (branch, dirty state, transcribe-fork, HANDOFF top section).
     Brief(BriefArgs),
     /// Remove stale artifacts from `target/`.
@@ -60,9 +68,63 @@ struct GateArgs {
     /// Run only non-compiling checks (`fmt --check` and `layers`).
     #[arg(long)]
     quick: bool,
-    /// Fail if any GPUI unit was rebuilt during `clippy`/`test` (`--message-format=json`).
+    /// Fail if any GPUI unit was rebuilt during `test` (`--message-format=json`).
     #[arg(long)]
     check_fresh: bool,
+    /// Restrict clippy + tests to packages affected by current git changes (plus reverse dependents).
+    #[arg(long)]
+    changed: bool,
+    /// Optional git base ref for `--changed` (e.g. `origin/main` or `HEAD~1`).
+    #[arg(long)]
+    base: Option<String>,
+    /// Specific package(s) to gate (repeatable).
+    #[arg(short = 'p', long = "pkg")]
+    pkgs: Vec<String>,
+    /// Curated crate group (`core`, `headless`, `ui`, `apps`, `all`).
+    #[arg(long, value_enum)]
+    group: Option<CrateGroup>,
+    /// Alias for `--group headless` (skip GPUI crates).
+    #[arg(long)]
+    headless: bool,
+    /// Also compile and run rustdoc doc-tests (skipped by default for speed).
+    #[arg(long)]
+    doc: bool,
+    /// Force `cargo test` instead of `cargo-nextest`.
+    #[arg(long)]
+    no_nextest: bool,
+}
+
+#[derive(Args)]
+struct TestArgs {
+    #[command(flatten)]
+    posture: PostureArgs,
+    /// Test only packages affected by current git changes (plus reverse dependents).
+    #[arg(long)]
+    changed: bool,
+    /// Optional git base ref for `--changed` (e.g. `origin/main`).
+    #[arg(long)]
+    base: Option<String>,
+    /// Specific package(s) to test (repeatable).
+    #[arg(short = 'p', long = "pkg")]
+    pkgs: Vec<String>,
+    /// Curated crate group (`core`, `headless`, `ui`, `apps`, `all`).
+    #[arg(long, value_enum)]
+    group: Option<CrateGroup>,
+    /// Run `clippy --all-targets -- -D warnings` on the selected packages first.
+    #[arg(long)]
+    clippy: bool,
+    /// Also compile and run rustdoc doc-tests.
+    #[arg(long)]
+    doc: bool,
+    /// Force `cargo test` instead of `cargo-nextest`.
+    #[arg(long)]
+    no_nextest: bool,
+    /// Fail if any GPUI unit was rebuilt during `test`.
+    #[arg(long)]
+    check_fresh: bool,
+    /// Extra arguments forwarded after `--` (e.g. test name filter).
+    #[arg(last = true)]
+    extra_args: Vec<String>,
 }
 
 #[derive(Args, Clone, Default)]
@@ -106,9 +168,28 @@ struct BuildArgs {
     /// Build in release mode (omits `ui-test` feature).
     #[arg(long)]
     release: bool,
-    /// Workspace package to build (omit for `--workspace`).
+    /// Run `cargo check` instead of linking executables.
     #[arg(long)]
-    pkg: Option<String>,
+    check: bool,
+    /// Build only packages affected by current git changes (plus reverse dependents).
+    #[arg(long)]
+    changed: bool,
+    /// Optional git base ref for `--changed`.
+    #[arg(long)]
+    base: Option<String>,
+    /// Curated crate group (`core`, `headless`, `ui`, `apps`, `all`).
+    #[arg(long, value_enum)]
+    group: Option<CrateGroup>,
+    /// Workspace package(s) to build (repeatable; omit for `--workspace`).
+    #[arg(short = 'p', long = "pkg")]
+    pkgs: Vec<String>,
+}
+
+#[derive(Args)]
+struct EditLoopArgs {
+    /// Number of timed runs per scenario (defaults to 3).
+    #[arg(long)]
+    runs: Option<usize>,
 }
 
 #[derive(Args)]
@@ -150,11 +231,46 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Upstream(args) => upstream::run(args.markdown, args.reviewed.as_deref()),
-        Command::Gate(args) => gate::run(args.quick, args.check_fresh),
-        Command::Dev(args) => build::dev(args.posture.posture(), &args.pkg),
-        Command::Build(args) => {
-            build::build(args.posture.posture(), args.release, args.pkg.as_deref())
+        Command::Gate(args) => {
+            let group = if args.headless {
+                Some(CrateGroup::Headless)
+            } else {
+                args.group
+            };
+            gate::run(&gate::GateOptions {
+                quick: args.quick,
+                check_fresh: args.check_fresh,
+                pkgs: &args.pkgs,
+                group,
+                changed: args.changed,
+                base_ref: args.base.as_deref(),
+                doc: args.doc,
+                no_nextest: args.no_nextest,
+            })
         }
+        Command::Test(args) => build::test(&build::TestRequest {
+            posture: args.posture.posture(),
+            pkgs: &args.pkgs,
+            group: args.group,
+            changed: args.changed,
+            base_ref: args.base.as_deref(),
+            clippy: args.clippy,
+            doc: args.doc,
+            no_nextest: args.no_nextest,
+            check_fresh: args.check_fresh,
+            extra_args: &args.extra_args,
+        }),
+        Command::Dev(args) => build::dev(args.posture.posture(), &args.pkg),
+        Command::Build(args) => build::build(&build::BuildRequest {
+            posture: args.posture.posture(),
+            release: args.release,
+            check_only: args.check,
+            pkgs: &args.pkgs,
+            group: args.group,
+            changed: args.changed,
+            base_ref: args.base.as_deref(),
+        }),
+        Command::EditLoop(args) => edit_loop::run(args.runs),
         Command::Brief(args) => brief::run(args.quick),
         Command::Prune(args) => prune::run(args.dry_run),
         Command::Package(args) => package::run_package(&args),
