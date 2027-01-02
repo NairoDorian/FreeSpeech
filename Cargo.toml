@@ -10,6 +10,8 @@ members = [
     "crates/fs-store",
     "crates/fs-audio",
     "crates/fs-engine",
+    "crates/fs-build-info",
+    "crates/fs-update",
     "crates/fs-platform",
     "apps/freespeech-spike",
     "xtask",
@@ -29,6 +31,8 @@ fs-settings = { path = "crates/fs-settings", version = "0.0.0" }
 fs-store = { path = "crates/fs-store", version = "0.0.0" }
 fs-audio = { path = "crates/fs-audio", version = "0.0.0" }
 fs-engine = { path = "crates/fs-engine", version = "0.0.0" }
+fs-build-info = { path = "crates/fs-build-info", version = "0.0.0" }
+fs-update = { path = "crates/fs-update", version = "0.0.0" }
 fs-platform = { path = "crates/fs-platform", version = "0.0.0" }
 
 # GPUI umbrella — pinned exact; never pin or bump `gpui` independently (Noodle D-13).
@@ -110,7 +114,10 @@ core-foundation = "0.10.1"
 libc = "0.2.191"
 
 # HTTP / Updater / MCP
+base64 = "0.23.1"
+minisign = "0.11.0"
 minisign-verify = "0.3.2"
+semver = "1.0.28"
 ureq = { version = "3.6.1", default-features = false, features = ["rustls", "json", "gzip"] }
 rmcp = { version = "3.17.0", default-features = false, features = ["server", "macros", "transport-io"] }
 tokio = { version = "1.55.1", default-features = false, features = ["rt", "time", "net", "io-util", "process", "macros"] }

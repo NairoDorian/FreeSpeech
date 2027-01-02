@@ -1,0 +1,30 @@
+[package]
+name = "fs-update"
+description = "Layer 2 updater: latest.json manifest, minisign verification, download and installer hand-off. APP_ONLY."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-core.workspace = true
+
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+log.workspace = true
+minisign-verify.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+# The signer Tauri uses, so tests sign fixtures in the exact release format
+# with a throwaway key.
+minisign.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "fs-build-info"
+description = "Layer 2 compile-time build provenance: commit, dirty flag, timestamps, profile, target, GPU flavor, channel and rustc version. APP_ONLY."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# An app forwards the flavor it builds its engine with. `FREESPEECH_GPU_BACKEND`
+# at build time overrides these (see build.rs).
+[features]
+default = []
+cuda = []
+vulkan = []
+metal = []
+
+[dependencies]
+fs-core.workspace = true
+
+[lints]
+workspace = true
