@@ -1,59 +1,47 @@
 # Session Handoff — FreeSpeech GPUI Ultimate
 
-_Updated: 2027-01-02 (`7ecd717f4` on `origin/main`)_
+_Updated: 2027-01-02 (`df19f4347` on `origin/main`)_
 
 ## Where the Repo Stands
 
-- **Branch:** `main` synced with `origin/main` through `7ecd717f4`.
+- **Branch:** `main` synced with `origin/main` through `df19f4347`.
 - **Companion repos:**
   - `C:/Users/Z/Downloads/PROJECTS/audiocpp-rs`: updated & pushed to `origin/main` at `35bb15d4850da8df1ee9445900526c1d7e11527d` (`audio.cpp` `e1f9ed3a`, C ABI `0.8.0` with `audiocpp_cancel_session` + thread-safe `Session::cancel_handle()`).
-  - `C:/Users/Z/Downloads/PROJECTS/transcribe-fork`: pinned at `3cac337ff0b8920628d44733d11ad71cd08e7384` (`transcribe-cpp` `0.6.0-fork.3`, `ggml 1.4.0`, TinyASR).
+  - `C:/Users/Z/Downloads/PROJECTS/transcribe-fork`: pinned at **`2de1efbe89f2cf05bd93e0ba66f5d480c64c854e`** (uncommitted local files `tools/transcribe-turn-eval/main.cpp`, `scripts/quant/recipes/*`, and 5 `swarm-wave3-*` worktrees preserved untouched).
+- **Local LiteRT-LM runtime (installed on this machine):** `%LOCALAPPDATA%\FreeSpeech\litert-venv\Scripts\litert-lm.exe` (`litert-lm 0.21.0` + `ai-edge-litert-sdk-nvidia 2.5.1` / TensorRT-RTX `1.7.1.116` + `gemma4-e2b` imported at `~/.litert-lm/models/gemma4-e2b/model.litertlm` with warm TensorRT AOT cache).
 - **Legacy Tauri app (`src-tauri/`, `src/`, `package.json`, `bun.lock`):** preserved untouched pending explicit Phase 6 cutover approval.
 
-## Completed & Verified (Waves A–E + Build Speed Overhaul)
+## Completed & Verified (Tracks 1–4 + Waves A–E)
 
-1. **Wave B1 (`8408ca344`, `audiocpp-rs` `35bb15d`):** Pinned `fs-engine` to live `audiocpp` dynamic loader (`default = ["tts"]`, zero ggml symbol collision), wired `AudioCppTtsEngine::cancel()` and runtime discovery (`tts-runtime/audiocpp.dll`), bundled official unmodified Libron v0.31 TTFs in `crates/fs-ui/assets/fonts/libron/`, and added `apps/freespeech/assets/icon.ico`.
-2. **Wave A (`f14d43c81`):**
-   - `fs-platform`: press-to-bind `HotkeyService::start_recording()`, embedded branded tray icons + 4 new `TrayAction`s (`CopyLastTake`, `CancelDictation`, `UnloadModel`, `CheckUpdates`), RAII Windows WASAPI `SystemAudioMuteGuard`, `OverlayHandle::begin_drag()` / `current_origin()`.
-   - `fs-audio`: pure-Rust `cpal`+`hound` `AudioPlayer` (embedded `marimba`/`pop` chimes, single-active History WAV player with pause/resume/seek/progress, raw f32 PCM TTS playback with guaranteed `on_done`), lock-free zero-alloc `LiveMeterAtomics` + half-duplex `with_vad_pause_check`, multi-format `decode_audio_file` (WAV native + `ffmpeg` fallback).
-   - `fs-settings` + `fs-store`: fixed P0-1 `migrate_v11.rs` (stopped turning on `cleanup_enabled` for plain dictations), added 8 default LLM presets (including `local_litert`, `cli_agy`, `cli_claude`), `LiteRtSettings`, `CliAgentSettings`, `TtsSettings`, `SoundTheme`, `UpdateChannel::Weekly`, `HistoryStore::daily_statistics()`, `p99_ms`, and FTS5-synced `update_entry_text()`.
-3. **Build & Test Speed Overhaul (10–33× faster dev/test loop):**
-   - `.cargo/config.toml`: enabled Noodle's `-C lto=off` (`[profile.dev]`), `[resolver] feature-unification = "workspace"`, and `checksum-freshness = true` on `rust-lld.exe`.
-   - `Cargo.toml` + `crates/fs-build-info/build.rs`: `opt-level = 0` for workspace crates (`fs-audio` `opt-level = 2`, external deps kept at `opt-level = 3`), `debug = false` on `fs-ui`, skipped `.git/index` watch in debug builds.
-   - `xtask`: installed `cargo-nextest 0.9.155`, kept `sccache` strictly for C/C++ (`CMAKE_*_COMPILER_LAUNCHER`) while restoring native Rust incremental compilation, and added selective `cargo xtask test` / `build` / `gate` (`--changed`, `--base`, `-p`, `--group core|headless|ui|apps`, `--check`, `--clippy`, `--headless`) plus `cargo xtask edit-loop`.
-   - **Measured (`cargo xtask edit-loop`):** no-op `freespeech` **1.19 s**, edit `fs-app` → test **4.62 s**, edit `freespeech` → rebuild & relink **5.24 s**, edit `fs-ui` → test **5.94 s**, edit `fs-core` → build all 14 crates' tests **14.6–18.3 s**, full 14-crate gate **~36–51 s** (down from 4m 15s) with **0 rebuilt GPUI units**.
-4. **Wave B2 + C1 (`67b4d6d14`, `crates/fs-app`):**
-   - Modularized `llm/` (`mod`, `http`, `llama`, `litert`, `cli_agents`): `LiteRtSupervisor` (Gemma 4 `.litertlm` presets `E2B`/`E4B`/`12B`/`26B`, TensorRT-RTX/Vulkan/DirectML/OpenVINO NPU/CoreML/CPU, MTP speculative decoding, `LiteRtLease` active-request protection, `run_one_shot` fallback, `import_gemma_model` symlink guard), monthly-sub `AgyCompletion` (`agy -p` + `discover_agy_models`) and `ClaudeCodeCompletion` (`claude -p --bare --no-session-persistence --tools ""`, transcripts strictly over stdin), `UnifiedBrainCompletion`.
-   - Session parity (`session/`): `apply_custom_words` (P0-5), `language_id` auto-detect policy (P0-4), multi-format `decode_audio_file` (P0-13), rich history/statistics metadata (P1-18/19), deferred recording while loading (P0-3), error notices (P0-8), idle model unload (P0-10), `DirectStreamWriter`, `LiveStreamEmitter` (strict `<= 30 Hz`), and continuous chunked `LiveModeSession`.
-   - Cross-audited by `audit-b2-c1` (`gemini-helium-high`); all 6 actionable findings fixed.
-5. **Wave D (`a4ff84738` + `9ffb132c9`, `crates/fs-ui`):**
-   - Embedded Libron v0.31 `register_fonts(cx)`, real `ui_scale` (`rem_size` + `rems`), Noodle craft tokens (`highlight`, `hover_glow`, `selection_row`, `UNAVAILABLE_OPACITY`), smooth Bézier `PathBuilder` Scope/Circular FFT, complete Live FFT (Area/Line/Bars, all 7 scales, hover Hz/note/dB, peak marker, Pause/Reset, draggable VAD pill, VAD/RNNoise toggles), Recording Overlay phases/Multi-STT columns/WPM/drag grip, Live Canvas polish.
-   - 8-workspace `UltimateShellView`: per-page `ScrollHandle` + `.vertical_scrollbar` + `flex_none()`, verified `gpui-kit 1.2.0` SVG icons, 7 lightweight 30 Hz host setters, Press-to-Bind `Kbd` hotkey recorder, Live VU/VAD meter, History `AudioPlayer`, Recall passphrase confirm/decrypt/metadata, full model quant picker, Gemma 4 LiteRT + `agy`/`claude` CLI + `audiocpp` TTS workspaces.
-   - Cross-audited by Claude Sonnet 5.6 (`high`); all 6 `fs-ui` findings fixed (`9ffb132c9`); **196/196 `fs-ui` tests passing**.
-6. **Wave C2 (`7ecd717f4`, `apps/freespeech`):**
-   - Embedded `assets/icon.ico` + `VERSIONINFO` via `build.rs` (`embed-resource 3.0.12`), `.with_assets(gpui_kit::assets::Assets)`, `fs_ui::register_fonts(cx)`, live `window.appearance()` System Light/Dark tracking, and `libron_loaded: true` verification in `--smoke-test`.
-   - Deleted `_ =>` catch-all in `on_shell_command` (`#[deny(clippy::wildcard_enum_match_arm)]`) — every `ShellCommand` explicitly wired across `app/{commands,library,services,vault}.rs`, `models.rs`, and `runtime_wiring/{audio,brain,door,engines,live,voice}.rs`.
-   - Cross-audited by Claude Sonnet 5.6 (`high`); all 4 top findings fixed (`multi_stt.enabled` hotkey rebind, Live Mode `tap.set_dictating`, explicit `llama`/`litert` stop in `Runtime::drop`, clear locked Recall plaintext); **89/89 `freespeech` tests passing**.
+1. **Track 1 (`d2eed9942` — `transcribe.cpp 2de1efbe` + Full Deps Bump):**
+   - Pinned `transcribe-cpp` / `transcribe-cpp-sys` / `transcribe-cpp-types` to `2de1efbe89f2cf05bd93e0ba66f5d480c64c854e` in both root `Cargo.toml`/`Cargo.lock` and `src-tauri/Cargo.lock` (+12 major perf commits: CPU_REPACK across 9 families, Parakeet pos_emb cache & buffered streaming, LoopGuard, P-core placement + Anti-EcoQoS, bulk BinaryFile GGUF, Qwen3-ASR O(1) scratch).
+   - Updated `anyhow` (`1.0.107`) and npm dev prereleases (`@playwright/test`, `bun-types`, `vite`) strictly forward (zero downgrades; `gpui-kit = "=1.2.0"` and `windows = "0.62.2"` preserved).
+2. **Track 2 (`5daa485e6` — Real `litert-lm 0.21.0` Alignment & RTX 4070 Gemma 4 Benchmark):**
+   - Aligned `crates/fs-app/src/llm/litert.rs` to exact `litert-lm 0.21.0` schema: `%LOCALAPPDATA%\FreeSpeech\litert-venv` auto-discovery, `TensorRtRtx => Some("npu")` (ML Drift WebGPU is `"gpu"`), `Auto => None` (omitted because `litert-lm` rejects `"auto"`), per-supervisor `--config <file>` (`cache: "disk"`, `thinking: false`, `speculative_decoding: "adaptive"|"off"`, `max_num_tokens`), and `import_preset_via_cli` (with full pipe draining so verbose progress bars never deadlock).
+   - Completed clean head-to-head RTX 4070 Laptop GPU benchmark vs `llama-server.exe` CUDA (`docs/2027-01-gemma4-litert-vs-llama-benchmark.md`):
+     - **Raw kernels (`litert-lm benchmark`, 256/256):** TensorRT-RTX (`npu`) hits **3,352–4,127 tok/s prefill, 71.8–121.7 tok/s decode, 70–90 ms TTFT, 2.22 s warm init (down from 199.8 s cold AOT), 2,629 MiB VRAM** — 1.7× faster decode and 214 MiB less VRAM than ML Drift WebGPU (`gpu`), and ~15–25× faster than XNNPACK CPU.
+     - **End-to-end HTTP `/v1/chat/completions` (3 FreeSpeech prompts, `thinking=false`, `temp=0`):** `llama-server.exe` CUDA (`gemma-4-E2B-it-qat-UD-Q4_K_XL.gguf`) wins real-time short-utterance latency today (**40.3–74.1 ms TTFT, 86.4–91.3 tok/s, 325–426 ms total**, 3,027 MiB VRAM) vs `litert-lm serve` TensorRT-RTX (**2,083–3,011 ms TTFT, 24.0–54.5 tok/s, 3,172–4,787 ms total**, **2,639 MiB VRAM** — 388 MiB lower VRAM) due to per-request conversation teardown in `litert-lm 0.21.0`'s Python HTTP server.
+     - Local `llama-server.exe` with `-md mtp-gemma-4-E2B-it-Q4_0.gguf` hit `GGML_ASSERT(ubatch->embd_state)` on load; documented honestly.
+3. **Track 3 (`df19f4347` — New Icon, Precision Acoustic Visual Identity & 100% Parity):**
+   - **Resonant Acoustic Frame Emblem:** Created `crates/fs-ui/src/brand.rs` (`brand_mark` / `brand_lockup` with 5-bar >= 24px / 3-bar < 24px optical switching, high-contrast dark-plate hues across Dark and Light themes, and Idle/Recording/Transcribing/Warning tints) + pure-Rust 8×8 supersampled `xtask/src/icons.rs` (`cargo xtask icons`) generating `apps/freespeech/assets/icon.ico` (7 sizes), 4 tray PNGs, 15 Tauri PNGs + `icon.ico`, and synced `src/lib/brandMark.ts`.
+   - **Precision Acoustic Terminal v2 (`crates/fs-ui/` + `crates/fs-settings/` + `DESIGN.md`):** Eliminated all purple/violet drift (Obsidian Dark `#0b0e11` + Technical Paper Light `#f2f4f5` + Épuré `#000000` Live Canvas + Electric Cyan `#1fe0ff` / Deep Precision Teal `#006b80`, `CornerStyle::Sharp` `0px` default, skip legacy v11 `#6366f1` default override). Built collapsible 220/56px sidebar (`shell/sidebar.rs` with `BrandLockup`, electric-cyan `LIVE CANVAS` CTA, `2px` cyan active bar, bottom VRAM telemetry strip), unclipped top search bar, full-bleed `#000000` Épuré Live Canvas with collapsible `TELEMETRY` drawer, explicit Live FFT `"Start listening"` mic-privacy guard, and 1-click `Download preset` on the LiteRT-LM card.
+   - **Final 100% Parity Wiring (`apps/freespeech/src/`):** Wired `DirectStreamWriter` live incremental typing (`runtime_wiring/typing.rs` with empty-final trailer guard and `ModifiersHeld` partial-edit retry), `DoorVerb::ModelSelect` (`runtime_wiring/door.rs`), non-blocking 15s delayed startup `update_checks`, `ShellCommand::DownloadLiteRtPreset`, curated `audiocpp` voices, and `claude-sonnet-5-6`/`claude-opus-5-6` model options.
+   - **Opposite-Family Cross-Audit:** Authored in parallel by Claude Sonnet 5.6 (`high`) + Claude Opus 5.6 (`high`), audited by Gemini Helium High (`audit-track3-helium`, 0 CRITICAL findings; all actionable IMPORTANT findings fixed before commit).
 
 ## Verification Evidence
 
-- `cargo xtask gate --check-fresh`: **PASSED** (all 14 crates, 0 clippy warnings `-D warnings`, **0 rebuilt GPUI units**).
-- `bun run check:identity` + `bun scripts/pre-commit.ts`: **PASSED** (all 11 pre-commit steps green).
-- Live `./target/debug/freespeech.exe --smoke-test`: **`passed: true`**, **`libron_loaded: true`** (0 Libron warnings), 0 focus steals across 20 cycles, `overlay_uses_direct_composition: true`, `soft_p_core_sets_applied: true` (12 P-core LPs / 8 E-core LPs).
-- Live `PrintWindow` screenshots visually inspected via `read_file`:
-  - `Dictate`: embedded titlebar icon, kit SVG rail icons, Libron typography, Press-to-Bind keycaps, live VAD meter, language chips.
-  - `Models & AI (Catalog + Brain & Post-Process)`: 84 models with full quant pickers & speed/accuracy bars, live GPU VRAM telemetry (`0.8/15.8 GB`), Gemma 4 LiteRT-LM presets & accelerator chips, prompt editor.
-  - `Visuals & Overlay`: live Overlay & Circular FFT preview card, rail hover tooltip, scope/overlay controls.
-  - `Statistics`: real SQLite dictation history (`135 dictations`, `7,686 words`, `1:02:13 audio`, `124 WPM`) and daily charts.
+- `cargo xtask gate --check-fresh`: **PASSED** (all 14 crates, **835+ tests**, 0 clippy warnings `-D warnings`, **0 rebuilt GPUI units**).
+- `bun run precommit`: **PASSED** (all 11 steps green, including `check:identity`, `check:no-downgrade`, `oxlint`, `tsc`, 80/80 unit tests, `prettier`, `repomix`).
+- Live `./target/debug/freespeech.exe --smoke-test`: **`passed: true`**, **`libron_loaded: true`**, warm overlay reveal median **`3.085 ms`** (20 cycles, 0 focus steals), main window `435 ms`, `soft_p_core_sets_applied: true` (12 P-core LPs / 8 E-core LPs).
+- Visual verification via `read_file` across generated icons (`128x128@2x.png`, 4 tray PNGs) and 5 live `PrintWindow` screenshots (`remake_dictate.png`, `remake_brain.png`, `remake_visuals.png`, `remake_live_canvas.png`, `remake_light.png`): zero visual defects, zero purple/violet drift, unclipped top search, explicit Live FFT mic privacy, full-bleed `#000000` Live Canvas, crisp Light mode.
 
 ## Waiting on Owner
 
-- **Phase 6 Cutover Decision:** Ready for your go-ahead before removing legacy `src-tauri/`, `src/`, `package.json`, and `bun.lock` (strictly held back per plan until explicit approval).
-- **Optional follow-ups noted by Wave C2:** wire live-typing `DirectStreamWriter` into active takes, add `fs-door` `ModelSelect`, and make Live FFT open the microphone only on explicit user click (instead of on tab entry).
+- **Phase 6 Cutover Decision:** Ready for your explicit approval before removing legacy `src-tauri/`, `src/`, `package.json`, and `bun.lock` (held back per plan until you confirm).
+- **Optional follow-up:** `DoorGrants::from_settings` in `crates/fs-app/src/door.rs` still defaults `model_select: false` (no stored user permission toggle yet); if you want local MCP agents to switch STT models, we can add a `model_select` grant checkbox in System -> Local MCP.
 
 ## Traps Found
 
-- Wrapping `rustc` with `RUSTC_WRAPPER=sccache` during local incremental builds broke Rust incremental compilation (0% Rust hits vs 89% C/C++ hits) and caused fingerprint flips; keep `sccache` on `CMAKE_*_COMPILER_LAUNCHER` only.
-- Watching `.git/index` in `fs-build-info/build.rs` during debug builds triggered cascade relinks on every `git add`; restricted `.git/index` tracking to non-debug profiles.
-- Passing `--features freespeech/ui-test` inconsistently between `-p fs-ui` and `--workspace` forked GPUI into a second build hash; `xtask/src/select.rs` now includes `fs-ui/ui-test` whenever `fs-ui` is selected.
-- `teamclaude` manages both Claude Max accounts (`nairod785@gmail.com` and `dorianpicard1@gmail.com`); use `teamclaude status` / `teamclaude switch <account>` when rotating around 5-hour/weekly limits.
+- `litert-lm 0.21.0` uses `--backend=npu` (NOT `gpu`) for NVIDIA TensorRT-RTX, rejects `"auto"` in `config.json`, and `litert-lm serve` reads backend/cache/thinking only via `--config <file>`.
+- On Windows, `directories::ProjectDirs` reads `FOLDERID_RoamingAppData` via Win32 Shell API rather than `$env:APPDATA`; isolated GUI runs need either a portable marker or backing up/restoring `settings.toml`.
+- Keep `RUSTC_WRAPPER` unset (use `sccache` only for C/C++ via `CMAKE_*_COMPILER_LAUNCHER`) and keep `gpui-kit = "=1.2.0"` + `windows = "0.62.2"` pinned so `cargo xtask gate --check-fresh` stays at **0 rebuilt GPUI units**.
