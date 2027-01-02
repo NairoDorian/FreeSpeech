@@ -5,11 +5,15 @@
 //! thread. Transcription is slow, so stopping a take returns a [`PendingTake`]
 //! to run on a worker; report the result with [`AppRuntime::finish_take`].
 
+pub mod direct_stream;
 pub mod files;
 pub mod fix;
 pub mod live;
+pub mod live_mode;
 pub mod pipeline;
+pub mod streaming;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -17,14 +21,16 @@ use std::time::{Duration, Instant};
 use fs_audio::{AudioRecorder, StreamRouter, StreamSlotReceiver, VadPolicy};
 use fs_core::{FrameVad, FsError, Notice, NoticeSeverity, NoticeSource};
 use fs_settings::{AfterInsert, DenoiseMode, InsertMethod, Settings};
-use log::warn;
+use log::{info, warn};
 
 use crate::coordinator::{
     ClaimError, Effect, ExclusiveOwner, InputEdge, Stage, TakeKind, TranscriptionCoordinator,
 };
 use fix::{Correction, FixLastTake, add_to_dictionary};
 use live::{LiveModeController, LiveSegment};
+use live_mode::LiveModeSnapshot;
 use pipeline::{Engines, Services, TakeContext, TakeOutcome};
+use streaming::{LiveStreamEmitter, LiveStreamSink, LiveStreamSnapshot};
 
 /// The application's hands: what the front end does to the desktop.
 pub trait Desktop: Send + Sync {
@@ -331,11 +337,28 @@ pub enum RuntimeEvent {
     StartFailed(TakeKind),
 }
 
+/// Audio captured while the speech model was still loading (P0-3).
+struct DeferredTake {
+    kind: TakeKind,
+    settings: Arc<Settings>,
+    app: Option<String>,
+    cancel: Arc<AtomicBool>,
+    take: CapturedTake,
+}
+
 /// See the module docs.
 pub struct AppRuntime {
     settings: Arc<Settings>,
     services: Arc<Services>,
     engines: Option<Engines>,
+    /// True while a speech model is being loaded in the background (P0-3).
+    model_loading: bool,
+    /// Stopped take buffered while waiting for engines to finish loading.
+    deferred_take: Option<DeferredTake>,
+    /// Last time the loaded engines were used or loaded, for P0-10 idle unload.
+    last_engine_activity: Instant,
+    /// Set to `true` when [`Self::idle_tick`] unloads the engines.
+    unloaded_on_idle: bool,
     coordinator: TranscriptionCoordinator,
     capture: Box<dyn Capture>,
     /// Cancel flag of the take being recorded or processed.
@@ -343,6 +366,7 @@ pub struct AppRuntime {
     fix: FixLastTake,
     live: Option<LiveModeController>,
     live_audio: Vec<f32>,
+    live_emitter: LiveStreamEmitter,
 }
 
 impl AppRuntime {
@@ -356,12 +380,17 @@ impl AppRuntime {
             settings,
             services,
             engines: None,
+            model_loading: false,
+            deferred_take: None,
+            last_engine_activity: Instant::now(),
+            unloaded_on_idle: false,
             coordinator: TranscriptionCoordinator::new(),
             capture,
             cancel: Arc::new(AtomicBool::new(false)),
             fix: FixLastTake::default(),
             live: None,
             live_audio: Vec::new(),
+            live_emitter: LiveStreamEmitter::new(None),
         }
     }
 
@@ -407,7 +436,127 @@ impl AppRuntime {
 
     /// The loaded recognizers; `None` while there is no model.
     pub fn set_engines(&mut self, engines: Option<Engines>) {
+        if engines.is_some() {
+            self.model_loading = false;
+            self.last_engine_activity = Instant::now();
+            self.unloaded_on_idle = false;
+            self.services
+                .notices
+                .clear_matching(NoticeSource::Engine, Some("engine.loading_buffered"));
+        }
         self.engines = engines;
+    }
+
+    /// Marks whether a speech model is currently loading in the background
+    /// (P0-3). While `true`, recording is allowed to start before `engines`
+    /// arrives; if loading later finishes without engines, any buffered take is
+    /// aborted cleanly with a notice.
+    pub fn set_model_loading(&mut self, loading: bool) {
+        self.model_loading = loading;
+        if !loading && self.engines.is_none() && self.deferred_take.take().is_some() {
+            self.services
+                .notices
+                .clear_matching(NoticeSource::Engine, Some("engine.loading_buffered"));
+            self.services.notices.raise(Notice::new(
+                NoticeSource::Engine,
+                "engine.load_failed",
+                NoticeSeverity::Error,
+                "The speech model failed to load; the recorded dictation could not be transcribed",
+            ));
+            self.coordinator.abort_processing();
+        }
+    }
+
+    /// Whether a speech model is currently loading in the background.
+    #[must_use]
+    pub fn is_model_loading(&self) -> bool {
+        self.model_loading
+    }
+
+    /// Whether a stopped take is buffered waiting for engines to finish loading.
+    #[must_use]
+    pub fn has_deferred_take(&self) -> bool {
+        self.deferred_take.is_some()
+    }
+
+    /// Converts a buffered take into a [`PendingTake`] once [`Self::set_engines`]
+    /// has provided loaded recognizers.
+    pub fn take_deferred_take(&mut self) -> Option<PendingTake> {
+        let engines = self.engines.clone()?;
+        let deferred = self.deferred_take.take()?;
+        self.last_engine_activity = Instant::now();
+        self.services
+            .notices
+            .clear_matching(NoticeSource::Engine, Some("engine.loading_buffered"));
+        Some(PendingTake {
+            context: TakeContext {
+                kind: deferred.kind,
+                settings: deferred.settings,
+                engines,
+                app: deferred.app,
+                cancel: deferred.cancel,
+            },
+            take: deferred.take,
+        })
+    }
+
+    /// Convenience helper when a background model load finishes: installs
+    /// `engines`, clears `model_loading`, and drains any buffered take into a
+    /// [`RuntimeEvent::Process`] (or cancels it cleanly if loading failed).
+    pub fn finish_model_loading(&mut self, engines: Option<Engines>) -> Option<RuntimeEvent> {
+        self.set_engines(engines);
+        if let Some(pending) = self.take_deferred_take() {
+            return Some(RuntimeEvent::Process(Box::new(pending)));
+        }
+        if let Some(deferred) = self.deferred_take.as_ref() {
+            let kind = deferred.kind;
+            self.set_model_loading(false);
+            return Some(RuntimeEvent::Cancelled(kind));
+        }
+        self.model_loading = false;
+        None
+    }
+
+    /// Registers a sink to receive throttled (`<= 30 Hz`) [`LiveStreamSnapshot`]
+    /// updates for `OverlayWindow` and `LiveCanvasView`.
+    pub fn set_live_stream_sink(&mut self, sink: Option<LiveStreamSink>) {
+        self.live_emitter.set_sink(sink);
+    }
+
+    #[must_use]
+    pub fn live_stream_sink(&self) -> Option<&LiveStreamSink> {
+        self.live_emitter.sink()
+    }
+
+    /// Emits a live streaming snapshot through the runtime's `<= 30 Hz`
+    /// emitter (`final_frame = true` bypasses the throttle).
+    pub fn emit_live_snapshot(
+        &mut self,
+        snapshot: LiveStreamSnapshot,
+        final_frame: bool,
+        now: Instant,
+    ) -> bool {
+        if final_frame {
+            self.live_emitter.emit_final(snapshot, now)
+        } else {
+            self.live_emitter.emit(snapshot, now)
+        }
+    }
+
+    /// Reports a GPU-to-CPU fallback on the runtime's notices and failure ledger.
+    pub fn report_gpu_fallback(&self, model_id: &str, from_backend: &str, reason: &str) {
+        pipeline::notify_gpu_fallback(&self.services, model_id, from_backend, reason);
+    }
+
+    /// Returns `true` (once) if [`Self::idle_tick`] unloaded the speech model
+    /// since the last check.
+    pub fn take_unloaded_on_idle(&mut self) -> bool {
+        std::mem::take(&mut self.unloaded_on_idle)
+    }
+
+    /// Resets the engine idle timer to `now`.
+    pub fn mark_engine_active(&mut self, now: Instant) {
+        self.last_engine_activity = now;
     }
 
     /// The opt-in two seconds of audio from before the hotkey. The caller saves
@@ -420,10 +569,24 @@ impl AppRuntime {
         self.capture.apply_settings(&self.settings)
     }
 
-    /// Call now and then to let an idle microphone close.
+    /// Call now and then to close an idle microphone and unload idle speech
+    /// models once `settings.recognition.unload_timeout_secs` has elapsed (P0-10).
     pub fn idle_tick(&mut self, now: Instant) {
-        if self.coordinator.stage() == Stage::Idle && self.live.is_none() {
-            self.capture.close_if_idle(&self.settings, now);
+        if self.coordinator.is_busy() || self.live.is_some() || self.deferred_take.is_some() {
+            self.last_engine_activity = now;
+            return;
+        }
+        self.capture.close_if_idle(&self.settings, now);
+        if self.engines.is_some()
+            && !self.model_loading
+            && let Some(timeout_secs) = self.settings.recognition.unload_timeout_secs
+            && timeout_secs > 0
+            && now.saturating_duration_since(self.last_engine_activity)
+                >= Duration::from_secs(u64::from(timeout_secs))
+        {
+            info!("Unloading speech model after {timeout_secs}s of inactivity");
+            self.engines = None;
+            self.unloaded_on_idle = true;
         }
     }
 
@@ -452,8 +615,23 @@ impl AppRuntime {
         result: &Result<TakeOutcome, FsError>,
         now: Instant,
     ) -> Option<RuntimeEvent> {
+        self.last_engine_activity = now;
         if let Ok(TakeOutcome::Delivered(delivery)) = result {
             self.fix.remember(delivery, now);
+            if self.live_emitter.sink().is_some() {
+                let words = delivery.text.split_whitespace().count();
+                let snap = LiveStreamSnapshot {
+                    committed_text: delivery.text.clone(),
+                    partial_text: String::new(),
+                    elapsed_ms: delivery.receipt.speech_ms,
+                    word_count: words,
+                    wpm: LiveStreamSnapshot::compute_wpm(words, delivery.receipt.speech_ms),
+                    multi_stt_slots: Vec::new(),
+                    merged_text: None,
+                    failed_chunks: 0,
+                };
+                self.live_emitter.emit_final(snap, now);
+            }
         }
         let effect = self.coordinator.on_processing_finished();
         effect.and_then(|effect| self.apply(effect))
@@ -491,11 +669,14 @@ impl AppRuntime {
     /// # Errors
     /// While a dictation or another job is running.
     pub fn claim(&mut self, owner: ExclusiveOwner) -> Result<(), ClaimError> {
-        self.coordinator.try_claim_exclusive(owner)
+        self.coordinator.try_claim_exclusive(owner)?;
+        self.last_engine_activity = Instant::now();
+        Ok(())
     }
 
     pub fn release(&mut self, owner: ExclusiveOwner) {
         self.coordinator.release_exclusive(owner);
+        self.last_engine_activity = Instant::now();
     }
 
     /// Starts a Live Mode session. `vad` only places the transcript's cuts.
@@ -529,6 +710,26 @@ impl AppRuntime {
     #[must_use]
     pub fn live_mode(&mut self) -> Option<&mut LiveModeController> {
         self.live.as_mut()
+    }
+
+    /// Point-in-time snapshot of the active Live Mode session, or an inactive
+    /// default snapshot when Live Mode is not running.
+    #[must_use]
+    pub fn live_mode_snapshot(&self, now: Instant) -> LiveModeSnapshot {
+        self.live
+            .as_ref()
+            .map_or_else(LiveModeSnapshot::default, |live| live.snapshot(now))
+    }
+
+    /// Exports the active Live Mode transcript to `target` as Markdown.
+    ///
+    /// # Errors
+    /// When Live Mode is not running or `target` cannot be written.
+    pub fn export_live_markdown(&self, target: &Path) -> Result<PathBuf, FsError> {
+        let Some(live) = &self.live else {
+            return Err(FsError::new("live.inactive", "Live Mode is not running"));
+        };
+        live.export_markdown(target)
     }
 
     /// Moves captured audio to disk and returns the next segment to transcribe.
@@ -572,8 +773,14 @@ impl AppRuntime {
             Effect::Stop(kind) => self.stop_take(kind),
             Effect::Cancel(kind) => {
                 self.cancel.store(true, Ordering::Release);
-                // While processing, the microphone is already closed.
-                if !matches!(self.coordinator.stage(), Stage::Processing(_)) {
+                self.live_emitter.reset();
+                if self.deferred_take.take().is_some() {
+                    self.services
+                        .notices
+                        .clear_matching(NoticeSource::Engine, Some("engine.loading_buffered"));
+                    self.coordinator.abort_processing();
+                } else if !matches!(self.coordinator.stage(), Stage::Processing(_)) {
+                    // While processing, the microphone is already closed.
                     self.capture.cancel();
                 }
                 Some(RuntimeEvent::Cancelled(kind))
@@ -584,7 +791,9 @@ impl AppRuntime {
 
     fn start_take(&mut self, kind: TakeKind) -> RuntimeEvent {
         self.cancel = Arc::new(AtomicBool::new(false));
-        let started = if self.engines.is_some() {
+        self.live_emitter.reset();
+        let can_record = self.engines.is_some() || self.model_loading;
+        let started = if can_record {
             self.capture.start(&self.settings)
         } else {
             Err(
@@ -595,6 +804,7 @@ impl AppRuntime {
         self.coordinator.on_start_result(kind, started.is_ok());
         match started {
             Ok(()) => {
+                self.last_engine_activity = Instant::now();
                 self.services.notices.clear(NoticeSource::Audio);
                 RuntimeEvent::Recording(kind)
             }
@@ -613,33 +823,53 @@ impl AppRuntime {
     }
 
     fn stop_take(&mut self, kind: TakeKind) -> Option<RuntimeEvent> {
-        let take = self.capture.stop();
-        let (Ok(take), Some(engines)) = (
-            take.inspect_err(|e| {
+        let take = match self.capture.stop() {
+            Ok(take) => take,
+            Err(e) => {
                 self.services.notices.raise(Notice::from_error(
                     NoticeSource::Audio,
                     NoticeSeverity::Error,
-                    e,
+                    &e,
                 ));
-            }),
-            self.engines.clone(),
-        ) else {
-            // Nothing to process; free the state machine again.
-            let next = self.coordinator.on_processing_finished();
-            return next
-                .and_then(|effect| self.apply(effect))
-                .or(Some(RuntimeEvent::Cancelled(kind)));
+                let next = self.coordinator.on_processing_finished();
+                return next
+                    .and_then(|effect| self.apply(effect))
+                    .or(Some(RuntimeEvent::Cancelled(kind)));
+            }
         };
-        Some(RuntimeEvent::Process(Box::new(PendingTake {
-            context: TakeContext {
+        if let Some(engines) = self.engines.clone() {
+            self.last_engine_activity = Instant::now();
+            return Some(RuntimeEvent::Process(Box::new(PendingTake {
+                context: TakeContext {
+                    kind,
+                    settings: Arc::clone(&self.settings),
+                    engines,
+                    app: self.services.desktop.foreground_app(),
+                    cancel: Arc::clone(&self.cancel),
+                },
+                take,
+            })));
+        }
+        if self.model_loading {
+            self.deferred_take = Some(DeferredTake {
                 kind,
                 settings: Arc::clone(&self.settings),
-                engines,
                 app: self.services.desktop.foreground_app(),
                 cancel: Arc::clone(&self.cancel),
-            },
-            take,
-        })))
+                take,
+            });
+            self.services.notices.raise(Notice::new(
+                NoticeSource::Engine,
+                "engine.loading_buffered",
+                NoticeSeverity::Info,
+                "Recording saved; waiting for the speech model to finish loading",
+            ));
+            return None;
+        }
+        // Nothing to process; free the state machine again.
+        let next = self.coordinator.on_processing_finished();
+        next.and_then(|effect| self.apply(effect))
+            .or(Some(RuntimeEvent::Cancelled(kind)))
     }
 }
 
@@ -854,5 +1084,163 @@ mod tests {
         assert!(matches!(event, Some(RuntimeEvent::StartFailed(_))));
         assert_eq!(runtime.stage(), Stage::Idle);
         assert!(runtime.services().notices.headline().is_some());
+    }
+
+    #[test]
+    fn recording_allowed_while_model_loading_and_buffers_until_ready() {
+        let dir = TempDir::new("runtime-loading");
+        let (mut runtime, desktop) = runtime(&dir, 1000);
+        let t = Instant::now();
+
+        runtime.set_model_loading(true);
+        let edge = InputEdge::external(TakeKind::Dictate);
+        assert!(matches!(
+            runtime.handle_input(edge, t),
+            Some(RuntimeEvent::Recording(TakeKind::Dictate))
+        ));
+        assert_eq!(runtime.stage(), Stage::Recording(TakeKind::Dictate));
+
+        // Stopping before engines arrive buffers the audio instead of losing it.
+        assert!(runtime.handle_input(edge, t).is_none());
+        assert!(runtime.has_deferred_take());
+        assert_eq!(runtime.stage(), Stage::Processing(TakeKind::Dictate));
+
+        // Once the model finishes loading, the buffered take runs and delivers.
+        let Some(RuntimeEvent::Process(pending)) = runtime.finish_model_loading(Some(engines()))
+        else {
+            panic!("buffered take should drain into Process");
+        };
+        assert!(!runtime.has_deferred_take());
+        assert!(!runtime.is_model_loading());
+        let result = pending.run(runtime.services());
+        runtime.finish_take(&result, t);
+        assert!(matches!(result, Ok(TakeOutcome::Delivered(_))));
+        assert_eq!(runtime.stage(), Stage::Idle);
+        assert_eq!(desktop.log.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn buffered_take_aborts_cleanly_if_model_load_fails_or_cancels() {
+        let dir = TempDir::new("runtime-loading-fail");
+        let (mut runtime, _) = runtime(&dir, 1000);
+        let t = Instant::now();
+        let edge = InputEdge::external(TakeKind::Dictate);
+
+        runtime.set_model_loading(true);
+        assert!(matches!(
+            runtime.handle_input(edge, t),
+            Some(RuntimeEvent::Recording(_))
+        ));
+        assert!(runtime.handle_input(edge, t).is_none());
+        assert!(runtime.has_deferred_take());
+
+        // Model load fails -> returns Cancelled, clears buffer, returns to Idle.
+        let ev = runtime.finish_model_loading(None);
+        assert!(matches!(
+            ev,
+            Some(RuntimeEvent::Cancelled(TakeKind::Dictate))
+        ));
+        assert!(!runtime.has_deferred_take());
+        assert_eq!(runtime.stage(), Stage::Idle);
+        assert!(
+            runtime
+                .services()
+                .notices
+                .active()
+                .iter()
+                .any(|n| n.code.as_str() == "engine.load_failed")
+        );
+
+        // User cancel while buffered also returns cleanly to Idle.
+        runtime.set_model_loading(true);
+        assert!(matches!(
+            runtime.handle_input(edge, t),
+            Some(RuntimeEvent::Recording(_))
+        ));
+        assert!(runtime.handle_input(edge, t).is_none());
+        assert!(matches!(
+            runtime.cancel(),
+            Some(RuntimeEvent::Cancelled(TakeKind::Dictate))
+        ));
+        assert!(!runtime.has_deferred_take());
+        assert_eq!(runtime.stage(), Stage::Idle);
+    }
+
+    #[test]
+    fn idle_tick_unloads_engines_after_timeout_and_skips_when_busy_or_disabled() {
+        let dir = TempDir::new("runtime-idle-unload");
+        let (mut runtime, _) = runtime(&dir, 1000);
+        let mut settings = Settings::default();
+        settings.recognition.unload_timeout_secs = Some(60);
+        runtime.set_settings(Arc::new(settings.clone())).unwrap();
+        runtime.set_engines(Some(engines()));
+
+        let t0 = Instant::now();
+        runtime.mark_engine_active(t0);
+
+        // Before timeout: stays loaded.
+        runtime.idle_tick(t0 + Duration::from_secs(59));
+        assert!(runtime.engines().is_some());
+        assert!(!runtime.take_unloaded_on_idle());
+
+        // Busy (exclusive file lease): never unloads even past timeout.
+        runtime.claim(ExclusiveOwner::FileTranscription).unwrap();
+        runtime.idle_tick(t0 + Duration::from_secs(120));
+        assert!(runtime.engines().is_some());
+        runtime.release(ExclusiveOwner::FileTranscription);
+
+        // Once idle past timeout: unloads and signals once.
+        let t_idle = Instant::now();
+        runtime.mark_engine_active(t_idle);
+        runtime.idle_tick(t_idle + Duration::from_secs(60));
+        assert!(runtime.engines().is_none());
+        assert!(runtime.take_unloaded_on_idle());
+        assert!(!runtime.take_unloaded_on_idle());
+
+        // Disabled (None): never unloads.
+        settings.recognition.unload_timeout_secs = None;
+        runtime.set_settings(Arc::new(settings)).unwrap();
+        runtime.set_engines(Some(engines()));
+        let t2 = Instant::now();
+        runtime.mark_engine_active(t2);
+        runtime.idle_tick(t2 + Duration::from_secs(3600));
+        assert!(runtime.engines().is_some());
+    }
+
+    #[test]
+    fn live_stream_sink_receives_throttled_updates_and_final_take_delivery() {
+        let dir = TempDir::new("runtime-stream-sink");
+        let (mut runtime, _) = runtime(&dir, 1000);
+        runtime.set_engines(Some(engines()));
+
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let store = Arc::clone(&seen);
+        runtime.set_live_stream_sink(Some(Arc::new(move |snap| {
+            store.lock().unwrap().push(snap);
+        })));
+
+        let t0 = Instant::now();
+        assert!(runtime.emit_live_snapshot(
+            LiveStreamSnapshot {
+                partial_text: "hel".to_owned(),
+                ..LiveStreamSnapshot::default()
+            },
+            false,
+            t0
+        ));
+        assert!(!runtime.emit_live_snapshot(
+            LiveStreamSnapshot {
+                partial_text: "hello".to_owned(),
+                ..LiveStreamSnapshot::default()
+            },
+            false,
+            t0 + Duration::from_millis(10)
+        ));
+
+        let _ = dictate(&mut runtime, t0 + Duration::from_millis(15));
+        let snaps = seen.lock().unwrap();
+        assert_eq!(snaps.len(), 2);
+        assert_eq!(snaps[0].partial_text, "hel");
+        assert_eq!(snaps[1].committed_text, "hello world");
     }
 }

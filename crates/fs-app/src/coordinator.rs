@@ -196,6 +196,12 @@ impl TranscriptionCoordinator {
         self.exclusive
     }
 
+    /// Returns `true` when either a dictation or an exclusive job is active.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        self.stage != Stage::Idle || self.exclusive.is_some()
+    }
+
     /// Whether the current or queued session ignores releases.
     #[must_use]
     pub fn is_locked(&self) -> bool {
@@ -291,6 +297,18 @@ impl TranscriptionCoordinator {
         if !started && self.stage == Stage::Recording(kind) {
             self.stage = Stage::Idle;
             self.hold = None;
+        }
+    }
+
+    /// Aborts a `Stage::Processing` state (for example when a take buffered
+    /// while a model was loading is cancelled or the model fails to load) and
+    /// returns cleanly to `Stage::Idle` without starting a queued press.
+    pub fn abort_processing(&mut self) {
+        if matches!(self.stage, Stage::Processing(_)) {
+            self.stage = Stage::Idle;
+            self.hold = None;
+            self.pending_release = None;
+            self.pending_press = None;
         }
     }
 

@@ -11,11 +11,13 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use fs_core::{FrameVad, FsError};
-use fs_settings::LiveModeSettings;
+use fs_settings::{LiveModeSettings, LiveTranscriptGranularity};
 
 use super::files::segment_boundaries;
+use super::live_mode::{LiveModeSnapshot, apply_tail_granularity};
 
 const SAMPLE_RATE: usize = fs_audio::WHISPER_SAMPLE_RATE as usize;
 /// A pause this long (1.2 s) ends a transcript segment.
@@ -143,6 +145,7 @@ pub struct LiveModeController {
     folder: PathBuf,
     save_audio: bool,
     prefer_silence: bool,
+    granularity: LiveTranscriptGranularity,
     separator: &'static str,
     chunk_samples: usize,
     chunk_index: u32,
@@ -159,6 +162,11 @@ pub struct LiveModeController {
     next_seq: u64,
     next_commit: u64,
     finished: BTreeMap<u64, String>,
+    active: bool,
+    started_at: Instant,
+    chunks_completed: u32,
+    full_transcript: String,
+    live_tail: String,
 }
 
 impl LiveModeController {
@@ -197,6 +205,7 @@ impl LiveModeController {
             folder,
             save_audio: settings.save_audio,
             prefer_silence: settings.prefer_silence_boundary,
+            granularity: settings.granularity,
             separator: if extension == "md" { "\n\n" } else { "\n" },
             chunk_samples: settings.chunk_minutes.max(1) as usize * 60 * SAMPLE_RATE,
             chunk_index: 0,
@@ -209,6 +218,11 @@ impl LiveModeController {
             next_seq: 0,
             next_commit: 0,
             finished: BTreeMap::new(),
+            active: true,
+            started_at: Instant::now(),
+            chunks_completed: 0,
+            full_transcript: String::new(),
+            live_tail: String::new(),
         })
     }
 
@@ -333,11 +347,16 @@ impl LiveModeController {
         self.finished.insert(seq, text.trim().to_owned());
         while let Some(text) = self.finished.remove(&self.next_commit) {
             self.next_commit += 1;
+            self.chunks_completed += 1;
             if text.is_empty() {
                 continue;
             }
             self.transcript
                 .commit(&format!("{text}{}", self.separator))?;
+            if !self.full_transcript.is_empty() {
+                self.full_transcript.push_str(self.separator);
+            }
+            self.full_transcript.push_str(&text);
             committed.push(text);
         }
         Ok(committed)
@@ -348,7 +367,51 @@ impl LiveModeController {
     /// # Errors
     /// When the transcript cannot be written.
     pub fn set_live_tail(&mut self, tail: &str) -> Result<(), FsError> {
-        self.transcript.rewrite_tail(tail)
+        let formatted = apply_tail_granularity(tail, self.granularity);
+        self.live_tail = formatted.clone();
+        self.transcript.rewrite_tail(&formatted)
+    }
+
+    /// Point-in-time UI snapshot of this Live Mode session.
+    #[must_use]
+    pub fn snapshot(&self, now: Instant) -> LiveModeSnapshot {
+        let elapsed_ms = u64::try_from(now.saturating_duration_since(self.started_at).as_millis())
+            .unwrap_or(u64::MAX);
+        let word_count = self.full_transcript.split_whitespace().count()
+            + self.live_tail.split_whitespace().count();
+        LiveModeSnapshot {
+            active: self.active,
+            session_dir: Some(self.folder.clone()),
+            chunks_completed: self.chunks_completed,
+            elapsed_ms,
+            word_count,
+            transcript_tail: self.live_tail.clone(),
+            full_transcript: self.full_transcript.clone(),
+        }
+    }
+
+    /// Exports the accumulated transcript as a standalone Markdown file.
+    ///
+    /// # Errors
+    /// When `target` or its parent directory cannot be written.
+    pub fn export_markdown(&self, target: &Path) -> Result<PathBuf, FsError> {
+        if let Some(parent) = target.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(io("could not create export folder"))?;
+        }
+        let mut body = String::from("# Live Transcript\n\n");
+        if !self.full_transcript.is_empty() {
+            body.push_str(&self.full_transcript);
+            body.push('\n');
+        }
+        if !self.live_tail.is_empty() {
+            body.push_str("\n*");
+            body.push_str(&self.live_tail);
+            body.push_str("*\n");
+        }
+        std::fs::write(target, body).map_err(io("could not export the transcript"))?;
+        Ok(target.to_path_buf())
     }
 
     /// Closes the audio and returns the last segment, which the caller still
@@ -357,6 +420,8 @@ impl LiveModeController {
     /// # Errors
     /// When the audio header cannot be written.
     pub fn stop(&mut self) -> Result<Option<LiveSegment>, FsError> {
+        self.active = false;
+        self.live_tail.clear();
         self.close_chunk()?;
         let cut = if self.speech_end.is_some() {
             self.pending.len()

@@ -1,5 +1,4 @@
-//! Language-model access: an HTTP client for OpenAI- and Anthropic-style
-//! endpoints, and the supervisor of a local `llama-server`.
+//! Supervised local `llama-server` process manager.
 //!
 //! The supervisor hardens the child it starts:
 //! - a fresh random API key per launch, passed in `LLAMA_API_KEY` and never on
@@ -19,33 +18,23 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use fs_core::{FsError, SecretText, identity, redact_secrets, sanitize_control_bytes};
-use fs_settings::{LlamaSettings, TextSettings};
+use fs_core::{FsError, SecretText, redact_secrets, sanitize_control_bytes};
+use fs_settings::LlamaSettings;
 use log::{info, warn};
-use serde_json::{Value, json};
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
+use super::http::cancelled_error;
 use crate::util::{loopback_port, random_token};
-use crate::validator::PromptPair;
-
-/// Deadline for one request, not counting a server start.
-pub const LLM_STEP_TIMEOUT: Duration = Duration::from_secs(60);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const CANCEL_POLL: Duration = Duration::from_millis(50);
-const MAX_REPLY_BYTES: u64 = 4 * 1024 * 1024;
-/// `max_tokens` is required by the Anthropic Messages API.
-const ANTHROPIC_MAX_TOKENS: u32 = 4096;
 
 /// Lines of server output kept.
 pub const LOG_CAPACITY: usize = 400;
-const MAX_LOG_LINE_CHARS: usize = 2000;
+pub(crate) const MAX_LOG_LINE_CHARS: usize = 2000;
 /// A few GB of model from a cold disk take a while.
-const START_TIMEOUT: Duration = Duration::from_secs(180);
-const HEALTH_POLL: Duration = Duration::from_millis(300);
-const MONITOR_POLL: Duration = Duration::from_secs(1);
+pub(crate) const START_TIMEOUT: Duration = Duration::from_secs(180);
+pub(crate) const HEALTH_POLL: Duration = Duration::from_millis(300);
+pub(crate) const MONITOR_POLL: Duration = Duration::from_secs(1);
 /// How long an unused server keeps its VRAM.
 pub const DEFAULT_IDLE_STOP: Duration = Duration::from_secs(10 * 60);
 
@@ -56,346 +45,9 @@ pub const SERVER_EXE: &str = if cfg!(windows) {
     "llama-server"
 };
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
-
-fn cancelled_error() -> FsError {
-    FsError::new("llm.cancelled", "the request was cancelled")
-}
-
-// ---------------------------------------------------------------------------
-// Client
-// ---------------------------------------------------------------------------
-
-/// The wire format of an endpoint.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ApiFormat {
-    #[default]
-    OpenAi,
-    Anthropic,
-}
-
-/// Where a request goes.
-#[derive(Clone, Debug)]
-pub struct LlmEndpoint {
-    pub base_url: String,
-    pub model: String,
-    pub api_key: SecretText,
-    pub format: ApiFormat,
-}
-
-impl LlmEndpoint {
-    /// The provider selected for post-processing and merging, if it is complete.
-    #[must_use]
-    pub fn from_text_settings(text: &TextSettings) -> Option<Self> {
-        let id = text.post_process_provider_id.as_deref()?;
-        let provider = text.post_process_providers.iter().find(|p| p.id == id)?;
-        let model = text
-            .post_process_models
-            .get(id)
-            .filter(|m| !m.trim().is_empty())?;
-        if provider.base_url.trim().is_empty() {
-            return None;
-        }
-        Some(Self {
-            base_url: provider.base_url.clone(),
-            model: model.clone(),
-            api_key: text
-                .post_process_api_keys
-                .get(id)
-                .map(|k| SecretText::new(k.clone()))
-                .unwrap_or_default(),
-            format: if provider.api_format.eq_ignore_ascii_case("anthropic") {
-                ApiFormat::Anthropic
-            } else {
-                ApiFormat::OpenAi
-            },
-        })
-    }
-
-    /// The cleanup endpoint when one is set, else the post-processing provider.
-    #[must_use]
-    pub fn for_cleanup(text: &TextSettings) -> Option<Self> {
-        if text.cleanup_endpoint.trim().is_empty() {
-            return Self::from_text_settings(text);
-        }
-        Some(Self {
-            base_url: text.cleanup_endpoint.clone(),
-            model: if text.cleanup_model.trim().is_empty() {
-                "default".to_owned()
-            } else {
-                text.cleanup_model.clone()
-            },
-            api_key: SecretText::default(),
-            format: ApiFormat::OpenAi,
-        })
-    }
-
-    fn url(&self) -> String {
-        let base = self.base_url.trim_end_matches('/');
-        match self.format {
-            ApiFormat::OpenAi => format!("{base}/chat/completions"),
-            ApiFormat::Anthropic => format!("{base}/messages"),
-        }
-    }
-
-    fn headers(&self) -> Vec<(&'static str, String)> {
-        let mut headers = vec![("content-type", "application/json".to_owned())];
-        if self.format == ApiFormat::Anthropic {
-            headers.push(("anthropic-version", "2023-06-01".to_owned()));
-        }
-        if !self.api_key.is_empty() {
-            match self.format {
-                ApiFormat::OpenAi => {
-                    headers.push(("authorization", format!("Bearer {}", self.api_key.expose())))
-                }
-                ApiFormat::Anthropic => {
-                    headers.push(("x-api-key", self.api_key.expose().to_owned()));
-                }
-            }
-        }
-        headers
-    }
-
-    fn body(&self, prompt: &PromptPair) -> Value {
-        match self.format {
-            ApiFormat::OpenAi => {
-                let mut body = json!({
-                    "model": self.model,
-                    "messages": [
-                        { "role": "system", "content": prompt.system },
-                        { "role": "user", "content": prompt.user },
-                    ],
-                    "stream": false,
-                });
-                // llama.cpp reuses the fixed instructions from its prompt cache.
-                if loopback_port(&self.base_url).is_some() {
-                    body["cache_prompt"] = Value::Bool(true);
-                }
-                body
-            }
-            ApiFormat::Anthropic => json!({
-                "model": self.model,
-                "max_tokens": ANTHROPIC_MAX_TOKENS,
-                "system": prompt.system,
-                "messages": [{ "role": "user", "content": prompt.user }],
-            }),
-        }
-    }
-}
-
-/// The text of a reply. A reply cut off at the output limit is an error: using
-/// it would silently drop the end of what was said.
-fn reply_text(format: ApiFormat, reply: &Value) -> Result<String, FsError> {
-    let truncated = || FsError::new("llm.truncated", "the reply was cut off at the output limit");
-    let text = match format {
-        ApiFormat::OpenAi => {
-            let choice = &reply["choices"][0];
-            if choice["finish_reason"] == "length" {
-                return Err(truncated());
-            }
-            choice["message"]["content"].as_str().map(str::to_owned)
-        }
-        ApiFormat::Anthropic => {
-            if reply["stop_reason"] == "max_tokens" {
-                return Err(truncated());
-            }
-            reply["content"].as_array().map(|blocks| {
-                blocks
-                    .iter()
-                    .filter(|b| b["type"] == "text")
-                    .filter_map(|b| b["text"].as_str())
-                    .collect()
-            })
-        }
-    };
-    text.filter(|t| !t.is_empty())
-        .ok_or_else(|| FsError::new("llm.empty", "the reply carried no text"))
-}
-
-/// Blocking HTTP client with cancellation.
-#[derive(Clone, Debug)]
-pub struct LlmClient {
-    user_agent: String,
-    timeout: Duration,
-}
-
-impl Default for LlmClient {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl LlmClient {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            user_agent: identity::user_agent(env!("CARGO_PKG_VERSION")),
-            timeout: LLM_STEP_TIMEOUT,
-        }
-    }
-
-    /// Replaces the per-request deadline.
-    #[must_use]
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
-    }
-
-    fn agent(&self, base_url: &str) -> ureq::Agent {
-        let tls = TlsConfig::builder()
-            .provider(TlsProvider::Rustls)
-            .root_certs(RootCerts::WebPki)
-            .build();
-        let mut builder = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .user_agent(self.user_agent.as_str())
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_global(Some(self.timeout))
-            .http_status_as_error(false)
-            // A followed redirect would carry the key and the text elsewhere.
-            .max_redirects(0);
-        if loopback_port(base_url).is_some() {
-            // A system proxy has no part in reaching this machine.
-            builder = builder.proxy(None);
-        }
-        builder.build().new_agent()
-    }
-
-    /// Sends one prompt and returns the reply's text. Returns as soon as
-    /// `cancel` is set, even while the endpoint is silent.
-    ///
-    /// # Errors
-    /// `llm.cancelled`, `llm.http`, `llm.status`, `llm.truncated`, `llm.empty`.
-    pub fn complete(
-        &self,
-        endpoint: &LlmEndpoint,
-        prompt: &PromptPair,
-        cancel: &Arc<AtomicBool>,
-    ) -> Result<String, FsError> {
-        if cancel.load(Ordering::Acquire) {
-            return Err(cancelled_error());
-        }
-        let (tx, rx) = mpsc::channel();
-        let agent = self.agent(&endpoint.base_url);
-        let endpoint = endpoint.clone();
-        let body = endpoint.body(prompt).to_string();
-        let stop = Arc::clone(cancel);
-        // A blocking request cannot be interrupted, so it runs on its own
-        // short-lived thread that the caller may walk away from.
-        std::thread::Builder::new()
-            .name("llm-request".into())
-            .spawn(move || {
-                let _ = tx.send(exchange(&agent, &endpoint, &body, &stop));
-            })
-            .map_err(|e| FsError::from_io("llm.thread", "could not start the request", e))?;
-        loop {
-            match rx.recv_timeout(CANCEL_POLL) {
-                Ok(result) => return result,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if cancel.load(Ordering::Acquire) {
-                        return Err(cancelled_error());
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(FsError::new("llm.http", "the request thread stopped"));
-                }
-            }
-        }
-    }
-}
-
-fn exchange(
-    agent: &ureq::Agent,
-    endpoint: &LlmEndpoint,
-    body: &str,
-    cancel: &AtomicBool,
-) -> Result<String, FsError> {
-    let mut request = agent.post(endpoint.url().as_str());
-    for (name, value) in endpoint.headers() {
-        request = request.header(name, value);
-    }
-    let mut response = request
-        .send(body.as_bytes())
-        .map_err(|e| FsError::new("llm.http", format!("the endpoint was not reached: {e}")))?;
-    let status = response.status().as_u16();
-
-    let mut reader = response.body_mut().as_reader().take(MAX_REPLY_BYTES);
-    let mut bytes = Vec::new();
-    let mut chunk = [0_u8; 8192];
-    loop {
-        if cancel.load(Ordering::Acquire) {
-            return Err(cancelled_error());
-        }
-        match reader.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
-            Err(e) => {
-                return Err(FsError::from_io("llm.http", "the reply broke off", e));
-            }
-        }
-    }
-
-    let reply: Option<Value> = serde_json::from_slice(&bytes).ok();
-    if !(200..300).contains(&status) {
-        // Only the endpoint's own error message: a whole body may quote the
-        // transcript, and it ends up in the ledger and the log.
-        let said = reply
-            .as_ref()
-            .and_then(|r| r["error"]["message"].as_str())
-            .map(|m| m.chars().take(160).collect::<String>())
-            .unwrap_or_default();
-        let mut said = redact_secrets(&said).into_owned();
-        if !endpoint.api_key.is_empty() {
-            said = said.replace(endpoint.api_key.expose(), "[REDACTED]");
-        }
-        return Err(FsError::new(
-            "llm.status",
-            format!("the endpoint answered {status} {said}"),
-        ));
-    }
-    let reply =
-        reply.ok_or_else(|| FsError::new("llm.parse", "the reply was not the expected JSON"))?;
-    reply_text(endpoint.format, &reply)
-}
-
-/// One model call, as the pipeline sees it.
-pub trait Completion: Send + Sync {
-    /// # Errors
-    /// Whatever kept the model from answering.
-    fn complete(&self, prompt: &PromptPair, cancel: &Arc<AtomicBool>) -> Result<String, FsError>;
-}
-
-/// [`Completion`] against a configured endpoint, starting the local server
-/// first when the endpoint is the supervised one.
-pub struct ProviderCompletion {
-    pub client: LlmClient,
-    pub endpoint: LlmEndpoint,
-    pub llama: Option<(Arc<LlamaSupervisor>, LlamaSettings)>,
-}
-
-impl Completion for ProviderCompletion {
-    fn complete(&self, prompt: &PromptPair, cancel: &Arc<AtomicBool>) -> Result<String, FsError> {
-        // The lease keeps the idle stop away while the request runs, and the
-        // start happens before the request's own deadline begins.
-        let lease = match &self.llama {
-            Some((supervisor, settings)) => {
-                supervisor.ensure_ready_for_provider(settings, &self.endpoint.base_url, cancel)?
-            }
-            None => None,
-        };
-        let mut endpoint = self.endpoint.clone();
-        if let Some(lease) = &lease {
-            endpoint.api_key = lease.api_key().clone();
-        }
-        self.client.complete(&endpoint, prompt, cancel)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// llama-server supervisor
-// ---------------------------------------------------------------------------
 
 /// What the platform layer adds to a launch (a job object, extra `PATH`).
 /// The console window is already suppressed.
@@ -625,17 +277,18 @@ fn health_ok(port: u16) -> bool {
     stream.read_exact(&mut head).is_ok() && (head == *b"HTTP/1.1 200" || head == *b"HTTP/1.0 200")
 }
 
-type Logs = Arc<Mutex<VecDeque<String>>>;
+pub(crate) type Logs = Arc<Mutex<VecDeque<String>>>;
 
-fn push_log(logs: &Logs, line: &str, secret: &str) {
+pub(crate) fn push_log(logs: &Logs, line: &str, secret: &str) {
     let clean = sanitize_control_bytes(line.trim_end());
     if clean.trim().is_empty() {
         return;
     }
-    let mut text: String = clean.chars().take(MAX_LOG_LINE_CHARS).collect();
+    let mut text = redact_secrets(&clean).into_owned();
     if !secret.is_empty() {
         text = text.replace(secret, "[REDACTED]");
     }
+    let text: String = text.chars().take(MAX_LOG_LINE_CHARS).collect();
     let mut logs = lock(logs);
     if logs.len() >= LOG_CAPACITY {
         logs.pop_front();
@@ -643,7 +296,7 @@ fn push_log(logs: &Logs, line: &str, secret: &str) {
     logs.push_back(text);
 }
 
-fn pump(source: impl Read, logs: &Logs, secret: &SecretText) {
+pub(crate) fn pump(source: impl Read, logs: &Logs, secret: &SecretText) {
     let mut reader = BufReader::new(source);
     let mut line = Vec::new();
     loop {
@@ -656,7 +309,7 @@ fn pump(source: impl Read, logs: &Logs, secret: &SecretText) {
     }
 }
 
-/// Where the supervised server is.
+/// Where a supervised local server is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LlamaStatus {
     Stopped,
@@ -665,6 +318,9 @@ pub enum LlamaStatus {
     /// It did not come up, or it exited.
     Failed(String),
 }
+
+/// Generic status alias shared across local LLM supervisors (`llama-server`, `litert-lm`).
+pub type ServerStatus = LlamaStatus;
 
 struct Running {
     child: Child,
@@ -1178,48 +834,5 @@ mod tests {
             .unwrap();
         assert!(lease.is_none());
         assert_eq!(supervisor.status(), LlamaStatus::Stopped);
-    }
-
-    #[test]
-    fn replies_cut_off_at_the_limit_are_errors() {
-        let open_ai = json!({"choices":[{"finish_reason":"length","message":{"content":"cut"}}]});
-        assert_eq!(
-            reply_text(ApiFormat::OpenAi, &open_ai).unwrap_err().code(),
-            "llm.truncated"
-        );
-        let anthropic = json!({"stop_reason":"end_turn","content":[
-            {"type":"thinking","thinking":"hm"},
-            {"type":"text","text":"Hello"},
-            {"type":"text","text":" world"}
-        ]});
-        assert_eq!(
-            reply_text(ApiFormat::Anthropic, &anthropic).unwrap(),
-            "Hello world"
-        );
-        assert_eq!(
-            reply_text(ApiFormat::OpenAi, &json!({}))
-                .unwrap_err()
-                .code(),
-            "llm.empty"
-        );
-    }
-
-    #[test]
-    fn a_cancelled_request_is_never_sent() {
-        let endpoint = LlmEndpoint {
-            base_url: "http://127.0.0.1:1/v1".to_owned(),
-            model: "m".to_owned(),
-            api_key: SecretText::default(),
-            format: ApiFormat::OpenAi,
-        };
-        let prompt = PromptPair {
-            system: String::new(),
-            user: String::new(),
-        };
-        let cancel = Arc::new(AtomicBool::new(true));
-        let err = LlmClient::new()
-            .complete(&endpoint, &prompt, &cancel)
-            .unwrap_err();
-        assert_eq!(err.code(), "llm.cancelled");
     }
 }

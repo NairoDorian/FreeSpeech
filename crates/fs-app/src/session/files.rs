@@ -6,16 +6,20 @@ use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
-use fs_core::{FsError, Notice, NoticeSeverity, NoticeSource, identity};
+use fs_core::{FsError, LatencyReceipt, Notice, NoticeSeverity, NoticeSource, identity};
 use fs_settings::{FileTranscriptionMode, FileTranscriptionSettings, Settings};
 use fs_store::NewHistoryEntry;
 use log::warn;
 
-use super::pipeline::{Engines, Services, merge_transcripts, post_process, transcribe_all};
+use super::pipeline::{
+    Engines, Services, engine_for_model, merge_transcripts_with_notices, post_process_with_notices,
+    selected_post_process_prompt_label, transcribe_all,
+};
 
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "wav", "mp3", "m4a", "mp4", "aac", "flac", "ogg", "opus", "webm",
+    "wav", "mp3", "m4a", "mp4", "aac", "flac", "ogg", "oga", "opus", "webm",
 ];
 const SAMPLE_RATE: usize = fs_audio::WHISPER_SAMPLE_RATE as usize;
 /// How far before a hard boundary a quiet cut point is looked for.
@@ -34,21 +38,44 @@ pub fn is_supported_audio(path: &Path) -> bool {
     })
 }
 
-/// Turns a file into mono 16 kHz samples. The application supplies one for
-/// compressed formats; [`WavDecoder`] covers WAV.
+/// Turns a file into mono 16 kHz samples. [`WavDecoder`] and
+/// [`MultiFormatDecoder`] delegate to [`fs_audio::decode_audio_file`] so WAV
+/// decodes natively and MP3, M4A, MP4, AAC, FLAC, OGG, OGA, OPUS, and WEBM
+/// decode through `ffmpeg` on `PATH`.
 pub trait AudioDecoder: Send + Sync {
     /// # Errors
     /// When the file cannot be read or understood.
     fn decode_16k_mono(&self, path: &Path) -> Result<Vec<f32>, FsError>;
 }
 
-/// WAV files through `fs-audio`.
+fn decode_via_fs_audio(path: &Path) -> Result<Vec<f32>, FsError> {
+    fs_audio::decode_audio_file(path).map_err(|e| {
+        let message = format!("{e:#}");
+        let err = FsError::new("file.decode", message.clone());
+        if message.contains("ffmpeg") {
+            err.with_remedy("Install ffmpeg on PATH or convert the file to WAV")
+        } else {
+            err
+        }
+    })
+}
+
+/// Decodes WAV natively and compressed audio formats (MP3, M4A, FLAC, OGG,
+/// OPUS, WEBM) through [`fs_audio::decode_audio_file`].
 pub struct WavDecoder;
 
 impl AudioDecoder for WavDecoder {
     fn decode_16k_mono(&self, path: &Path) -> Result<Vec<f32>, FsError> {
-        fs_audio::read_wav_samples(path)
-            .map_err(|e| FsError::new("file.decode", format!("could not decode: {e}")))
+        decode_via_fs_audio(path)
+    }
+}
+
+/// Alias-style multi-format decoder delegating to [`fs_audio::decode_audio_file`].
+pub struct MultiFormatDecoder;
+
+impl AudioDecoder for MultiFormatDecoder {
+    fn decode_16k_mono(&self, path: &Path) -> Result<Vec<f32>, FsError> {
+        decode_via_fs_audio(path)
     }
 }
 
@@ -340,6 +367,9 @@ fn transcribe_file(
     let segments = segment_boundaries(&samples, minutes * 60 * SAMPLE_RATE, SEARCH, QUIET_WINDOW);
 
     let mut parts = Vec::new();
+    let mut transcribe_ms = 0_u64;
+    let mut llm_ms = 0_u64;
+    let mut merge_ran = false;
     for (index, &(start, end)) in segments.iter().enumerate() {
         if cancelled() {
             return Ok(None);
@@ -350,6 +380,7 @@ fn transcribe_file(
             ..FileProgress::of(path, status)
         };
         progress(status(FileStatus::Transcribing));
+        let stt_started = Instant::now();
         let transcripts = transcribe_all(
             settings,
             job.engines,
@@ -358,15 +389,26 @@ fn transcribe_file(
             settings.text.remove_fillers,
             &job.services.ledger,
         )?;
+        transcribe_ms = transcribe_ms
+            .saturating_add(u64::try_from(stt_started.elapsed().as_millis()).unwrap_or(u64::MAX));
         let text = if multi {
             progress(status(FileStatus::Merging));
-            merge_transcripts(
+            let merge_started = Instant::now();
+            let (merged, used_llm) = merge_transcripts_with_notices(
                 settings,
                 job.services.merge.as_ref(),
                 &transcripts,
                 job.cancel,
                 &job.services.ledger,
-            )
+                &job.services.notices,
+            );
+            if used_llm {
+                merge_ran = true;
+                llm_ms = llm_ms.saturating_add(
+                    u64::try_from(merge_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                );
+            }
+            merged
         } else {
             transcripts.primary().to_owned()
         };
@@ -374,21 +416,29 @@ fn transcribe_file(
             parts.push(text);
         }
     }
-    let mut text = parts.join(" ");
+    let raw_text = parts.join(" ");
+    let mut text = raw_text.clone();
 
     let wants_post_process = matches!(
         options.mode,
         FileTranscriptionMode::PostProcess | FileTranscriptionMode::MultiSttPostProcess
     );
+    let mut post_processed_text = None;
     if wants_post_process && !text.is_empty() {
         progress(FileProgress::of(path, FileStatus::PostProcessing));
-        if let Some(processed) = post_process(
+        let pp_started = Instant::now();
+        if let Some(processed) = post_process_with_notices(
             settings,
             job.services.post_process.as_ref(),
             &text,
             job.cancel,
             &job.services.ledger,
+            &job.services.notices,
         ) {
+            llm_ms = llm_ms.saturating_add(
+                u64::try_from(pp_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            );
+            post_processed_text = Some(processed.clone());
             text = processed;
         }
     }
@@ -411,30 +461,102 @@ fn transcribe_file(
     };
     taken.insert(key(&written));
     if options.save_to_history {
-        save_to_history(job.services, path, &samples, &text, model);
+        let extra_models: Vec<String> = if multi {
+            job.engines
+                .extras
+                .iter()
+                .map(|e| e.engine.model_id().to_owned())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let prompt_label = if wants_post_process {
+            selected_post_process_prompt_label(settings)
+        } else if merge_ran {
+            settings.multi_stt.merge_prompt.as_ref().map(|p| {
+                if p.name.is_empty() {
+                    p.id.clone()
+                } else {
+                    p.name.clone()
+                }
+            })
+        } else {
+            None
+        };
+        save_to_history(
+            job.services,
+            FileHistoryRecord {
+                source: path,
+                samples: &samples,
+                raw_text: &raw_text,
+                post_processed: post_processed_text.as_deref(),
+                post_process_prompt: prompt_label,
+                post_process_requested: wants_post_process,
+                model,
+                extra_models,
+                transcribe_ms,
+                llm_ms: (post_processed_text.is_some() || merge_ran).then_some(llm_ms),
+            },
+        );
     }
     Ok(Some(written))
 }
 
+struct FileHistoryRecord<'a> {
+    source: &'a Path,
+    samples: &'a [f32],
+    raw_text: &'a str,
+    post_processed: Option<&'a str>,
+    post_process_prompt: Option<String>,
+    post_process_requested: bool,
+    model: &'a str,
+    extra_models: Vec<String>,
+    transcribe_ms: u64,
+    llm_ms: Option<u64>,
+}
+
 /// A History failure is logged and does not fail the file.
-fn save_to_history(services: &Services, source: &Path, samples: &[f32], text: &str, model: &str) {
+fn save_to_history(services: &Services, record: FileHistoryRecord<'_>) {
     let Some(history) = &services.history else {
         return;
     };
     let now = chrono::Utc::now().timestamp_millis();
     let file_name = format!("file-{}", identity::recording_file_name(now));
-    if let Err(e) = fs_audio::save_wav_file(history.recordings_dir().join(&file_name), samples) {
+    if let Err(e) =
+        fs_audio::save_wav_file(history.recordings_dir().join(&file_name), record.samples)
+    {
         services.ledger.record("history", &e);
         return;
     }
+    let audio_ms = record.samples.len() as u64 * 1000 / SAMPLE_RATE as u64;
+    let visible = record.post_processed.unwrap_or(record.raw_text);
+    let words = visible.split_whitespace().count();
     let entry = NewHistoryEntry {
         file_name,
-        title: source.file_name().map(|n| n.to_string_lossy().into_owned()),
-        transcription_text: text.to_owned(),
-        model_id: Some(model.to_owned()),
-        audio_duration_ms: Some(samples.len() as f64 * 1000.0 / SAMPLE_RATE as f64),
-        word_count: i32::try_from(text.split_whitespace().count()).ok(),
+        title: record
+            .source
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned()),
+        transcription_text: record.raw_text.to_owned(),
+        post_processed_text: record.post_processed.map(str::to_owned),
+        post_process_prompt: record.post_process_prompt,
+        post_process_requested: record.post_process_requested,
+        model_id: Some(record.model.to_owned()),
+        engine: Some(engine_for_model(record.model)),
+        audio_duration_ms: Some(audio_ms as f64),
+        sample_rate_hz: Some(fs_audio::WHISPER_SAMPLE_RATE as i32),
+        word_count: i32::try_from(words).ok(),
+        transcription_latency_ms: Some(record.transcribe_ms as f64),
+        post_processing_latency_ms: record.llm_ms.map(|ms| ms as f64),
         mode: Some("file".to_owned()),
+        extra_models: (!record.extra_models.is_empty()).then_some(record.extra_models),
+        latency_receipt: Some(LatencyReceipt::from_timings(
+            0,
+            audio_ms,
+            record.transcribe_ms,
+            0,
+            words,
+        )),
         ..NewHistoryEntry::default()
     };
     if let Err(e) = history.save_entry(&entry) {
@@ -526,5 +648,40 @@ mod tests {
         assert_eq!(queue.add(dir.path(), false), 1);
         assert_eq!(queue.add(dir.path(), true), 1, "no duplicates");
         assert_eq!(queue.len(), 2);
+    }
+
+    #[test]
+    fn decode_audio_file_wav_roundtrip_and_unsupported_error() {
+        let dir = TempDir::new("decoder-roundtrip");
+        let wav_path = dir.path().join("sample.wav");
+        let expected = vec![0.25_f32; 320];
+        fs_audio::save_wav_file(&wav_path, &expected).unwrap();
+
+        let decoded = WavDecoder.decode_16k_mono(&wav_path).unwrap();
+        assert_eq!(decoded.len(), expected.len());
+        let decoded2 = MultiFormatDecoder.decode_16k_mono(&wav_path).unwrap();
+        assert_eq!(decoded2.len(), expected.len());
+
+        // Unsupported format returns a clear file.decode error.
+        let bad_path = dir.path().join("notes.txt");
+        std::fs::write(&bad_path, b"not audio").unwrap();
+        let err = WavDecoder.decode_16k_mono(&bad_path).unwrap_err();
+        assert_eq!(err.code(), "file.decode");
+        assert!(
+            err.message().contains("Unsupported audio format"),
+            "{}",
+            err.message()
+        );
+
+        // Missing file returns a clear file.decode error.
+        let missing = WavDecoder
+            .decode_16k_mono(&dir.path().join("missing.mp3"))
+            .unwrap_err();
+        assert_eq!(missing.code(), "file.decode");
+        assert!(
+            missing.message().contains("not found"),
+            "{}",
+            missing.message()
+        );
     }
 }
