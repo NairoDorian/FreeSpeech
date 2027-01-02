@@ -7,6 +7,7 @@ resolver = "3"
 members = [
     "crates/fs-platform",
     "apps/freespeech-spike",
+    "xtask",
 ]
 exclude = ["src-tauri"]
 

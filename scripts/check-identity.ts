@@ -209,6 +209,12 @@ const EXEMPTIONS: Exemption[] = [
       "External crate name, upstream HF/CDN model hosts, and legacy data/portable migration markers.",
   },
   {
+    file: "xtask/src/upstream.rs",
+    allow: /[Hh]andy/,
+    reason:
+      "Rust port of scripts/upstream-status.ts: tracks the upstream cjpais/Handy repository whose key in docs/upstream-watch.json is `handy`.",
+  },
+  {
     file: "xtask/",
     allow:
       /handy[_-]keys|cjpais\/Handy|upstream Handy|transcribe_cpp_cache|docs\/upstream-watch\.json|"handy"/,

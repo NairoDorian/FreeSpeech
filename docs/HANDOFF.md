@@ -9,8 +9,9 @@ here"); `bun run brief` prints it. The history is in git.
 
 ### In flight (2027-01-02)
 
-- **Master plan locked & committed:** `docs/2027-01-freespeech-gpui-master-plan.md` (21-agent cross-family study across Gemini Neon/Helium and Claude Opus/Sonnet 5.6, modeled on `NodeVibeCode-NdVbCd/Noodle`).
-- **Next:** Phase 0 de-risking spike (`apps/freespeech-spike` + `crates/fs-platform` overlay/tray hooks) to prove Kill-Gate 0 (Windows non-activating transparent GPUI pop-up, mixed-DPI, D3D11 + `transcribe-cpp` coexistence, 0 GPUI dev↔test rebuilds, and `Headless ↔ Windowed` lifecycle).
+- **Master plan locked & updated to "Speech-to-Text Ultimate" Edition:** `docs/2027-01-freespeech-gpui-master-plan.md` — preserves and supercharges Live FFT (`live_fft/dsp.rs`), circular/linear/wave `OverlayScope`, improved `RecordingOverlay`, Live Canvas, Multi-STT (fixed merge prompt + matured streaming), Recall vault, File Transcription, gapless Live Mode, Statistics (GPU charts), Local `llama-server` (Noodle hardening), and Handy/AIVORelay `xtask upstream` tracking while dropping WebView/Tauri/JS/GTK3 and dead code.
+- **Done:** Root GPUI workspace (`Cargo.toml`, `Cargo.lock`, `.cargo/config.toml`) and pure-Rust `xtask` (`layers`, `upstream`, `gate`, `dev`/`build`, `brief`, `prune`, `xtask-pipeline`) landed and passing (`cargo test -p xtask` 9/9, 0 clippy warnings).
+- **Next:** Integrate Phase 0 spike (`crates/fs-platform` + `apps/freespeech-spike`) and Wave 1A (`crates/fs-core`, `crates/fs-settings`), cross-verify with Claude Opus/Sonnet 5.6, and prove Kill-Gate 0.
 
 ### Previous state (2027-01-01)
 
