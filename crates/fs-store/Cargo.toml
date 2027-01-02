@@ -1,0 +1,30 @@
+[package]
+name = "fs-store"
+description = "Layer 3 pure-Rust storage crate: FTS5 history database, background writer, embedded model catalog (including TinyASR), GGUF metadata reader, resumable SHA-256 downloader, and encrypted Recall vault."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-core.workspace = true
+
+anyhow.workspace = true
+argon2.workspace = true
+chacha20poly1305.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+log.workspace = true
+rand.workspace = true
+rusqlite.workspace = true
+rusqlite_migration.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

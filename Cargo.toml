@@ -7,6 +7,7 @@ resolver = "3"
 members = [
     "crates/fs-core",
     "crates/fs-settings",
+    "crates/fs-store",
     "crates/fs-platform",
     "apps/freespeech-spike",
     "xtask",
@@ -23,6 +24,7 @@ publish = false
 [workspace.dependencies]
 fs-core = { path = "crates/fs-core", version = "0.0.0" }
 fs-settings = { path = "crates/fs-settings", version = "0.0.0" }
+fs-store = { path = "crates/fs-store", version = "0.0.0" }
 fs-platform = { path = "crates/fs-platform", version = "0.0.0" }
 
 # GPUI umbrella — pinned exact; never pin or bump `gpui` independently (Noodle D-13).
@@ -104,13 +106,17 @@ libc = "0.2.191"
 
 # HTTP / Updater / MCP
 minisign-verify = "0.3.2"
-ureq = { version = "3.6.0", default-features = false, features = ["rustls", "webpki-roots", "json", "gzip"] }
+ureq = { version = "3.6.1", default-features = false, features = ["rustls", "json", "gzip"] }
 rmcp = { version = "3.17.0", default-features = false, features = ["server", "macros", "transport-io"] }
 tokio = { version = "1.55.1", default-features = false, features = ["rt", "time", "net", "io-util", "process", "macros"] }
 
-# Storage
+# Storage & crypto
+argon2 = "0.6.0"
+chacha20poly1305 = "0.11.0"
+rand = "0.10.5"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rusqlite_migration = "2.9.0"
+zeroize = "1.9.2"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
