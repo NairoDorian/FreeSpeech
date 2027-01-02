@@ -13,10 +13,12 @@ default = []
 ui-test = ["gpui-kit/test-support"]
 
 [dependencies]
+chrono.workspace = true
 fs-audio.workspace = true
 fs-core.workspace = true
 fs-platform.workspace = true
 fs-settings.workspace = true
+fs-store.workspace = true
 gpui-kit.workspace = true
 log.workspace = true
 

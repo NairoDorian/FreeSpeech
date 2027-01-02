@@ -11,6 +11,7 @@ pub mod live_canvas;
 pub mod live_fft_view;
 pub mod overlay_scope;
 pub mod recording_overlay;
+pub mod shell;
 pub mod stream_reveal;
 pub mod theme;
 mod transcript_text;

@@ -2660,10 +2660,12 @@ dependencies = [
 name = "fs-ui"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "fs-audio",
  "fs-core",
  "fs-platform",
  "fs-settings",
+ "fs-store",
  "gpui-kit",
  "log",
 ]

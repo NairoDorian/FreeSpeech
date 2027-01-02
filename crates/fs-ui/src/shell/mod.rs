@@ -1,0 +1,900 @@
+//! The eight-workspace shell of the settings window.
+//!
+//! [`UltimateShellView`] is a view over a [`ShellSnapshot`]: a workspace rail (`Ctrl+1..8`), a
+//! command palette (`Ctrl+K`), a log console (`F12`) and a 22 px status bar with four popovers.
+//! It opens no device, file or socket. What the user does leaves as a [`ShellCommand`], and what
+//! the app knows comes in through [`UltimateShellView::set_snapshot`].
+//!
+//! The command sink is called while the shell is being updated, so a host must queue a command
+//! and not update the shell from inside the sink.
+//!
+//! Open the window with `gpui_kit::open_window`, which supplies the root the text fields expect.
+
+mod command_palette;
+mod controls;
+mod log_console;
+mod parts;
+mod state;
+mod status_bar;
+mod ws_appearance;
+mod ws_audio;
+mod ws_dictate;
+mod ws_models;
+mod ws_statistics;
+mod ws_system;
+mod ws_transcribe;
+mod ws_visuals;
+
+#[cfg(all(test, feature = "ui-test"))]
+mod shell_tests;
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use fs_settings::{HistoryRetention, LiveFftSettings};
+use gpui_kit::component::input::Escape;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Global,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+};
+
+pub use command_palette::{PaletteAction, PaletteEntry, filter_entries, fuzzy_score};
+pub use controls::Dial;
+pub use log_console::{LogLine, parse_flight_log};
+pub use state::{
+    BuildDiagnosticsSnapshot, CommandSink, DayBucket, DictationPhase, DoorStatusSnapshot, FileJob,
+    FileJobStatus, FixRecord, HotkeySlot, LiveSessionSnapshot, LlamaRunState, LlamaStatusSnapshot,
+    McpVerb, ModelsTab, OpenNote, RecallSnapshot, ReleaseChannel, SettingChange, ShellCommand,
+    ShellSnapshot, StatusPopover, TranscribeTab, TtsReadiness, TtsSnapshot, UpdateState,
+    UpdateStatusSnapshot, VisualsTab, WorkspaceId, format_duration, learned_words, parse_list,
+};
+
+use self::controls::{Dials, Fields};
+use self::log_console::ConsoleState;
+use crate::live_canvas::LiveCanvasView;
+use crate::live_fft_view::{FftReader, LiveFftActions, LiveFftView};
+use crate::overlay_scope::ScopeReader;
+use crate::recording_overlay::{OverlayActions, OverlayCard, OverlayOptions, RecordingOverlayView};
+use crate::theme::{ThemeTokens, Typefaces, apply_theme_with_appearance, space, text_size};
+
+gpui_kit::actions!(
+    ultimate_shell,
+    [
+        OpenDictate,
+        OpenTranscribe,
+        OpenModels,
+        OpenAudio,
+        OpenVisuals,
+        OpenAppearance,
+        OpenStatistics,
+        OpenSystem,
+        TogglePalette,
+        ToggleConsole,
+        Dismiss
+    ]
+);
+
+/// The key context of the shell's own shortcuts.
+pub const KEY_CONTEXT: &str = "UltimateShell";
+/// Width of the workspace rail, logical pixels.
+pub const RAIL_WIDTH: f32 = 184.0;
+/// Height of the status bar, logical pixels.
+pub const STATUS_BAR_HEIGHT: f32 = 22.0;
+const TOP_BAR_HEIGHT: f32 = 32.0;
+
+struct ShellKeysBound;
+
+impl Global for ShellKeysBound {}
+
+/// Binds the shell's shortcuts once per app. Call it after `gpui_kit::init`.
+pub fn bind_shell_keys(cx: &mut App) {
+    if cx.has_global::<ShellKeysBound>() {
+        return;
+    }
+    cx.set_global(ShellKeysBound);
+    let shell = Some(KEY_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("ctrl-1", OpenDictate, shell),
+        KeyBinding::new("ctrl-2", OpenTranscribe, shell),
+        KeyBinding::new("ctrl-3", OpenModels, shell),
+        KeyBinding::new("ctrl-4", OpenAudio, shell),
+        KeyBinding::new("ctrl-5", OpenVisuals, shell),
+        KeyBinding::new("ctrl-6", OpenAppearance, shell),
+        KeyBinding::new("ctrl-7", OpenStatistics, shell),
+        KeyBinding::new("ctrl-8", OpenSystem, shell),
+        KeyBinding::new("ctrl-k", TogglePalette, shell),
+        KeyBinding::new("f12", ToggleConsole, shell),
+        KeyBinding::new("escape", Dismiss, shell),
+    ]);
+    // A text field binds Ctrl+K itself. At the field's depth the later binding wins.
+    cx.bind_keys([KeyBinding::new(
+        "ctrl-k",
+        TogglePalette,
+        Some("UltimateShell > Input"),
+    )]);
+}
+
+/// The frames the embedded scopes and analyser draw.
+#[derive(Clone)]
+pub struct ShellReaders {
+    pub scope: ScopeReader,
+    pub fft: FftReader,
+}
+
+/// The settings window's content.
+pub struct UltimateShellView {
+    snapshot: ShellSnapshot,
+    sink: CommandSink,
+    tokens: ThemeTokens,
+    faces: Typefaces,
+    focus: FocusHandle,
+
+    workspace: WorkspaceId,
+    transcribe_tab: TranscribeTab,
+    models_tab: ModelsTab,
+    visuals_tab: VisualsTab,
+    popover: Option<StatusPopover>,
+    is_palette_open: bool,
+    palette_selected: usize,
+    console: ConsoleState,
+
+    fields: Fields,
+    dials: Dials,
+    overlay: Entity<RecordingOverlayView>,
+    live_fft: Entity<LiveFftView>,
+    canvas: Entity<LiveCanvasView>,
+    is_overlay_live: bool,
+    is_fft_live: bool,
+    is_canvas_live: bool,
+    pub(super) is_preview_running: bool,
+    was_live_active: bool,
+
+    expanded_history: BTreeSet<i32>,
+    recall_tag: Option<String>,
+    is_note_preview: bool,
+    shown_note: Option<String>,
+
+    _subscriptions: Vec<Subscription>,
+}
+
+impl UltimateShellView {
+    pub fn new(
+        snapshot: ShellSnapshot,
+        readers: ShellReaders,
+        sink: CommandSink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        bind_shell_keys(cx);
+        let tokens = apply_theme_with_appearance(&snapshot.settings, snapshot.system_is_dark, cx);
+        let faces = Typefaces::from_settings(&snapshot.settings.typography);
+
+        let view = cx.entity().downgrade();
+        let cancel = view.clone();
+        let stop = view.clone();
+        let overlay_actions = OverlayActions {
+            on_cancel: Some(Rc::new(move |_: &mut Window, cx: &mut App| {
+                let _ = cancel.update(cx, |this, _| this.emit(ShellCommand::CancelDictation));
+            })),
+            on_stop: Some(Rc::new(move |_: &mut Window, cx: &mut App| {
+                let _ = stop.update(cx, |this, _| this.emit(ShellCommand::ToggleDictation));
+            })),
+            ..OverlayActions::default()
+        };
+        let overlay_options = OverlayOptions::from_settings(&snapshot.settings, tokens);
+        let initial_card = match snapshot.settings.app.overlay_mode {
+            fs_settings::OverlayMode::Pill => OverlayCard::Minimal,
+            _ => OverlayCard::Live,
+        };
+        let scope = readers.scope.clone();
+        let overlay =
+            cx.new(|_| RecordingOverlayView::new(scope, overlay_options, overlay_actions));
+        overlay.update(cx, |overlay, cx| {
+            overlay.set_card(initial_card, window, cx);
+            overlay.set_transcript("The quick brown fox jumps over ", "the lazy dog", &[], cx);
+        });
+
+        let changed = view.clone();
+        let moved = view.clone();
+        let fft_actions = LiveFftActions {
+            on_settings: Some(Rc::new(
+                move |settings: &LiveFftSettings, _: &mut Window, cx: &mut App| {
+                    let settings = Box::new(settings.clone());
+                    let _ = changed.update(cx, |this, cx| {
+                        this.commit(SettingChange::LiveFft(settings), cx);
+                    });
+                },
+            )),
+            on_vad_threshold: Some(Rc::new(
+                move |threshold: f32, _: &mut Window, cx: &mut App| {
+                    let _ = moved.update(cx, |this, cx| this.drag_vad_threshold(threshold, cx));
+                },
+            )),
+        };
+        let fft_reader = readers.fft.clone();
+        let fft_settings = snapshot.settings.live_fft.clone();
+        let threshold = snapshot.settings.input.vad_threshold;
+        let fft_faces = faces.clone();
+        let live_fft = cx.new(|cx| {
+            LiveFftView::new(
+                fft_reader,
+                fft_settings,
+                threshold,
+                tokens,
+                fft_faces,
+                fft_actions,
+                cx,
+            )
+        });
+
+        let canvas_reader = readers.scope;
+        let scope_settings = snapshot.settings.overlay_scope.clone();
+        let canvas_faces = faces.clone();
+        let canvas = cx
+            .new(|cx| LiveCanvasView::new(canvas_reader, scope_settings, tokens, canvas_faces, cx));
+        let was_live_active = snapshot.live.is_active;
+        if was_live_active {
+            let mut committed = snapshot.live.segments.join(" ");
+            if !committed.is_empty() {
+                committed.push(' ');
+            }
+            let tentative = snapshot.live.tentative.clone();
+            canvas.update(cx, |view, cx| {
+                view.begin_session(cx);
+                view.set_stream(&committed, &tentative, cx);
+            });
+        }
+
+        let fields = Fields::new(&snapshot, window, cx);
+        let mut subscriptions = fields.subscribe(window, cx);
+        subscriptions.push(cx.on_release(|this: &mut Self, _| {
+            if this.is_preview_running {
+                this.is_preview_running = false;
+                this.emit(ShellCommand::StopOverlayPreview);
+            }
+            if this.is_fft_live {
+                this.is_fft_live = false;
+                this.emit(ShellCommand::StopLiveFft);
+            }
+        }));
+        let dials = Dials::new(&snapshot, tokens, cx);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let shown_note = snapshot.recall.open.as_ref().map(|note| note.id.clone());
+
+        Self {
+            snapshot,
+            sink,
+            tokens,
+            faces,
+            focus,
+            workspace: WorkspaceId::default(),
+            transcribe_tab: TranscribeTab::default(),
+            models_tab: ModelsTab::default(),
+            visuals_tab: VisualsTab::default(),
+            popover: None,
+            is_palette_open: false,
+            palette_selected: 0,
+            console: ConsoleState::default(),
+            fields,
+            dials,
+            overlay,
+            live_fft,
+            canvas,
+            is_overlay_live: false,
+            is_fft_live: false,
+            is_canvas_live: false,
+            is_preview_running: false,
+            was_live_active,
+            expanded_history: BTreeSet::new(),
+            recall_tag: None,
+            is_note_preview: false,
+            shown_note,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /* ───────────────────────── Host interface ───────────────────────── */
+
+    #[must_use]
+    pub fn snapshot(&self) -> &ShellSnapshot {
+        &self.snapshot
+    }
+
+    /// Replaces what the shell shows. A text field the user is typing in keeps its text.
+    pub fn set_snapshot(
+        &mut self,
+        snapshot: ShellSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_restyle = snapshot.system_is_dark != self.snapshot.system_is_dark
+            || snapshot.settings.interface != self.snapshot.settings.interface
+            || snapshot.settings.typography != self.snapshot.settings.typography;
+        self.snapshot = snapshot;
+        if is_restyle {
+            self.restyle(cx);
+        }
+        self.dials.sync(&self.snapshot, cx);
+        self.fields.sync(&self.snapshot, window, cx);
+
+        let fft_settings = self.snapshot.settings.live_fft.clone();
+        let threshold = self.snapshot.settings.input.vad_threshold;
+        self.live_fft.update(cx, |view, cx| {
+            view.set_settings(fft_settings, cx);
+            view.set_vad_threshold(threshold, cx);
+        });
+        self.refresh_overlay(cx);
+
+        let note = self.snapshot.recall.open.clone();
+        let note_id = note.as_ref().map(|note| note.id.clone());
+        if note_id != self.shown_note {
+            self.shown_note = note_id;
+            let body = note.map(|note| note.body).unwrap_or_default();
+            self.fields
+                .note_body
+                .update(cx, |state, cx| state.set_value(body, window, cx));
+        }
+
+        let live_now = self.snapshot.live.is_active;
+        if live_now {
+            let started = !self.was_live_active;
+            let mut committed = self.snapshot.live.segments.join(" ");
+            if !committed.is_empty() {
+                committed.push(' ');
+            }
+            let tentative = self.snapshot.live.tentative.clone();
+            self.canvas.update(cx, |view, cx| {
+                if started {
+                    view.begin_session(cx);
+                }
+                view.set_stream(&committed, &tentative, cx);
+            });
+        }
+        self.was_live_active = live_now;
+        cx.notify();
+    }
+
+    /// Edits a copy of the snapshot and shows it.
+    pub fn update_snapshot(
+        &mut self,
+        edit: impl FnOnce(&mut ShellSnapshot),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut snapshot = self.snapshot.clone();
+        edit(&mut snapshot);
+        self.set_snapshot(snapshot, window, cx);
+    }
+
+    #[must_use]
+    pub fn workspace(&self) -> WorkspaceId {
+        self.workspace
+    }
+
+    #[must_use]
+    pub fn transcribe_tab(&self) -> TranscribeTab {
+        self.transcribe_tab
+    }
+
+    #[must_use]
+    pub fn models_tab(&self) -> ModelsTab {
+        self.models_tab
+    }
+
+    #[must_use]
+    pub fn visuals_tab(&self) -> VisualsTab {
+        self.visuals_tab
+    }
+
+    #[must_use]
+    pub fn popover(&self) -> Option<StatusPopover> {
+        self.popover
+    }
+
+    #[must_use]
+    pub fn is_palette_open(&self) -> bool {
+        self.is_palette_open
+    }
+
+    #[must_use]
+    pub fn is_console_open(&self) -> bool {
+        self.console.is_open
+    }
+
+    pub fn show_workspace(
+        &mut self,
+        workspace: WorkspaceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.workspace = workspace;
+        self.popover = None;
+        self.is_palette_open = false;
+        self.after_navigation(window, cx);
+    }
+
+    pub fn show_transcribe(
+        &mut self,
+        tab: TranscribeTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.transcribe_tab = tab;
+        self.show_workspace(WorkspaceId::Transcribe, window, cx);
+    }
+
+    pub fn show_models(&mut self, tab: ModelsTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.models_tab = tab;
+        self.show_workspace(WorkspaceId::ModelsAi, window, cx);
+    }
+
+    pub fn show_visuals(&mut self, tab: VisualsTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.visuals_tab = tab;
+        self.show_workspace(WorkspaceId::VisualsOverlay, window, cx);
+    }
+
+    /// Opens `popover`, or closes it when it is the open one.
+    pub fn toggle_popover(&mut self, popover: StatusPopover, cx: &mut Context<Self>) {
+        self.popover = (self.popover != Some(popover)).then_some(popover);
+        cx.notify();
+    }
+
+    pub fn toggle_console(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.console.is_open = !self.console.is_open;
+        if !self.console.is_open && !self.is_palette_open {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Closes the topmost transient surface. Returns whether there was one.
+    pub fn dismiss_top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_palette_open {
+            self.close_palette(window, cx);
+        } else if self.popover.is_some() {
+            self.popover = None;
+        } else if self.console.is_open {
+            self.toggle_console(window, cx);
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    /* ───────────────────────── Shared by the pages ───────────────────────── */
+
+    fn emit(&self, command: ShellCommand) {
+        (self.sink)(command);
+    }
+
+    /// Applies a setting to the shell's copy and asks the host to keep it.
+    fn commit(&mut self, change: SettingChange, cx: &mut Context<Self>) {
+        change.apply(&mut self.snapshot.settings);
+        self.emit(ShellCommand::Setting(change));
+        cx.notify();
+    }
+
+    /// [`Self::commit`] for a setting that changes how the window is painted.
+    fn commit_style(&mut self, change: SettingChange, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit(change, cx);
+        // The press may have come from a child that the restyle updates.
+        cx.defer_in(window, |this, _, cx| {
+            this.restyle(cx);
+            cx.notify();
+        });
+    }
+
+    fn restyle(&mut self, cx: &mut Context<Self>) {
+        self.tokens =
+            apply_theme_with_appearance(&self.snapshot.settings, self.snapshot.system_is_dark, cx);
+        self.faces = Typefaces::from_settings(&self.snapshot.settings.typography);
+        let tokens = self.tokens;
+        let fft_faces = self.faces.clone();
+        let canvas_faces = self.faces.clone();
+        self.dials.set_tokens(tokens, cx);
+        self.live_fft
+            .update(cx, |view, cx| view.set_theme(tokens, fft_faces, cx));
+        self.canvas
+            .update(cx, |view, cx| view.set_theme(tokens, canvas_faces, cx));
+        self.refresh_overlay(cx);
+    }
+
+    fn refresh_overlay(&mut self, cx: &mut Context<Self>) {
+        let options = OverlayOptions::from_settings(&self.snapshot.settings, self.tokens);
+        self.overlay
+            .update(cx, |view, cx| view.set_options(options, cx));
+    }
+
+    fn drag_vad_threshold(&mut self, threshold: f32, cx: &mut Context<Self>) {
+        self.commit(SettingChange::VadThreshold(threshold), cx);
+        let value = Dial::VadThreshold.value_in(&self.snapshot);
+        self.dials
+            .ladder(Dial::VadThreshold)
+            .update(cx, |ladder, cx| ladder.set_value(value, cx));
+    }
+
+    /// A ladder was turned. Runs inside that ladder's update, so no ladder is touched here.
+    fn turn_dial(&mut self, dial: Dial, value: f64, _: &mut Window, cx: &mut Context<Self>) {
+        let whole = value.round().max(0.0) as u32;
+        match dial {
+            Dial::VadThreshold => {
+                self.commit(SettingChange::VadThreshold(value as f32), cx);
+                let threshold = self.snapshot.settings.input.vad_threshold;
+                self.live_fft
+                    .update(cx, |view, cx| view.set_vad_threshold(threshold, cx));
+            }
+            Dial::VadPrefill | Dial::VadHang => {
+                if dial == Dial::VadPrefill {
+                    self.snapshot.vad_prefill_ms = whole;
+                } else {
+                    self.snapshot.vad_hang_ms = whole;
+                }
+                self.emit(ShellCommand::SetVadTiming {
+                    prefill_ms: self.snapshot.vad_prefill_ms,
+                    hang_ms: self.snapshot.vad_hang_ms,
+                });
+                cx.notify();
+            }
+            Dial::DenoiseStrength => {
+                self.commit(SettingChange::DenoiseStrength(value as f32), cx);
+            }
+            Dial::UiScale => self.commit(SettingChange::UiScale(value as f32), cx),
+            Dial::RetentionDays => self.commit(
+                SettingChange::HistoryRetention {
+                    retention: HistoryRetention::Days(whole),
+                    days: whole,
+                },
+                cx,
+            ),
+            Dial::LiveChunkMinutes => {
+                let mut live = self.snapshot.settings.live_mode.clone();
+                live.chunk_minutes = whole;
+                self.commit(SettingChange::LiveMode(live), cx);
+            }
+            Dial::SegmentMinutes => {
+                let mut files = self.snapshot.settings.file_transcription.clone();
+                files.max_segment_minutes = whole;
+                self.commit(SettingChange::FileTranscription(files), cx);
+            }
+            Dial::StreamingPause | Dial::ContextChunks => {
+                let mut multi = self.snapshot.settings.multi_stt.clone();
+                if dial == Dial::StreamingPause {
+                    multi.streaming_pause_ms = whole;
+                } else {
+                    multi.streaming_context_chunks = whole;
+                }
+                self.commit(SettingChange::MultiStt(multi), cx);
+            }
+            Dial::LlamaTemperature => {
+                let mut llama = self.snapshot.settings.llama.clone();
+                llama.temperature = value as f32;
+                self.commit(SettingChange::Llama(llama), cx);
+            }
+            Dial::WaveSamples => {
+                let mut scope = self.snapshot.settings.overlay_scope.clone();
+                scope.wave_samples = whole;
+                self.commit(SettingChange::OverlayScope(scope), cx);
+                self.refresh_overlay(cx);
+            }
+        }
+    }
+
+    fn redraw(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+    }
+
+    fn search_typed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let query = self
+            .fields
+            .history_search
+            .read(cx)
+            .value()
+            .trim()
+            .to_owned();
+        self.emit(ShellCommand::SearchHistory(query));
+        cx.notify();
+    }
+
+    /// Wakes the embedded views that are on screen, stops the others and returns the keyboard
+    /// to the shell.
+    fn after_navigation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_visuals = self.workspace == WorkspaceId::VisualsOverlay;
+        let overlay = is_visuals && self.visuals_tab == VisualsTab::Overlay;
+        let fft = is_visuals && self.visuals_tab == VisualsTab::LiveFft;
+        let canvas = is_visuals && self.visuals_tab == VisualsTab::Canvas;
+        if !overlay && self.is_preview_running {
+            self.is_preview_running = false;
+            self.emit(ShellCommand::StopOverlayPreview);
+        }
+        let on_recall = self.workspace == WorkspaceId::Transcribe
+            && self.transcribe_tab == TranscribeTab::Recall;
+        if !on_recall && !self.fields.passphrase.read(cx).value().is_empty() {
+            self.fields
+                .passphrase
+                .update(cx, |state, cx| state.set_value("", window, cx));
+        }
+        if overlay != self.is_overlay_live {
+            self.is_overlay_live = overlay;
+            self.overlay
+                .update(cx, |view, cx| view.set_active(overlay, window, cx));
+        }
+        if fft != self.is_fft_live {
+            self.is_fft_live = fft;
+            self.live_fft
+                .update(cx, |view, cx| view.set_active(fft, window, cx));
+            self.emit(if fft {
+                ShellCommand::StartLiveFft
+            } else {
+                ShellCommand::StopLiveFft
+            });
+        }
+        if canvas != self.is_canvas_live {
+            self.is_canvas_live = canvas;
+            self.canvas
+                .update(cx, |view, cx| view.set_active(canvas, window, cx));
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /* ───────────────────────── Chrome ───────────────────────── */
+
+    fn render_top_bar(&self, cx: &Context<Self>) -> Div {
+        let tokens = self.tokens;
+        let phase = self.snapshot.phase;
+        let (dictate_label, dictate_tone) = match phase {
+            DictationPhase::Idle => ("Dictate", tokens.accent),
+            DictationPhase::Recording => ("Stop", tokens.danger),
+            DictationPhase::Transcribing => ("Transcribing", tokens.warning),
+        };
+        let headline = self
+            .snapshot
+            .notices
+            .first()
+            .map(|notice| SharedString::from(notice.message.clone()));
+        div()
+            .flex_none()
+            .h(px(TOP_BAR_HEIGHT))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(space::L))
+            .px(px(space::L))
+            .border_b_1()
+            .border_color(tokens.hairline)
+            .child(
+                parts::button(
+                    "top-search",
+                    "Search or run…  Ctrl+K",
+                    tokens.accent,
+                    &tokens,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(text_size::TITLE))
+                    .font_weight(FontWeight::BOLD)
+                    .child(self.workspace.title()),
+            )
+            .child(div().flex_1().min_w(px(0.0)))
+            .when_some(headline, |bar, headline| {
+                bar.child(
+                    parts::button("top-notice", headline, tokens.warning, &tokens)
+                        .max_w(px(260.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_popover(StatusPopover::Notices, cx);
+                        })),
+                )
+            })
+            .child(
+                parts::button("top-dictate", dictate_label, dictate_tone, &tokens)
+                    .border_color(dictate_tone)
+                    .on_click(
+                        cx.listener(|this, _, _, _| this.emit(ShellCommand::ToggleDictation)),
+                    ),
+            )
+    }
+
+    fn render_rail(&self, cx: &Context<Self>) -> Div {
+        let tokens = self.tokens;
+        let entries = WorkspaceId::ALL.into_iter().map(|workspace| {
+            let is_on = workspace == self.workspace;
+            let selector = workspace.rail_selector();
+            div()
+                .id(selector)
+                .debug_selector(move || selector.to_owned())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(space::M))
+                .h(px(28.0))
+                .px(px(space::M))
+                .border_l_2()
+                .border_color(if is_on { tokens.accent } else { tokens.ground })
+                .when(is_on, |entry| entry.bg(tokens.raised))
+                .cursor_pointer()
+                .hover(move |style| style.bg(tokens.raised))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(text_size::BODY))
+                        .text_color(if is_on { tokens.text } else { tokens.dim })
+                        .child(workspace.title()),
+                )
+                .child(parts::badge(workspace.badge(), tokens.dim, &tokens))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_workspace(workspace, window, cx);
+                }))
+        });
+        div()
+            .flex_none()
+            .w(px(RAIL_WIDTH))
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(tokens.hairline)
+            .children(entries)
+            .child(div().flex_1().min_h(px(0.0)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::S))
+                    .p(px(space::M))
+                    .child(
+                        parts::button(
+                            "rail-model",
+                            self.snapshot.active_model_name(),
+                            tokens.accent,
+                            &tokens,
+                        )
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_popover(StatusPopover::Engine, cx);
+                        })),
+                    )
+                    .child(
+                        parts::button(
+                            "rail-mic",
+                            self.snapshot.microphone_name(),
+                            tokens.accent,
+                            &tokens,
+                        )
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_popover(StatusPopover::Audio, cx);
+                        })),
+                    ),
+            )
+    }
+
+    fn render_page(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let workspace = self.workspace;
+        let selector = workspace.page_selector();
+        // The analyser and the canvas fill their page and scroll nothing.
+        let is_filling =
+            workspace == WorkspaceId::VisualsOverlay && self.visuals_tab != VisualsTab::Overlay;
+        let content: AnyElement = match workspace {
+            WorkspaceId::Dictate => self.render_dictate(cx).into_any_element(),
+            WorkspaceId::Transcribe => self.render_transcribe(cx).into_any_element(),
+            WorkspaceId::ModelsAi => self.render_models(cx).into_any_element(),
+            WorkspaceId::AudioPipeline => self.render_audio(cx).into_any_element(),
+            WorkspaceId::VisualsOverlay => self.render_visuals(cx).into_any_element(),
+            WorkspaceId::Appearance => self.render_appearance(cx).into_any_element(),
+            WorkspaceId::Statistics => self.render_statistics(cx).into_any_element(),
+            WorkspaceId::System => self.render_system(cx).into_any_element(),
+        };
+        let page = div()
+            .id("shell-page")
+            .debug_selector(move || selector.to_owned())
+            .flex_1()
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .p(px(space::L))
+            .child(content);
+        if is_filling {
+            page
+        } else {
+            page.overflow_y_scroll()
+        }
+    }
+}
+
+impl Render for UltimateShellView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tokens = self.tokens;
+        let page = self.render_page(cx);
+        let console = self.console.is_open.then(|| self.render_console(cx));
+        let popover = self.popover.map(|popover| self.render_popover(popover, cx));
+        let palette = self.is_palette_open.then(|| self.render_palette(cx));
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(tokens.ground)
+            .text_color(tokens.text)
+            .text_size(px(text_size::BODY))
+            .font_family(self.faces.ui.clone())
+            .track_focus(&self.focus)
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|this, _: &OpenDictate, window, cx| {
+                this.show_workspace(WorkspaceId::Dictate, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenTranscribe, window, cx| {
+                this.show_workspace(WorkspaceId::Transcribe, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenModels, window, cx| {
+                this.show_workspace(WorkspaceId::ModelsAi, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenAudio, window, cx| {
+                this.show_workspace(WorkspaceId::AudioPipeline, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenVisuals, window, cx| {
+                this.show_workspace(WorkspaceId::VisualsOverlay, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenAppearance, window, cx| {
+                this.show_workspace(WorkspaceId::Appearance, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenStatistics, window, cx| {
+                this.show_workspace(WorkspaceId::Statistics, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenSystem, window, cx| {
+                this.show_workspace(WorkspaceId::System, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &TogglePalette, window, cx| {
+                if this.is_palette_open {
+                    this.close_palette(window, cx);
+                } else {
+                    this.open_palette(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleConsole, window, cx| {
+                this.toggle_console(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
+                if !this.dismiss_top(window, cx) {
+                    cx.propagate();
+                }
+            }))
+            // A focused text field takes Escape first, so the shell looks before it does.
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                if this.dismiss_top(window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(self.render_top_bar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_row()
+                    .child(self.render_rail(cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .child(page)
+                            .children(console),
+                    ),
+            )
+            .child(self.render_status_bar(cx))
+            .children(popover)
+            .children(palette)
+    }
+}
