@@ -9,6 +9,9 @@
 //! What remains is inside `handy-keys` 0.3.6: its Windows hook thread wakes every 10 ms to look at
 //! its stop flag. Only a change in that crate can remove it.
 //!
+//! The same thread also records new shortcuts ("press to bind",
+//! [`HotkeyService::start_recording`]), with every registered hotkey suspended meanwhile.
+//!
 //! Where no listener can run (macOS without the Accessibility permission, Linux without access to
 //! `/dev/input`), the service still works as the one source of hotkey events:
 //! [`HotkeyService::trigger_external`] feeds it from a compositor keybinding that launches the app
@@ -43,6 +46,20 @@ const RESUME_SETTLE: Duration = Duration::from_millis(250);
 pub struct HotkeyActionEvent {
     pub binding_id: String,
     pub pressed: bool,
+}
+
+/// Progress of a shortcut recording; see [`HotkeyService::start_recording`].
+///
+/// The strings are in the spelling [`HotkeyService::register`] returns. A left-hand modifier is
+/// recorded as either side (`ctrl+alt`); a right-hand one keeps its side (`ctrl_right`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HotkeyRecordEvent {
+    /// The chord that would be saved has changed, for a live preview.
+    Pressed(String),
+    /// Every key was released: this is the new shortcut. The recording is over.
+    Committed(String),
+    /// Escape was pressed on its own, or the recording was ended. The recording is over.
+    Cancelled,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -96,6 +113,121 @@ struct Binding {
     pressed: bool,
 }
 
+/// The modifiers as a recording saves them: left becomes "either side", right stays right.
+fn recorded_modifiers(held: Modifiers) -> Modifiers {
+    let sides = [
+        (Modifiers::CTRL_LEFT, Modifiers::CTRL_RIGHT, Modifiers::CTRL),
+        (Modifiers::OPT_LEFT, Modifiers::OPT_RIGHT, Modifiers::OPT),
+        (
+            Modifiers::SHIFT_LEFT,
+            Modifiers::SHIFT_RIGHT,
+            Modifiers::SHIFT,
+        ),
+        (Modifiers::CMD_LEFT, Modifiers::CMD_RIGHT, Modifiers::CMD),
+    ];
+    let mut recorded = held & Modifiers::FN;
+    for (left, right, either) in sides {
+        if held.contains(left) {
+            recorded |= either;
+        } else if held.contains(right) {
+            recorded |= right;
+        }
+    }
+    recorded
+}
+
+/// Orders chords for the peak: one with a key beats modifiers alone, then more modifiers win.
+fn chord_size(chord: Hotkey) -> (bool, usize) {
+    let modifiers = [
+        Modifiers::CTRL,
+        Modifiers::OPT,
+        Modifiers::SHIFT,
+        Modifiers::CMD,
+        Modifiers::FN,
+    ]
+    .into_iter()
+    .filter(|group| chord.modifiers.intersects(*group))
+    .count();
+    (chord.key.is_some(), modifiers)
+}
+
+/// Builds one chord out of the key events of a recording.
+#[derive(Default)]
+struct ChordCapture {
+    /// Keys that were down before the recording began (the Enter that clicked "record"). Their
+    /// auto-repeat is ignored until they are released.
+    preheld: HashSet<Key>,
+    held: HashSet<Key>,
+    last_key: Option<Key>,
+    /// The largest chord held so far; among equals the latest.
+    peak: Option<Hotkey>,
+}
+
+impl ChordCapture {
+    fn observe(&mut self, event: &KeyEvent) -> Option<HotkeyRecordEvent> {
+        let bare = event.modifiers.is_empty();
+        if bare {
+            // Windows reports left and right buttons only while a modifier is held, so their
+            // release can go unseen.
+            for button in [Key::MouseLeft, Key::MouseRight] {
+                self.preheld.remove(&button);
+                self.held.remove(&button);
+            }
+        }
+
+        let grown = match event.key {
+            // A plain click is the user operating the window, not a shortcut.
+            Some(Key::MouseLeft | Key::MouseRight) if bare => None,
+            Some(key) if event.is_key_down => {
+                if self.preheld.contains(&key) {
+                    None
+                } else if key == Key::Escape && bare && self.held.is_empty() {
+                    return Some(HotkeyRecordEvent::Cancelled);
+                } else {
+                    self.held.insert(key);
+                    self.last_key = Some(key);
+                    self.offer(event.modifiers, Some(key))
+                }
+            }
+            Some(key) => {
+                self.preheld.remove(&key);
+                self.held.remove(&key);
+                None
+            }
+            None if event.is_key_down => {
+                let key = self.last_key.filter(|key| self.held.contains(key));
+                self.offer(event.modifiers, key)
+            }
+            None => None,
+        };
+        if grown.is_some() {
+            return grown;
+        }
+
+        let peak = self.peak?;
+        (event.modifiers.is_empty() && self.held.is_empty())
+            .then(|| HotkeyRecordEvent::Committed(peak.to_handy_string()))
+    }
+
+    fn offer(&mut self, modifiers: Modifiers, key: Option<Key>) -> Option<HotkeyRecordEvent> {
+        let chord = Hotkey::new(recorded_modifiers(modifiers), key).ok()?;
+        if self
+            .peak
+            .is_some_and(|peak| peak == chord || chord_size(chord) < chord_size(peak))
+        {
+            return None;
+        }
+        self.peak = Some(chord);
+        Some(HotkeyRecordEvent::Pressed(chord.to_handy_string()))
+    }
+}
+
+struct Recording {
+    id: u64,
+    capture: ChordCapture,
+    events: async_channel::Sender<HotkeyRecordEvent>,
+}
+
 /// The bindings and the press state derived from key events. Holds no OS resource.
 #[derive(Default)]
 struct Registry {
@@ -104,9 +236,61 @@ struct Registry {
     /// Keys that went down while suspended. Their auto-repeat must not fire a hotkey after the
     /// resume, e.g. the combination the user has just recorded and is still holding.
     ignored_keys: HashSet<Key>,
+    /// Every key that is down, so a recording can tell which ones predate it.
+    held_keys: HashSet<Key>,
+    recording: Option<Recording>,
+    recordings_started: u64,
 }
 
 impl Registry {
+    /// Starts a recording, ending the one in progress. It counts as one suspension until it ends.
+    fn start_recording(&mut self, events: async_channel::Sender<HotkeyRecordEvent>) -> u64 {
+        self.cancel_recording(None);
+        self.suspend();
+        self.recordings_started += 1;
+        self.recording = Some(Recording {
+            id: self.recordings_started,
+            capture: ChordCapture {
+                preheld: self.held_keys.clone(),
+                ..ChordCapture::default()
+            },
+            events,
+        });
+        self.recordings_started
+    }
+
+    /// Feeds one key event to the recording, after [`process`](Self::process). Returns `true` if
+    /// that ended the recording, so the blocked set has to be published again.
+    fn record(&mut self, event: &KeyEvent) -> bool {
+        let Some(recording) = &mut self.recording else {
+            return false;
+        };
+        let Some(update) = recording.capture.observe(event) else {
+            return false;
+        };
+        let ended = !matches!(update, HotkeyRecordEvent::Pressed(_));
+        let _ = recording.events.try_send(update);
+        if ended {
+            self.recording = None;
+            // No settle time: nothing was injected, and keys still down are in `ignored_keys`.
+            self.resume();
+        }
+        ended
+    }
+
+    /// Cancels the recording `id`, or whichever is running for `None`. Returns `true` if one was.
+    fn cancel_recording(&mut self, id: Option<u64>) -> bool {
+        let Some(recording) = self
+            .recording
+            .take_if(|recording| id.is_none_or(|id| id == recording.id))
+        else {
+            return false;
+        };
+        let _ = recording.events.try_send(HotkeyRecordEvent::Cancelled);
+        self.resume();
+        true
+    }
+
     /// Binds `id` to `hotkey`, replacing what it was bound to. Returns the release of a binding
     /// that was held, so a push-to-talk recording cannot be left running.
     fn bind(&mut self, id: &str, hotkey: Hotkey) -> Result<Option<HotkeyActionEvent>, HotkeyError> {
@@ -162,9 +346,18 @@ impl Registry {
         if let Some(key) = event.key {
             if !event.is_key_down {
                 self.ignored_keys.remove(&key);
-            } else if self.suspended > 0 {
-                self.ignored_keys.insert(key);
+                self.held_keys.remove(&key);
+            } else {
+                self.held_keys.insert(key);
+                if self.suspended > 0 {
+                    self.ignored_keys.insert(key);
+                }
             }
+        }
+        if event.modifiers.is_empty() {
+            // See `ChordCapture::observe`: these releases can go unreported.
+            self.held_keys.remove(&Key::MouseLeft);
+            self.held_keys.remove(&Key::MouseRight);
         }
         let may_press = self.suspended == 0
             && event
@@ -241,6 +434,23 @@ impl Shared {
         let mut registry = lock(&self.registry);
         registry.resume();
         self.publish_blocked(&registry);
+    }
+
+    fn handle_key(&self, event: &KeyEvent) {
+        let mut registry = lock(&self.registry);
+        for action in registry.process(event) {
+            self.emit(action);
+        }
+        if registry.record(event) {
+            self.publish_blocked(&registry);
+        }
+    }
+
+    fn cancel_recording(&self, id: Option<u64>) {
+        let mut registry = lock(&self.registry);
+        if registry.cancel_recording(id) {
+            self.publish_blocked(&registry);
+        }
     }
 }
 
@@ -383,6 +593,37 @@ impl HotkeyService {
         }
     }
 
+    /// Records the next chord the user presses, for a "press to bind" control.
+    ///
+    /// Every hotkey is suspended until the recording ends: on [`HotkeyRecordEvent::Committed`] or
+    /// [`HotkeyRecordEvent::Cancelled`], or when the returned [`HotkeyRecorder`] is dropped. The
+    /// channel closes after either final event. Starting another recording cancels this one.
+    ///
+    /// The keys still reach the focused window, so it should ignore them while recording. The
+    /// committed chord is not registered: pass it to [`register`](Self::register).
+    ///
+    /// Fails without keyboard access.
+    pub fn start_recording(
+        &self,
+    ) -> Result<(HotkeyRecorder, async_channel::Receiver<HotkeyRecordEvent>), HotkeyError> {
+        if let HotkeyBackend::Unavailable(reason) = self.backend() {
+            return Err(HotkeyError::Backend(reason));
+        }
+        Ok(self.begin_recording())
+    }
+
+    fn begin_recording(&self) -> (HotkeyRecorder, async_channel::Receiver<HotkeyRecordEvent>) {
+        let (sender, events) = async_channel::unbounded();
+        let mut registry = lock(&self.shared.registry);
+        let id = registry.start_recording(sender);
+        self.shared.publish_blocked(&registry);
+        let recorder = HotkeyRecorder {
+            shared: Arc::clone(&self.shared),
+            id,
+        };
+        (recorder, events)
+    }
+
     /// Delivers an event for a trigger that is not the keyboard, such as a second launch with
     /// `--toggle`. Works with every backend and while suspended.
     pub fn trigger_external(&self, binding_id: &str, pressed: bool) {
@@ -400,9 +641,24 @@ impl Drop for HotkeyService {
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::Release);
         let mut registry = lock(&self.shared.registry);
+        registry.cancel_recording(None);
         registry.bindings.clear();
         self.shared.publish_blocked(&registry);
         self.shared.events.close();
+    }
+}
+
+/// A running shortcut recording; dropping it cancels. See [`HotkeyService::start_recording`].
+#[must_use = "the recording is cancelled when the recorder is dropped"]
+pub struct HotkeyRecorder {
+    shared: Arc<Shared>,
+    id: u64,
+}
+
+impl Drop for HotkeyRecorder {
+    /// Does nothing if the recording has already ended.
+    fn drop(&mut self) {
+        self.shared.cancel_recording(Some(self.id));
     }
 }
 
@@ -464,16 +720,14 @@ fn deliver_events(listener: &KeyboardListener, shared: &Shared) {
                 // cannot be overwritten by a start that is still finishing.
                 log::error!("the keyboard listener stopped: {err}");
                 shared.set_backend(HotkeyBackend::Unavailable(err.to_string()));
+                shared.cancel_recording(None);
                 return;
             }
         };
         if shared.stopped.load(Ordering::Acquire) {
             return;
         }
-        let mut registry = lock(&shared.registry);
-        for action in registry.process(&event) {
-            shared.emit(action);
-        }
+        shared.handle_key(&event);
     }
 }
 
@@ -700,6 +954,229 @@ mod tests {
         assert_eq!(blocked(), 0);
         outer.resume_now();
         assert_eq!(blocked(), 1);
+    }
+
+    const NONE: Modifiers = Modifiers::empty();
+
+    /// Runs `events` through a fresh capture and returns what it reported.
+    fn capture(events: &[KeyEvent]) -> Vec<HotkeyRecordEvent> {
+        let mut capture = ChordCapture::default();
+        events
+            .iter()
+            .filter_map(|event| capture.observe(event))
+            .collect()
+    }
+
+    fn spelled(raw: &str) -> String {
+        normalize_hotkey(raw).expect("valid hotkey")
+    }
+
+    fn pressed(raw: &str) -> HotkeyRecordEvent {
+        HotkeyRecordEvent::Pressed(spelled(raw))
+    }
+
+    fn committed(raw: &str) -> HotkeyRecordEvent {
+        HotkeyRecordEvent::Committed(spelled(raw))
+    }
+
+    #[test]
+    fn recorded_chords_use_the_registered_spelling() {
+        let ctrl = Modifiers::CTRL_LEFT;
+        let both = ctrl | Modifiers::SHIFT_LEFT;
+        assert_eq!(
+            capture(&[
+                modifier(ctrl, ctrl, true),
+                modifier(both, Modifiers::SHIFT_LEFT, true),
+                key(both, Key::K, true),
+                key(both, Key::K, false),
+                modifier(ctrl, Modifiers::SHIFT_LEFT, false),
+                modifier(NONE, ctrl, false),
+            ]),
+            [
+                pressed("ctrl"),
+                pressed("ctrl+shift"),
+                pressed("ctrl+shift+k"),
+                committed("ctrl+shift+k"),
+            ]
+        );
+        assert_eq!(
+            capture(&[key(NONE, Key::F8, true), key(NONE, Key::F8, false)]),
+            [pressed("f8"), committed("f8")]
+        );
+    }
+
+    #[test]
+    fn modifiers_alone_can_be_recorded_and_the_right_side_is_kept() {
+        let ctrl = Modifiers::CTRL_LEFT;
+        let both = ctrl | Modifiers::OPT_LEFT;
+        assert_eq!(
+            capture(&[
+                modifier(ctrl, ctrl, true),
+                modifier(both, Modifiers::OPT_LEFT, true),
+                modifier(Modifiers::OPT_LEFT, ctrl, false),
+                modifier(NONE, Modifiers::OPT_LEFT, false),
+            ]),
+            [pressed("ctrl"), pressed("ctrl+alt"), committed("ctrl+alt")]
+        );
+
+        let right = Modifiers::CTRL_RIGHT;
+        assert_eq!(
+            capture(&[modifier(right, right, true), modifier(NONE, right, false)]),
+            [pressed("ctrl_right"), committed("ctrl_right")]
+        );
+    }
+
+    #[test]
+    fn a_modifier_pressed_after_the_key_joins_the_chord() {
+        let ctrl = Modifiers::CTRL_LEFT;
+        assert_eq!(
+            capture(&[
+                key(NONE, Key::K, true),
+                modifier(ctrl, ctrl, true),
+                modifier(NONE, ctrl, false),
+                key(NONE, Key::K, false),
+            ]),
+            [pressed("k"), pressed("ctrl+k"), committed("ctrl+k")]
+        );
+    }
+
+    #[test]
+    fn the_peak_chord_is_committed_once_everything_is_released() {
+        let ctrl = Modifiers::CTRL_LEFT;
+        let both = ctrl | Modifiers::SHIFT_LEFT;
+        let mut capture = ChordCapture::default();
+        capture.observe(&modifier(both, Modifiers::SHIFT_LEFT, true));
+        capture.observe(&key(both, Key::K, true));
+        assert_eq!(capture.observe(&key(both, Key::K, true)), None, "repeat");
+        assert_eq!(
+            capture.observe(&modifier(ctrl, Modifiers::SHIFT_LEFT, false)),
+            None
+        );
+        // A smaller chord pressed on the way out does not replace the peak.
+        assert_eq!(capture.observe(&key(ctrl, Key::J, true)), None);
+        assert_eq!(capture.observe(&key(ctrl, Key::K, false)), None);
+        assert_eq!(capture.observe(&modifier(NONE, ctrl, false)), None);
+        assert_eq!(
+            capture.observe(&key(NONE, Key::J, false)),
+            Some(committed("ctrl+shift+k"))
+        );
+    }
+
+    #[test]
+    fn only_escape_on_its_own_cancels() {
+        assert_eq!(
+            capture(&[key(NONE, Key::Escape, true)]),
+            [HotkeyRecordEvent::Cancelled]
+        );
+        let ctrl = Modifiers::CTRL_LEFT;
+        assert_eq!(
+            capture(&[
+                modifier(ctrl, ctrl, true),
+                key(ctrl, Key::Escape, true),
+                key(ctrl, Key::Escape, false),
+                modifier(NONE, ctrl, false),
+            ]),
+            [
+                pressed("ctrl"),
+                pressed("ctrl+escape"),
+                committed("ctrl+escape")
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_clicks_are_not_recorded() {
+        assert!(
+            capture(&[
+                key(NONE, Key::MouseLeft, true),
+                key(NONE, Key::MouseLeft, false),
+            ])
+            .is_empty()
+        );
+
+        // The modifier goes up first, so the button release is never reported.
+        let ctrl = Modifiers::CTRL_LEFT;
+        assert_eq!(
+            capture(&[
+                modifier(ctrl, ctrl, true),
+                key(ctrl, Key::MouseLeft, true),
+                modifier(NONE, ctrl, false),
+            ]),
+            [
+                pressed("ctrl"),
+                pressed("ctrl+mouseleft"),
+                committed("ctrl+mouseleft")
+            ]
+        );
+    }
+
+    #[test]
+    fn recording_suspends_hotkeys_until_the_chord_is_committed() {
+        let service = HotkeyService::without_backend();
+        service.register(binding::TRANSCRIBE, "f8").expect("bind");
+        let actions = service.events();
+        let blocked = || lock(&service.shared.blocked).len();
+
+        let (recorder, updates) = service.begin_recording();
+        assert_eq!(blocked(), 0);
+        service.shared.handle_key(&key(NONE, Key::F8, true));
+        service.shared.handle_key(&key(NONE, Key::F8, false));
+
+        assert_eq!(updates.try_recv().ok(), Some(pressed("f8")));
+        assert_eq!(updates.try_recv().ok(), Some(committed("f8")));
+        assert!(updates.is_closed());
+        assert!(actions.try_recv().is_err(), "the hotkey must not fire");
+        assert_eq!(blocked(), 1);
+
+        drop(recorder);
+        assert_eq!(blocked(), 1, "dropping afterwards resumes nothing twice");
+    }
+
+    #[test]
+    fn dropping_the_recorder_cancels_and_restores_the_hotkeys() {
+        let service = HotkeyService::without_backend();
+        service.register(binding::CANCEL, "escape").expect("bind");
+        let blocked = || lock(&service.shared.blocked).len();
+
+        let (first, first_updates) = service.begin_recording();
+        let (second, second_updates) = service.begin_recording();
+        assert_eq!(
+            first_updates.try_recv().ok(),
+            Some(HotkeyRecordEvent::Cancelled)
+        );
+        drop(first);
+        assert!(second_updates.try_recv().is_err(), "the new one goes on");
+        assert_eq!(blocked(), 0);
+
+        drop(second);
+        assert_eq!(
+            second_updates.try_recv().ok(),
+            Some(HotkeyRecordEvent::Cancelled)
+        );
+        assert_eq!(blocked(), 1);
+    }
+
+    #[test]
+    fn a_key_held_when_the_recording_starts_is_ignored() {
+        let service = HotkeyService::without_backend();
+        service.shared.handle_key(&key(NONE, Key::Return, true));
+
+        let (_recorder, updates) = service.begin_recording();
+        service.shared.handle_key(&key(NONE, Key::Return, true));
+        service.shared.handle_key(&key(NONE, Key::Return, false));
+        assert!(updates.try_recv().is_err());
+
+        service.shared.handle_key(&key(NONE, Key::Return, true));
+        assert_eq!(updates.try_recv().ok(), Some(pressed("return")));
+    }
+
+    #[test]
+    fn recording_needs_a_keyboard() {
+        let service = HotkeyService::without_backend();
+        assert!(matches!(
+            service.start_recording(),
+            Err(HotkeyError::Backend(_))
+        ));
     }
 
     #[test]

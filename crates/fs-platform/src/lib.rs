@@ -6,6 +6,7 @@ pub mod dialog;
 pub mod hotkey;
 pub mod job_object;
 pub mod macos_perms;
+pub mod media_mute;
 pub mod overlay;
 pub mod paste;
 pub mod paths;

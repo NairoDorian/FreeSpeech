@@ -204,6 +204,7 @@ fn short_name(id: &str) -> &str {
 fn release_channel_from_setting(channel: UpdateChannel) -> ReleaseChannel {
     match channel {
         UpdateChannel::Stable => ReleaseChannel::Stable,
+        UpdateChannel::Weekly => ReleaseChannel::Weekly,
         UpdateChannel::Nightly => ReleaseChannel::Nightly,
         UpdateChannel::Dev => ReleaseChannel::Dev,
     }
@@ -551,6 +552,32 @@ impl Shell {
                 self.pin_overlay(cx, !self.lifecycle.pinned()).await;
             }
             ShellEvent::Tray(TrayAction::ToggleRecording) => self.toggle_recording(),
+            ShellEvent::Tray(TrayAction::CancelDictation) => self.runtime.cancel(),
+            ShellEvent::Tray(TrayAction::CopyLastTake) => {
+                let text = if !self.last_take_text.is_empty() {
+                    Some(self.last_take_text.clone())
+                } else {
+                    self.history
+                        .first()
+                        .map(|row| {
+                            row.post_processed_text
+                                .clone()
+                                .unwrap_or_else(|| row.transcription_text.clone())
+                        })
+                        .filter(|t| !t.is_empty())
+                };
+                if let Some(text) = text {
+                    cx.update(|cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text))
+                    });
+                }
+            }
+            ShellEvent::Tray(TrayAction::UnloadModel) => self.runtime.unload_model(),
+            ShellEvent::Tray(TrayAction::CheckUpdates) => {
+                self.update_state = UpdateState::Checking;
+                self.push_snapshot(cx);
+                self.spawn_update_check(cx);
+            }
             ShellEvent::Launch(LaunchCommand::Toggle) => self.runtime.toggle(TakeKind::Dictate),
             ShellEvent::Launch(LaunchCommand::TogglePostProcess) => {
                 self.runtime.toggle(TakeKind::PostProcess);

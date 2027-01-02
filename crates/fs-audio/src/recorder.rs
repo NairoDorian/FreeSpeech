@@ -21,6 +21,7 @@ use fs_core::traits::{FrameDenoiser, FrameVad};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::device::default_input_endpoint;
+use crate::meter::LiveMeterAtomics;
 use crate::resampler::FrameResampler;
 use crate::{
     VAD_FRAME_SAMPLES, VAD_OFFLINE_HANGOVER_MS, VAD_ONSET_MS, VAD_PREFILL_MS,
@@ -117,6 +118,30 @@ pub type AudioFrameCallback = Arc<dyn Fn(&[f32]) + Send + Sync + 'static>;
 pub type SpeechActivityCallback = Arc<dyn Fn(SpeechActivity) + Send + Sync + 'static>;
 /// Callback invoked on every 16 kHz frame with live VAD diagnostics.
 pub type VadFrameCallback = Arc<dyn Fn(VadFrameReport) + Send + Sync + 'static>;
+/// Asked on the consumer thread for every frame whether the app is making sound of its own (TTS)
+/// that must not be captured. It must not block or allocate.
+pub type VadPauseCheck = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
+
+/// The consumer thread's view of the external pause.
+#[derive(Default)]
+struct VadPause {
+    check: Option<VadPauseCheck>,
+    engaged: bool,
+}
+
+impl VadPause {
+    fn is_requested(&self) -> bool {
+        self.check.as_ref().is_some_and(|check| check())
+    }
+
+    /// Returns whether capture is paused, and whether it has just become so.
+    fn poll(&mut self) -> (bool, bool) {
+        let requested = self.is_requested();
+        let began = requested && !self.engaged;
+        self.engaged = requested;
+        (requested, began)
+    }
+}
 
 /// Non-blocking analysis consumer (Live FFT & OverlayScope) with three tap points.
 pub trait AnalysisSink: Send + Sync {
@@ -1185,6 +1210,8 @@ pub struct AudioRecorder {
     chunk_tap: Option<Arc<ChunkTap>>,
     stream_router: Option<Arc<StreamRouter>>,
     speech_ms: Arc<AtomicU64>,
+    meter: Arc<LiveMeterAtomics>,
+    vad_pause: Option<VadPauseCheck>,
     silent_input: Arc<AtomicBool>,
     selected_channel: Option<usize>,
     config_cache: Arc<Mutex<Option<(String, cpal::SupportedStreamConfig)>>>,
@@ -1216,6 +1243,8 @@ impl AudioRecorder {
             chunk_tap: None,
             stream_router: None,
             speech_ms: Arc::new(AtomicU64::new(0)),
+            meter: Arc::new(LiveMeterAtomics::new()),
+            vad_pause: None,
             silent_input: Arc::new(AtomicBool::new(false)),
             selected_channel: None,
             config_cache: Arc::new(Mutex::new(None)),
@@ -1284,6 +1313,25 @@ impl AudioRecorder {
     {
         self.vad_frame_cb = Some(Arc::new(cb));
         self
+    }
+
+    /// While `check` returns `true`, captured audio goes to neither the recording, the streaming
+    /// slots, the chunk tap nor the audio callback, and does not count as speech. Pass
+    /// `move || hook.is_vad_paused()` for a half-duplex TTS hook.
+    #[must_use]
+    pub fn with_vad_pause_check<F>(mut self, check: F) -> Self
+    where
+        F: Fn() -> bool + Send + Sync + 'static,
+    {
+        self.vad_pause = Some(Arc::new(check));
+        self
+    }
+
+    /// The live level / VAD meter, written on every 16 kHz frame of a recording. Its levels are
+    /// zero while nothing records.
+    #[must_use]
+    pub fn meter(&self) -> Arc<LiveMeterAtomics> {
+        Arc::clone(&self.meter)
     }
 
     #[must_use]
@@ -1380,6 +1428,8 @@ impl AudioRecorder {
         let chunk_tap = self.chunk_tap.clone();
         let stream_router = self.stream_router.clone();
         let speech_ms = Arc::clone(&self.speech_ms);
+        let meter = Arc::clone(&self.meter);
+        let vad_pause = self.vad_pause.clone();
         let silent_input = Arc::clone(&self.silent_input);
         let selected_channel = self.selected_channel;
         let config_cache = Arc::clone(&self.config_cache);
@@ -1499,7 +1549,7 @@ impl AudioRecorder {
                     let _ = init_tx.send(Ok(()));
                     let vad = vad_factory.map(|f| ConsumerVadGate::new(f()));
                     let denoiser = denoiser_factory.map(|f| f());
-                    let processor = CaptureProcessor::new(
+                    let mut processor = CaptureProcessor::new(
                         sample_rate,
                         sample_format,
                         vad,
@@ -1517,6 +1567,8 @@ impl AudioRecorder {
                         silent_input,
                         Instant::now(),
                     );
+                    processor.meter = meter;
+                    processor.vad_pause.check = vad_pause;
                     run_consumer(
                         processor,
                         sample_consumer,
@@ -1924,6 +1976,8 @@ struct CaptureProcessor {
     chunk_tap: Option<Arc<ChunkTap>>,
     stream_router: Option<Arc<StreamRouter>>,
     speech_clock: SpeechClock,
+    meter: Arc<LiveMeterAtomics>,
+    vad_pause: VadPause,
     silent_input: Arc<AtomicBool>,
     signal_seen: bool,
     zero_samples: u64,
@@ -2012,6 +2066,8 @@ impl CaptureProcessor {
             chunk_tap,
             stream_router,
             speech_clock,
+            meter: Arc::new(LiveMeterAtomics::new()),
+            vad_pause: VadPause::default(),
             silent_input,
             signal_seen: false,
             zero_samples: 0,
@@ -2056,6 +2112,8 @@ impl CaptureProcessor {
         }
         self.denoise_active = self.denoise_controls.is_enabled();
         self.speech_clock.reset(u64::from(pause_hold_ms));
+        self.meter.reset();
+        self.vad_pause.engaged = false;
         self.signal_seen = false;
         self.zero_samples = 0;
         self.silent_input.store(false, Ordering::Relaxed);
@@ -2115,7 +2173,10 @@ impl CaptureProcessor {
         }
 
         if disposition == ChunkDisposition::Discard {
-            if self.pre_roll_enabled.load(Ordering::Relaxed) {
+            // The app's own voice must not be replayed into the next recording either.
+            if self.vad_pause.is_requested() {
+                self.pre_roll.clear();
+            } else if self.pre_roll_enabled.load(Ordering::Relaxed) {
                 self.pre_roll.push(raw);
             } else if !self.pre_roll.is_empty() {
                 self.pre_roll.clear();
@@ -2161,6 +2222,8 @@ impl CaptureProcessor {
         let speech_cb = &self.speech_cb;
         let vad_frame_cb = &self.vad_frame_cb;
         let speech_clock = &mut self.speech_clock;
+        let meter = &*self.meter;
+        let vad_pause = &mut self.vad_pause;
         let vad_errors = &mut self.vad_errors;
         let processed_samples = &mut self.processed_samples;
         let analysis = &self.analysis;
@@ -2183,6 +2246,8 @@ impl CaptureProcessor {
                 speech_clock,
                 speech_cb,
                 vad_frame_cb,
+                meter,
+                vad_pause,
                 vad_errors,
                 keep_audio,
                 processed_samples,
@@ -2247,6 +2312,8 @@ impl CaptureProcessor {
         let speech_cb = &self.speech_cb;
         let vad_frame_cb = &self.vad_frame_cb;
         let speech_clock = &mut self.speech_clock;
+        let meter = &*self.meter;
+        let vad_pause = &mut self.vad_pause;
         let vad_errors = &mut self.vad_errors;
         let processed_samples = &mut self.processed_samples;
         let chunk_tap = self.chunk_tap.as_deref();
@@ -2263,6 +2330,8 @@ impl CaptureProcessor {
                 speech_clock,
                 speech_cb,
                 vad_frame_cb,
+                meter,
+                vad_pause,
                 vad_errors,
                 keep_audio,
                 processed_samples,
@@ -2278,6 +2347,7 @@ impl CaptureProcessor {
             }
             _ => self.frame_resampler.finish(&mut on_frame),
         }
+        self.meter.clear_levels();
 
         RecordedAudio {
             stt_samples: std::mem::take(&mut self.processed_samples),
@@ -2298,15 +2368,17 @@ fn route_frame(
     speech_clock: &mut SpeechClock,
     speech_cb: &Option<SpeechActivityCallback>,
     vad_frame_cb: &Option<VadFrameCallback>,
+    meter: &LiveMeterAtomics,
+    vad_pause: &mut VadPause,
     vad_errors: &mut u64,
     keep_audio: bool,
     out_buf: &mut Vec<f32>,
     chunk_tap: Option<&ChunkTap>,
     stream_router: Option<&StreamRouter>,
 ) {
-    let mut kept = false;
+    let mut kept_samples = 0_usize;
     let mut emit = |buf: &[f32]| {
-        kept = true;
+        kept_samples += buf.len();
         if keep_audio {
             out_buf.extend_from_slice(buf);
             if let Some(tap) = chunk_tap
@@ -2324,7 +2396,14 @@ fn route_frame(
     };
 
     let mut score = None;
-    let voiced = if vad_policy == VadPolicy::Disabled || !vad_controls.is_enabled() {
+    let (paused, pause_began) = vad_pause.poll();
+    let voiced = if paused {
+        // Neither the pre-roll nor a hangover may carry across the pause.
+        if pause_began && let Some(gate) = vad.as_mut() {
+            gate.reset();
+        }
+        false
+    } else if vad_policy == VadPolicy::Disabled || !vad_controls.is_enabled() {
         emit(samples);
         true
     } else if let Some(gate) = vad.as_mut() {
@@ -2357,6 +2436,14 @@ fn route_frame(
     {
         cb(activity);
     }
+
+    let kept = kept_samples > 0;
+    meter.record_frame(
+        samples,
+        kept_samples,
+        score.unwrap_or(0.0),
+        !paused && speech_clock.snapshot().speaking,
+    );
 
     if let Some(cb) = vad_frame_cb {
         let level = samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
@@ -2791,6 +2878,34 @@ mod tests {
             processor.finish_recording().stt_samples.len(),
             frames * VAD_FRAME_SAMPLES
         );
+    }
+
+    #[test]
+    fn an_external_pause_keeps_the_apps_own_voice_out_of_the_recording() {
+        let speaking = Arc::new(AtomicBool::new(false));
+        let mut processor = test_processor(None, true);
+        let flag = Arc::clone(&speaking);
+        processor.vad_pause.check = Some(Arc::new(move || flag.load(Ordering::Relaxed)));
+
+        // Idle pre-roll captured while the app speaks is thrown away.
+        processor.process_raw_chunk(&[0.1_f32; 512], ChunkDisposition::Discard);
+        speaking.store(true, Ordering::Relaxed);
+        processor.process_raw_chunk(&[0.1_f32; 512], ChunkDisposition::Discard);
+        speaking.store(false, Ordering::Relaxed);
+
+        let (ready_tx, _ready_rx) = mpsc::channel();
+        processor.begin_recording(VadPolicy::Disabled, 500, false, false, ready_tx);
+        processor.process_raw_chunk(&[0.5_f32; 256], ChunkDisposition::Capture);
+        speaking.store(true, Ordering::Relaxed);
+        processor.process_raw_chunk(&[0.5_f32; 512], ChunkDisposition::Capture);
+        let paused = processor.meter.snapshot();
+        assert_eq!((paused.kept_ms, paused.dropped_ms), (16, 32));
+        assert_eq!((paused.peak, paused.is_speaking), (0.5, false));
+
+        speaking.store(false, Ordering::Relaxed);
+        processor.process_raw_chunk(&[0.5_f32; 256], ChunkDisposition::Capture);
+        assert_eq!(processor.finish_recording().stt_samples.len(), 512);
+        assert_eq!(processor.meter.snapshot().peak, 0.0);
     }
 
     #[test]

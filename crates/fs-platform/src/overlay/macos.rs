@@ -125,6 +125,14 @@ impl PlatformHandle {
     }
 
     pub(super) fn cleanup(&self) {}
+
+    pub(super) fn begin_drag(&self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    pub(super) fn current_origin(&self) -> Option<(i32, i32)> {
+        None
+    }
 }
 
 pub(super) fn extract(window: &impl HasWindowHandle) -> anyhow::Result<PlatformHandle> {

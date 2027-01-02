@@ -16,6 +16,8 @@ pub const ALL_SETTING_KEYS: &[&str] = &[
     "input.cancel_hotkey",
     "input.post_process_hotkey",
     "input.multi_stt_hotkey",
+    "input.live_mode_hotkey",
+    "input.fix_last_take_hotkey",
     "input.microphone",
     "input.vad_enabled",
     "input.denoise",
@@ -23,6 +25,8 @@ pub const ALL_SETTING_KEYS: &[&str] = &[
     "input.denoise_vad_threshold",
     "input.denoise_vad_grace_ms",
     "input.vad_threshold",
+    "input.vad_prefill_ms",
+    "input.vad_hang_ms",
     "input.mic_idle_timeout_secs",
     "input.pre_roll_enabled",
     // [recognition]
@@ -40,6 +44,7 @@ pub const ALL_SETTING_KEYS: &[&str] = &[
     "recognition.chinese_script",
     "recognition.custom_words",
     "recognition.per_model_latency_presets",
+    "recognition.per_model_backends",
     // [text]
     "text.remove_fillers",
     "text.insert_method",
@@ -63,6 +68,8 @@ pub const ALL_SETTING_KEYS: &[&str] = &[
     "app.overlay_anchor",
     "app.overlay_click_through",
     "app.audio_feedback",
+    "app.sound_theme",
+    "app.audio_feedback_volume",
     "app.mute_while_recording",
     "app.output_device",
     "app.start_at_login",
@@ -221,6 +228,36 @@ pub const ALL_SETTING_KEYS: &[&str] = &[
     "typography.overlay",
     "typography.transcript",
     "typography.mono",
+    // [litert]
+    "litert.binary_path",
+    "litert.model_path",
+    "litert.model_repo",
+    "litert.model_file",
+    "litert.backend",
+    "litert.speculative_decoding",
+    "litert.port",
+    "litert.start_on_demand",
+    "litert.stop_on_exit",
+    "litert.idle_timeout_secs",
+    "litert.max_tokens",
+    // [cli_agent]
+    "cli_agent.agy_binary",
+    "cli_agent.agy_model",
+    "cli_agent.agy_effort",
+    "cli_agent.agy_timeout_secs",
+    "cli_agent.claude_binary",
+    "cli_agent.claude_model",
+    "cli_agent.claude_effort",
+    "cli_agent.claude_timeout_secs",
+    // [tts]
+    "tts.enabled",
+    "tts.model_path",
+    "tts.family",
+    "tts.voice_id",
+    "tts.speed",
+    "tts.backend",
+    "tts.half_duplex",
+    "tts.read_aloud_after_merge",
 ];
 
 /// Proof that a setting key is actually acted on by production code.
@@ -321,12 +358,17 @@ pub fn populated_setting_keys() -> BTreeSet<String> {
     let mut s = Settings::default();
     s.input.post_process_hotkey = Some("ctrl+shift+space".into());
     s.input.multi_stt_hotkey = Some("ctrl+alt+space".into());
+    s.input.live_mode_hotkey = Some("ctrl+shift+l".into());
+    s.input.fix_last_take_hotkey = Some("ctrl+shift+f".into());
     s.input.microphone = Some("Mic".into());
     s.recognition.verifier_model = Some("verifier".into());
     s.recognition.gpu_device = Some("gpu0".into());
     s.recognition
         .per_model_latency_presets
         .insert("model-a".into(), crate::rich::StreamingLatencyPreset::Fast);
+    s.recognition
+        .per_model_backends
+        .insert("model-a".into(), crate::schema::Accelerator::Cpu);
     s.text.cleanup_local_gguf = Some("model.gguf".into());
     s.text.append_markdown_path = Some("notes.md".into());
     s.text.post_process_provider_id = Some("openai".into());
@@ -354,6 +396,12 @@ pub fn populated_setting_keys() -> BTreeSet<String> {
     s.llama.draft_model_path = Some("draft.gguf".into());
     s.llama.mmproj_path = Some("mmproj.gguf".into());
     s.llama.custom_args = Some("--ctx-size 4096".into());
+    s.litert.binary_path = Some("litert-lm".into());
+    s.litert.model_path = Some("model.litertlm".into());
+    s.cli_agent.agy_binary = Some("agy".into());
+    s.cli_agent.claude_binary = Some("claude".into());
+    s.tts.model_path = Some("voice.gguf".into());
+    s.tts.family = Some("kokoro".into());
 
     let table: Table = s
         .to_toml()

@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use fs_settings::{
     ALL_SETTING_KEYS, Accelerator, ActivationMode, AfterInsert, AppOverride, ChineseScript,
-    CornerStyle, DenoiseMode, FftPreset, FftScale, HistoryRetention, InsertMethod,
-    LanguageDetectionMode, LatencyPreset, McpGrants, OverlayAnchor, OverlayMode, OverlayScopeStyle,
-    SettingUsageRegistry, Settings, StreamingLatencyPreset, Theme, UpdateChannel, audit,
+    CliAgentSettings, CornerStyle, DenoiseMode, FftPreset, FftScale, HistoryRetention,
+    InsertMethod, LanguageDetectionMode, LatencyPreset, LiteRtBackend, LiteRtSettings, McpGrants,
+    OverlayAnchor, OverlayMode, OverlayScopeStyle, SettingUsageRegistry, Settings, SoundTheme,
+    StreamingLatencyPreset, Theme, TtsSettings, UpdateChannel, audit,
     default_multi_stt_merge_prompt, import_v11_json, load, migrate_legacy_file, parse_toml, save,
 };
 
@@ -434,8 +435,14 @@ fn golden_v11_migration_wrapped_and_preserves_backup() {
     assert!(!s.text.remove_fillers);
     assert_eq!(s.text.insert_method, InsertMethod::PasteKeep);
     assert_eq!(s.text.after_insert, AfterInsert::Space);
-    assert!(s.text.cleanup_enabled);
+    // Legacy post_process_enabled = true never turns on cleanup of plain dictation.
+    assert!(!s.text.cleanup_enabled);
     assert_eq!(s.text.cleanup_endpoint, "http://127.0.0.1:18080/v1");
+    assert_eq!(s.text.post_process_prompts.len(), 1);
+    assert_eq!(
+        s.recognition.per_model_backends[&s.recognition.model],
+        Accelerator::Cuda
+    );
     assert_eq!(s.text.cleanup_model, "gemma-4-e2b");
     assert_eq!(s.text.cleanup_prompt, "Clean transcript.");
     assert_eq!(
@@ -697,6 +704,179 @@ fn flat_root_v11_json_and_legacy_language_script_migrate() {
     assert_eq!(s.app.overlay_mode, OverlayMode::Live);
     assert_eq!(s.app.overlay_anchor, OverlayAnchor::Top);
     assert_eq!(s.input.activation, ActivationMode::Toggle);
+}
+
+#[test]
+fn default_providers_and_prompts_are_offered_but_not_selected() {
+    let s = Settings::default();
+    let ids: Vec<&str> = s
+        .text
+        .post_process_providers
+        .iter()
+        .map(|p| p.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "openai",
+            "anthropic",
+            "openrouter",
+            "ollama",
+            "local_llama",
+            "local_litert",
+            "cli_agy",
+            "cli_claude",
+        ]
+    );
+    let names: Vec<&str> = s
+        .text
+        .post_process_prompts
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(names, ["Clean & Punctuate", "Concise Email"]);
+    assert_eq!(s.text.post_process_provider_id, None);
+    assert_eq!(s.text.post_process_selected_prompt_id, None);
+
+    // A [text] table without the lists gets the defaults; emptied lists stay empty.
+    let partial = parse_toml("[text]\nremove_fillers = false\n").settings;
+    assert_eq!(partial.text.post_process_providers.len(), 8);
+    assert_eq!(partial.text.post_process_prompts.len(), 2);
+
+    let mut cleared = Settings::default();
+    cleared.text.post_process_providers.clear();
+    cleared.text.post_process_prompts.clear();
+    let reparsed = parse_toml(&cleared.to_toml());
+    assert!(reparsed.warnings.is_empty(), "{:?}", reparsed.warnings);
+    assert!(reparsed.settings.text.post_process_providers.is_empty());
+    assert!(reparsed.settings.text.post_process_prompts.is_empty());
+}
+
+#[test]
+fn migration_gates_post_process_hotkey_and_merges_providers_by_id() {
+    let legacy = |enabled: bool| {
+        format!(
+            r#"{{
+                "post_process_enabled": {enabled},
+                "bindings": {{
+                    "transcribe_with_post_process": {{ "current_binding": "ctrl+shift+space" }}
+                }},
+                "post_process_providers": [
+                    {{ "id": "openai", "base_url": "https://proxy.example/v1" }},
+                    {{ "id": "groq", "base_url": "https://api.groq.com/openai/v1" }}
+                ],
+                "update_channel": "weekly",
+                "sound_theme": "pop",
+                "audio_feedback_volume": 0.8
+            }}"#
+        )
+    };
+
+    let (off, _) = import_v11_json(&legacy(false)).unwrap();
+    assert_eq!(off.input.post_process_hotkey, None);
+    assert!(!off.text.cleanup_enabled);
+
+    let (on, _) = import_v11_json(&legacy(true)).unwrap();
+    assert_eq!(
+        on.input.post_process_hotkey.as_deref(),
+        Some("ctrl+shift+space")
+    );
+    assert!(!on.text.cleanup_enabled);
+
+    let openai: Vec<_> = on
+        .text
+        .post_process_providers
+        .iter()
+        .filter(|p| p.id == "openai")
+        .collect();
+    assert_eq!(openai.len(), 1);
+    assert_eq!(openai[0].base_url, "https://proxy.example/v1");
+    assert_eq!(on.text.post_process_providers.len(), 9);
+    assert_eq!(on.app.update_channel, UpdateChannel::Weekly);
+    assert_eq!(on.app.sound_theme, SoundTheme::Pop);
+    assert!((on.app.audio_feedback_volume - 0.8).abs() < 1e-5);
+}
+
+#[test]
+fn new_edition_settings_default_round_trip_and_normalize() {
+    let d = Settings::default();
+    assert_eq!(d.litert.port, 18081);
+    assert_eq!(d.litert.backend, LiteRtBackend::Auto);
+    assert!(d.litert.speculative_decoding);
+    assert_eq!(d.litert.idle_timeout_secs, 600);
+    assert_eq!(d.cli_agent.agy_model, "gemini-4-neon-medium");
+    assert_eq!(d.cli_agent.claude_model, "claude-sonnet-5-6");
+    assert!(d.tts.half_duplex);
+    assert!(!d.tts.enabled);
+    assert_eq!(d.app.sound_theme, SoundTheme::Marimba);
+    assert!((d.app.audio_feedback_volume - 0.6).abs() < f32::EPSILON);
+    assert_eq!(d.input.vad_prefill_ms, 450);
+    assert_eq!(d.input.vad_hang_ms, 1650);
+
+    let mut s = Settings::default();
+    s.input.live_mode_hotkey = Some("ctrl+shift+l".into());
+    s.input.fix_last_take_hotkey = Some("ctrl+shift+f".into());
+    s.input.vad_prefill_ms = 300;
+    s.input.vad_hang_ms = 900;
+    s.recognition
+        .per_model_backends
+        .insert("org/model.gguf".into(), Accelerator::Vulkan);
+    s.app.update_channel = UpdateChannel::Weekly;
+    s.app.sound_theme = SoundTheme::Custom;
+    s.app.audio_feedback_volume = 0.25;
+    s.litert = LiteRtSettings {
+        binary_path: Some("C:/litert/lit.exe".into()),
+        backend: LiteRtBackend::TensorRtRtx,
+        ..LiteRtSettings::default()
+    };
+    s.cli_agent = CliAgentSettings {
+        claude_binary: Some("claude".into()),
+        agy_timeout_secs: 90,
+        ..CliAgentSettings::default()
+    };
+    s.tts = TtsSettings {
+        enabled: true,
+        family: Some("kokoro".into()),
+        speed: 1.5,
+        backend: Accelerator::Cuda,
+        ..TtsSettings::default()
+    };
+    let saved = s.to_toml();
+    assert!(saved.contains("update_channel = \"weekly\""), "{saved}");
+    assert!(saved.contains("backend = \"tensorrt_rtx\""), "{saved}");
+    let reparsed = parse_toml(&saved);
+    assert!(reparsed.warnings.is_empty(), "{:?}", reparsed.warnings);
+    assert_eq!(reparsed.settings, s);
+
+    // Clearing an optional path removes it; unknown keys and backends survive.
+    let raw = r#"
+[recognition.per_model_backends]
+"known-model" = "cpu"
+"future-model" = "quantum"
+
+[litert]
+binary_path = "old.exe"
+port = 5
+future_knob = 1
+
+[tts]
+speed = 9.0
+
+[app]
+audio_feedback_volume = 4.0
+"#;
+    let mut loaded = parse_toml(raw).settings;
+    assert_eq!(loaded.litert.port, 18081);
+    assert!((loaded.tts.speed - 2.0).abs() < f32::EPSILON);
+    assert!((loaded.app.audio_feedback_volume - 1.0).abs() < f32::EPSILON);
+    assert_eq!(loaded.recognition.per_model_backends.len(), 1);
+    loaded.litert.binary_path = None;
+    loaded.recognition.per_model_backends.clear();
+    let saved = loaded.to_toml();
+    assert!(!saved.contains("old.exe"), "{saved}");
+    assert!(saved.contains("future_knob = 1"), "{saved}");
+    assert!(saved.contains("quantum"), "{saved}");
+    assert!(!saved.contains("known-model"), "{saved}");
 }
 
 #[test]

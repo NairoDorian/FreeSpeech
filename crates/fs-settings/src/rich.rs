@@ -1,10 +1,15 @@
-//! Rich Ultimate Edition settings sections preserved verbatim from schema v11.
+//! Rich Ultimate Edition settings sections.
 //!
-//! Includes [`OverlayScopeSettings`], [`LiveFftSettings`], [`MultiSttSettings`],
-//! [`LiveModeSettings`], [`FileTranscriptionSettings`], [`RecallSettings`],
-//! [`LlamaSettings`], and [`TypographySettings`].
+//! Preserved verbatim from schema v11: [`OverlayScopeSettings`], [`LiveFftSettings`],
+//! [`MultiSttSettings`], [`LiveModeSettings`], [`FileTranscriptionSettings`],
+//! [`RecallSettings`], [`LlamaSettings`], and [`TypographySettings`].
+//!
+//! Added by the new edition: [`LiteRtSettings`], [`CliAgentSettings`], [`TtsSettings`],
+//! and the built-in post-processing providers and prompts.
 
 use serde::{Deserialize, Serialize};
+
+use crate::schema::{Accelerator, PostProcessProviderConfig};
 
 /* ───────────────────────── Shared types ───────────────────────── */
 
@@ -379,6 +384,288 @@ impl LlamaSettings {
         }
         self
     }
+}
+
+/* ───────────────────────── LiteRT-LM ───────────────────────── */
+
+pub const DEFAULT_LITERT_PORT: u16 = 18081;
+pub const DEFAULT_LITERT_MODEL_REPO: &str = "litert-community/gemma-4-E4B-it-litert-lm";
+pub const DEFAULT_LITERT_MODEL_FILE: &str = "gemma-4-E4B-it.litertlm";
+
+/// Compute backend requested from LiteRT-LM.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiteRtBackend {
+    #[default]
+    Auto,
+    Gpu,
+    #[serde(rename = "tensorrt_rtx")]
+    TensorRtRtx,
+    Vulkan,
+    #[serde(rename = "directx12")]
+    DirectX12,
+    #[serde(rename = "openvino_npu")]
+    OpenVinoNpu,
+    #[serde(rename = "coreml")]
+    CoreMl,
+    Cpu,
+}
+
+/// The local LiteRT-LM server (`[litert]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiteRtSettings {
+    pub binary_path: Option<String>,
+    pub model_path: Option<String>,
+    pub model_repo: String,
+    pub model_file: String,
+    pub backend: LiteRtBackend,
+    pub speculative_decoding: bool,
+    pub port: u16,
+    pub start_on_demand: bool,
+    pub stop_on_exit: bool,
+    /// Seconds without a request before the server is stopped; `0` keeps it running.
+    pub idle_timeout_secs: u64,
+    pub max_tokens: u32,
+}
+
+impl Default for LiteRtSettings {
+    fn default() -> Self {
+        Self {
+            binary_path: None,
+            model_path: None,
+            model_repo: DEFAULT_LITERT_MODEL_REPO.to_owned(),
+            model_file: DEFAULT_LITERT_MODEL_FILE.to_owned(),
+            backend: LiteRtBackend::Auto,
+            speculative_decoding: true,
+            port: DEFAULT_LITERT_PORT,
+            start_on_demand: true,
+            stop_on_exit: true,
+            idle_timeout_secs: 600,
+            max_tokens: 2048,
+        }
+    }
+}
+
+impl LiteRtSettings {
+    pub fn normalized(mut self) -> Self {
+        self.binary_path = clean_opt_string(self.binary_path);
+        self.model_path = clean_opt_string(self.model_path);
+        self.model_repo = non_empty_or(&self.model_repo, DEFAULT_LITERT_MODEL_REPO);
+        self.model_file = non_empty_or(&self.model_file, DEFAULT_LITERT_MODEL_FILE);
+        if self.port < 1024 {
+            self.port = DEFAULT_LITERT_PORT;
+        }
+        self.idle_timeout_secs = self.idle_timeout_secs.min(86_400);
+        self.max_tokens = self.max_tokens.clamp(64, 32_768);
+        self
+    }
+}
+
+/* ───────────────────────── Subscription CLI agents ───────────────────────── */
+
+pub const DEFAULT_AGY_MODEL: &str = "gemini-4-neon-medium";
+pub const DEFAULT_CLAUDE_MODEL: &str = "claude-sonnet-5-6";
+pub const DEFAULT_AGENT_EFFORT: &str = "medium";
+
+/// The `agy` and `claude` command-line agents used as post-processing backends
+/// on a monthly subscription (`[cli_agent]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CliAgentSettings {
+    pub agy_binary: Option<String>,
+    pub agy_model: String,
+    pub agy_effort: String,
+    pub agy_timeout_secs: u64,
+    pub claude_binary: Option<String>,
+    pub claude_model: String,
+    pub claude_effort: String,
+    pub claude_timeout_secs: u64,
+}
+
+impl Default for CliAgentSettings {
+    fn default() -> Self {
+        Self {
+            agy_binary: None,
+            agy_model: DEFAULT_AGY_MODEL.to_owned(),
+            agy_effort: DEFAULT_AGENT_EFFORT.to_owned(),
+            agy_timeout_secs: 60,
+            claude_binary: None,
+            claude_model: DEFAULT_CLAUDE_MODEL.to_owned(),
+            claude_effort: DEFAULT_AGENT_EFFORT.to_owned(),
+            claude_timeout_secs: 60,
+        }
+    }
+}
+
+impl CliAgentSettings {
+    pub fn normalized(mut self) -> Self {
+        self.agy_binary = clean_opt_string(self.agy_binary);
+        self.agy_model = non_empty_or(&self.agy_model, DEFAULT_AGY_MODEL);
+        self.agy_effort = non_empty_or(&self.agy_effort, DEFAULT_AGENT_EFFORT);
+        self.agy_timeout_secs = self.agy_timeout_secs.clamp(5, 600);
+        self.claude_binary = clean_opt_string(self.claude_binary);
+        self.claude_model = non_empty_or(&self.claude_model, DEFAULT_CLAUDE_MODEL);
+        self.claude_effort = non_empty_or(&self.claude_effort, DEFAULT_AGENT_EFFORT);
+        self.claude_timeout_secs = self.claude_timeout_secs.clamp(5, 600);
+        self
+    }
+}
+
+/* ───────────────────────── Text-to-speech (audiocpp) ───────────────────────── */
+
+pub const MIN_TTS_SPEED: f32 = 0.5;
+pub const MAX_TTS_SPEED: f32 = 2.0;
+
+/// Read-aloud voice settings (`[tts]`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TtsSettings {
+    pub enabled: bool,
+    pub model_path: Option<String>,
+    pub family: Option<String>,
+    /// Empty selects the model's own default voice.
+    pub voice_id: String,
+    pub speed: f32,
+    pub backend: Accelerator,
+    /// Pause capture while speech is playing, so the voice is not transcribed.
+    pub half_duplex: bool,
+    pub read_aloud_after_merge: bool,
+}
+
+impl Default for TtsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            model_path: None,
+            family: None,
+            voice_id: String::new(),
+            speed: 1.0,
+            backend: Accelerator::Auto,
+            half_duplex: true,
+            read_aloud_after_merge: false,
+        }
+    }
+}
+
+impl TtsSettings {
+    pub fn normalized(mut self) -> Self {
+        self.model_path = clean_opt_string(self.model_path);
+        self.family = clean_opt_string(self.family);
+        self.voice_id = self.voice_id.trim().to_owned();
+        self.speed = finite_clamp(self.speed, 1.0, MIN_TTS_SPEED, MAX_TTS_SPEED);
+        self
+    }
+}
+
+/* ───────────────────────── Post-processing defaults ───────────────────────── */
+
+fn provider(id: &str, label: &str, base_url: &str, api_format: &str) -> PostProcessProviderConfig {
+    PostProcessProviderConfig {
+        id: id.to_owned(),
+        label: label.to_owned(),
+        base_url: base_url.to_owned(),
+        allow_base_url_edit: false,
+        models_endpoint: Some("/models".to_owned()),
+        supports_structured_output: false,
+        api_format: api_format.to_owned(),
+    }
+}
+
+fn hosted_provider(id: &str, label: &str, base_url: &str) -> PostProcessProviderConfig {
+    PostProcessProviderConfig {
+        supports_structured_output: true,
+        ..provider(id, label, base_url, "openai")
+    }
+}
+
+fn local_provider(
+    id: &str,
+    label: &str,
+    base_url: &str,
+    api_format: &str,
+) -> PostProcessProviderConfig {
+    PostProcessProviderConfig {
+        allow_base_url_edit: true,
+        ..provider(id, label, base_url, api_format)
+    }
+}
+
+/// A command-line agent: its API format is its own id and it has no model list.
+fn cli_provider(id: &str, label: &str, base_url: &str) -> PostProcessProviderConfig {
+    PostProcessProviderConfig {
+        models_endpoint: None,
+        ..provider(id, label, base_url, id)
+    }
+}
+
+/// The providers a fresh install offers. None is selected until the user picks one.
+pub fn default_post_process_providers() -> Vec<PostProcessProviderConfig> {
+    vec![
+        hosted_provider("openai", "OpenAI", "https://api.openai.com/v1"),
+        provider(
+            "anthropic",
+            "Anthropic",
+            "https://api.anthropic.com/v1",
+            "anthropic",
+        ),
+        hosted_provider("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
+        local_provider(
+            "ollama",
+            "Ollama (Local)",
+            "http://127.0.0.1:11434/v1",
+            "openai",
+        ),
+        local_provider(
+            "local_llama",
+            "Local llama-server",
+            &format!("http://127.0.0.1:{DEFAULT_LLAMA_PORT}/v1"),
+            "openai",
+        ),
+        local_provider(
+            "local_litert",
+            "LiteRT-LM (Gemma 4)",
+            &format!("http://127.0.0.1:{DEFAULT_LITERT_PORT}/v1"),
+            "litert",
+        ),
+        cli_provider("cli_agy", "Antigravity CLI (Monthly Sub)", "cli://agy"),
+        cli_provider(
+            "cli_claude",
+            "Claude Code CLI (Monthly Sub)",
+            "cli://claude",
+        ),
+    ]
+}
+
+/// The post-processing prompts a fresh install offers.
+pub fn default_post_process_prompts() -> Vec<LlmPrompt> {
+    vec![
+        LlmPrompt {
+            id: "default_clean_punctuate".to_owned(),
+            name: "Clean & Punctuate".to_owned(),
+            prompt: concat!(
+                "Clean up the dictated transcript below. Fix punctuation, capitalization and ",
+                "obvious recognition errors, remove filler words and stutters, and resolve ",
+                "self-corrections to what the speaker finally meant. Keep the original ",
+                "language(s) and wording; never translate, summarize or answer it.\n\n",
+                "Output only the cleaned transcript.\n\n",
+                "Transcript:\n\"\"\"\n${output}\n\"\"\"\n",
+            )
+            .to_owned(),
+        },
+        LlmPrompt {
+            id: "default_concise_email".to_owned(),
+            name: "Concise Email".to_owned(),
+            prompt: concat!(
+                "Rewrite the dictated transcript below as a short, polite email in the ",
+                "speaker's own language. Keep every fact, name, number and request; add ",
+                "nothing that was not said, and do not invent a recipient or signature.\n\n",
+                "Output only the email body.\n\n",
+                "Transcript:\n\"\"\"\n${output}\n\"\"\"\n",
+            )
+            .to_owned(),
+        },
+    ]
 }
 
 /* ───────────────────────── Overlay Scope ───────────────────────── */
@@ -928,6 +1215,15 @@ impl TypographySettings {
 
 fn clean_opt_string(value: Option<String>) -> Option<String> {
     value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
+}
+
+fn non_empty_or(value: &str, fallback: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        fallback.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 fn finite_clamp(value: f32, fallback: f32, min: f32, max: f32) -> f32 {

@@ -15,13 +15,14 @@ use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, HWND_TOPMOST,
-    IsWindow, MA_NOACTIVATE, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongW, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE,
-    WM_NCDESTROY, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT,
+    GWL_EXSTYLE, GetClientRect, GetCursorPos, GetWindowLongW, GetWindowRect, HTCAPTION,
+    HWND_TOPMOST, IsWindow, MA_NOACTIVATE, SW_HIDE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetWindowLongW, SetWindowPos,
+    ShowWindow, WM_MOUSEACTIVATE, WM_MOVING, WM_NCDESTROY, WM_NCLBUTTONDOWN, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 
 use super::{
@@ -173,6 +174,42 @@ impl PlatformHandle {
         // SAFETY: `hwnd` is our overlay handle; `GetWindowLongW` only inspects extended styles.
         let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
         (ex_style & WS_EX_NOREDIRECTIONBITMAP.0) != 0
+    }
+
+    pub(super) fn begin_drag(&self) -> anyhow::Result<()> {
+        let hwnd = self.hwnd();
+        // SAFETY: `IsWindow` accepts any handle value.
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            anyhow::bail!("the overlay window no longer exists");
+        }
+        // SAFETY: releases the calling (UI) thread's mouse capture, which GPUI took on mouse-down,
+        // so that the system's move loop can take it.
+        unsafe { ReleaseCapture() }.context("ReleaseCapture failed before dragging the overlay")?;
+        // SAFETY: `hwnd` is live and the caller is outside any GPUI update closure, which matters
+        // because the move loop dispatches messages to GPUI's WndProc until the button is released.
+        // The message carries no pointers.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_NCLBUTTONDOWN,
+                Some(WPARAM(HTCAPTION as usize)),
+                Some(LPARAM(0)),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn current_origin(&self) -> Option<(i32, i32)> {
+        let hwnd = self.hwnd();
+        let mut rect = RECT::default();
+        // SAFETY: `rect` is a valid stack output; a dead HWND makes the call fail.
+        unsafe { GetWindowRect(hwnd, &raw mut rect) }.ok()?;
+        // `place_and_show` positions the client area, so report the same corner.
+        let (offset_x, offset_y, _, _) = non_client_frame_delta(hwnd);
+        Some((
+            rect.left.saturating_add(offset_x),
+            rect.top.saturating_add(offset_y),
+        ))
     }
 
     pub(super) fn cleanup(&self) {
@@ -342,6 +379,32 @@ unsafe extern "system" fn overlay_subclass_proc(
 ) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        // The move loop does not reliably move a `WS_EX_NOACTIVATE` window while the button is
+        // held, so follow the proposed rectangle ourselves.
+        WM_MOVING => {
+            // SAFETY: for `WM_MOVING`, `lparam` points at the proposed window `RECT` for the
+            // duration of the message; it is copied out before anything else runs.
+            let proposed = unsafe { (lparam.0 as *const RECT).as_ref() }.copied();
+            if let Some(rect) = proposed {
+                // SAFETY: `hwnd` is the window receiving this message, on its own thread.
+                let moved = unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        None,
+                        rect.left,
+                        rect.top,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    )
+                };
+                if let Err(err) = moved {
+                    log::debug!("SetWindowPos failed while dragging the overlay: {err}");
+                }
+            }
+            // SAFETY: Forward unchanged to the underlying GPUI WndProc.
+            unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+        }
         WM_NCDESTROY => {
             // SAFETY: `hwnd` is being torn down on its owning thread; ComCtl32 requires subclasses
             // to remove themselves before `WM_NCDESTROY` finishes.

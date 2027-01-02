@@ -14,6 +14,15 @@ const ID_OPEN_SETTINGS: &str = "open-settings";
 const ID_TOGGLE_OVERLAY: &str = "toggle-overlay";
 const ID_TOGGLE_RECORDING: &str = "toggle-recording";
 const ID_QUIT: &str = "quit";
+const ID_COPY_LAST_TAKE: &str = "copy-last-take";
+const ID_CANCEL_DICTATION: &str = "cancel-dictation";
+const ID_UNLOAD_MODEL: &str = "unload-model";
+const ID_CHECK_UPDATES: &str = "check-updates";
+
+const ICON_IDLE: &[u8] = include_bytes!("../assets/tray/tray_color_idle.png");
+const ICON_RECORDING: &[u8] = include_bytes!("../assets/tray/tray_color_recording.png");
+const ICON_TRANSCRIBING: &[u8] = include_bytes!("../assets/tray/tray_color_transcribing.png");
+const ICON_NOTICE: &[u8] = include_bytes!("../assets/tray/tray_dark_idle_warning.png");
 
 /// Dimension (width and height in pixels) of the procedural RGBA fallback tray icon.
 pub const PROCEDURAL_ICON_SIZE: u32 = 32;
@@ -29,9 +38,17 @@ pub enum TrayAction {
     ToggleRecording,
     /// Quit the application cleanly.
     Quit,
+    /// Put the most recent transcription on the clipboard.
+    CopyLastTake,
+    /// Abandon the recording or transcription in progress.
+    CancelDictation,
+    /// Release the loaded speech model's memory.
+    UnloadModel,
+    /// Look for a newer release.
+    CheckUpdates,
 }
 
-/// Visual status reflected by the tray icon color and recording menu item label.
+/// Visual status reflected by the tray icon and recording menu item label.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TrayStatus {
     /// Ready and waiting for dictation (`#1fe0ff` cyan dot).
@@ -55,6 +72,7 @@ static CLICK_HANDLER_INSTALLED: OnceLock<()> = OnceLock::new();
 pub struct TrayBridge {
     icon: TrayIcon,
     toggle_recording_item: MenuItem,
+    cancel_dictation_item: MenuItem,
     tx: async_channel::Sender<TrayAction>,
     status: TrayStatus,
     tooltip: String,
@@ -70,24 +88,35 @@ impl TrayBridge {
     ) -> anyhow::Result<(Self, async_channel::Receiver<TrayAction>)> {
         let toggle_recording_item =
             MenuItem::with_id(ID_TOGGLE_RECORDING, "Start Recording", true, None);
+        // Enabled by `set_status` while there is something to cancel.
+        let cancel_dictation_item =
+            MenuItem::with_id(ID_CANCEL_DICTATION, "Cancel Dictation", false, None);
+        let copy_last_take_item =
+            MenuItem::with_id(ID_COPY_LAST_TAKE, "Copy Last Take", true, None);
         let toggle_overlay_item =
             MenuItem::with_id(ID_TOGGLE_OVERLAY, "Toggle Overlay", true, None);
+        let unload_model_item = MenuItem::with_id(ID_UNLOAD_MODEL, "Unload Model", true, None);
         let open_settings_item = MenuItem::with_id(ID_OPEN_SETTINGS, "Open Settings", true, None);
+        let check_updates_item =
+            MenuItem::with_id(ID_CHECK_UPDATES, "Check for Updates", true, None);
         let quit_item = MenuItem::with_id(ID_QUIT, "Quit", true, None);
 
         let menu = Menu::with_items(&[
             &toggle_recording_item,
+            &cancel_dictation_item,
+            &copy_last_take_item,
+            &PredefinedMenuItem::separator(),
             &toggle_overlay_item,
+            &unload_model_item,
             &PredefinedMenuItem::separator(),
             &open_settings_item,
+            &check_updates_item,
             &PredefinedMenuItem::separator(),
             &quit_item,
         ])
         .context("failed to construct tray context menu")?;
 
-        let rgba = procedural_icon_rgba(TrayStatus::Idle);
-        let icon = Icon::from_rgba(rgba, PROCEDURAL_ICON_SIZE, PROCEDURAL_ICON_SIZE)
-            .context("failed to create procedural tray icon")?;
+        let icon = status_icon(TrayStatus::Idle)?;
 
         let (tx, rx) = async_channel::unbounded::<TrayAction>();
 
@@ -118,14 +147,9 @@ impl TrayBridge {
 
         let menu_tx = tx.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            let action = match event.id.as_ref() {
-                ID_OPEN_SETTINGS => TrayAction::OpenSettings,
-                ID_TOGGLE_OVERLAY => TrayAction::ToggleOverlay,
-                ID_TOGGLE_RECORDING => TrayAction::ToggleRecording,
-                ID_QUIT => TrayAction::Quit,
-                _ => return,
-            };
-            let _ = menu_tx.try_send(action);
+            if let Some(action) = menu_action(event.id.as_ref()) {
+                let _ = menu_tx.try_send(action);
+            }
         })));
 
         let tray_icon = match TrayIconBuilder::new()
@@ -149,6 +173,7 @@ impl TrayBridge {
             Self {
                 icon: tray_icon,
                 toggle_recording_item,
+                cancel_dictation_item,
                 tx,
                 status: TrayStatus::Idle,
                 tooltip: status_tooltip.to_owned(),
@@ -166,21 +191,19 @@ impl TrayBridge {
     /// Updates the tray icon status and tooltip, touching native APIs only when values change.
     pub fn set_status(&mut self, status: TrayStatus, tooltip: &str) {
         if self.status != status {
-            let rgba = procedural_icon_rgba(status);
-            let icon_updated =
-                match Icon::from_rgba(rgba, PROCEDURAL_ICON_SIZE, PROCEDURAL_ICON_SIZE) {
-                    Ok(icon) => match self.icon.set_icon(Some(icon)) {
-                        Ok(()) => true,
-                        Err(err) => {
-                            log::warn!("failed to update tray icon: {err}");
-                            false
-                        }
-                    },
+            let icon_updated = match status_icon(status) {
+                Ok(icon) => match self.icon.set_icon(Some(icon)) {
+                    Ok(()) => true,
                     Err(err) => {
-                        log::warn!("failed to build procedural tray icon: {err}");
+                        log::warn!("failed to update tray icon: {err}");
                         false
                     }
-                };
+                },
+                Err(err) => {
+                    log::warn!("{err:#}");
+                    false
+                }
+            };
 
             if icon_updated {
                 let label = match status {
@@ -190,6 +213,10 @@ impl TrayBridge {
                     }
                 };
                 self.toggle_recording_item.set_text(label);
+                self.cancel_dictation_item.set_enabled(matches!(
+                    status,
+                    TrayStatus::Recording | TrayStatus::Transcribing
+                ));
                 self.status = status;
             }
         }
@@ -243,6 +270,52 @@ fn clear_handlers_if_active(owner: &async_channel::Sender<TrayAction>) {
         *guard = None;
         MenuEvent::set_event_handler(None);
     }
+}
+
+fn menu_action(id: &str) -> Option<TrayAction> {
+    Some(match id {
+        ID_OPEN_SETTINGS => TrayAction::OpenSettings,
+        ID_TOGGLE_OVERLAY => TrayAction::ToggleOverlay,
+        ID_TOGGLE_RECORDING => TrayAction::ToggleRecording,
+        ID_QUIT => TrayAction::Quit,
+        ID_COPY_LAST_TAKE => TrayAction::CopyLastTake,
+        ID_CANCEL_DICTATION => TrayAction::CancelDictation,
+        ID_UNLOAD_MODEL => TrayAction::UnloadModel,
+        ID_CHECK_UPDATES => TrayAction::CheckUpdates,
+        _ => return None,
+    })
+}
+
+/// Decodes a PNG into `(rgba, width, height)`.
+fn decode_png(bytes: &[u8]) -> image::ImageResult<(Vec<u8>, u32, u32)> {
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)?.into_rgba8();
+    let (width, height) = image.dimensions();
+    Ok((image.into_raw(), width, height))
+}
+
+/// The branded icon for `status` as `(rgba, width, height)`, or the procedural dot if the embedded
+/// image cannot be decoded.
+#[must_use]
+pub fn tray_icon_rgba(status: TrayStatus) -> (Vec<u8>, u32, u32) {
+    let png = match status {
+        TrayStatus::Idle => ICON_IDLE,
+        TrayStatus::Recording => ICON_RECORDING,
+        TrayStatus::Transcribing => ICON_TRANSCRIBING,
+        TrayStatus::Notice => ICON_NOTICE,
+    };
+    decode_png(png).unwrap_or_else(|err| {
+        log::warn!("failed to decode the {status:?} tray icon: {err}");
+        (
+            procedural_icon_rgba(status),
+            PROCEDURAL_ICON_SIZE,
+            PROCEDURAL_ICON_SIZE,
+        )
+    })
+}
+
+fn status_icon(status: TrayStatus) -> anyhow::Result<Icon> {
+    let (rgba, width, height) = tray_icon_rgba(status);
+    Icon::from_rgba(rgba, width, height).context("failed to create the tray icon")
 }
 
 /// Generates a crisp anti-aliased 32x32 RGBA fallback tray icon for `status` (cyan dot for
@@ -341,6 +414,43 @@ fn allow_dark_menu(hwnd: isize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_icons_decode_and_differ() {
+        let statuses = [
+            TrayStatus::Idle,
+            TrayStatus::Recording,
+            TrayStatus::Transcribing,
+            TrayStatus::Notice,
+        ];
+        let embedded = [ICON_IDLE, ICON_RECORDING, ICON_TRANSCRIBING, ICON_NOTICE];
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        for (status, png) in statuses.into_iter().zip(embedded) {
+            // Decoded directly, so that the fallback cannot hide a broken asset.
+            let (rgba, width, height) = decode_png(png).expect("valid PNG");
+            assert_eq!(rgba.len(), (width * height * 4) as usize, "{status:?}");
+            assert!(Icon::from_rgba(rgba.clone(), width, height).is_ok());
+            assert!(!seen.contains(&rgba), "{status:?} repeats another icon");
+            seen.push(rgba);
+        }
+    }
+
+    #[test]
+    fn every_menu_id_maps_to_its_action() {
+        for (id, action) in [
+            (ID_OPEN_SETTINGS, TrayAction::OpenSettings),
+            (ID_TOGGLE_RECORDING, TrayAction::ToggleRecording),
+            (ID_TOGGLE_OVERLAY, TrayAction::ToggleOverlay),
+            (ID_COPY_LAST_TAKE, TrayAction::CopyLastTake),
+            (ID_CANCEL_DICTATION, TrayAction::CancelDictation),
+            (ID_UNLOAD_MODEL, TrayAction::UnloadModel),
+            (ID_CHECK_UPDATES, TrayAction::CheckUpdates),
+            (ID_QUIT, TrayAction::Quit),
+        ] {
+            assert_eq!(menu_action(id), Some(action), "{id}");
+        }
+        assert_eq!(menu_action("unknown"), None);
+    }
 
     #[test]
     fn procedural_icon_has_expected_dimensions_and_colors() {

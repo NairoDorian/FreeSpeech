@@ -341,6 +341,7 @@ fn launch_spike(
                 SpikeEvent::Tray(TrayAction::Quit) => {
                     break;
                 }
+                SpikeEvent::Tray(_) => {}
             }
         }
 

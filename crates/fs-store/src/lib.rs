@@ -30,8 +30,8 @@ pub use gguf::{
     GgufValue, KNOWN_ARCHES, parse_header,
 };
 pub use history::{
-    DEFAULT_RETENTION_DAYS, DEFAULT_WRITER_QUEUE_CAPACITY, DurationMetricSummary, HistoryEntry,
-    HistorySearchHit, HistoryStore, HistoryWriter, LanguageSource, ModelBackendStats,
+    DEFAULT_RETENTION_DAYS, DEFAULT_WRITER_QUEUE_CAPACITY, DailyStatsRow, DurationMetricSummary,
+    HistoryEntry, HistorySearchHit, HistoryStore, HistoryWriter, LanguageSource, ModelBackendStats,
     MultiSttCandidate, NewHistoryEntry, NewStatisticsRun, PaginatedHistory,
     RecordingRetentionPeriod, StatisticsRange, StatisticsRunOrigin, StatisticsRunStatus,
     StatisticsSummary, StoredStatisticsRun, apply_migrations, build_fts_query, counted_word_count,

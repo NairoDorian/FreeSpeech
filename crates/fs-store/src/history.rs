@@ -14,7 +14,9 @@
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use fs_core::{FsError, LatencyReceipt};
 use log::{error, info, warn};
-use rusqlite::{Connection, OptionalExtension, Row, params, types::Type as SqlType};
+use rusqlite::{
+    Connection, OptionalExtension, Row, TransactionBehavior, params, types::Type as SqlType,
+};
 use rusqlite_migration::{M, Migrations};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -628,7 +630,19 @@ pub struct DurationMetricSummary {
     pub average_ms: Option<f64>,
     pub p50_ms: Option<f64>,
     pub p95_ms: Option<f64>,
+    pub p99_ms: Option<f64>,
     pub maximum_ms: Option<f64>,
+}
+
+/// Successful dictations of one UTC day.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DailyStatsRow {
+    /// `YYYY-MM-DD`, the UTC date the recordings started.
+    pub date: String,
+    pub dictations: u32,
+    pub words: u64,
+    /// Words per minute of speech (of audio when no history row has the speech time).
+    pub avg_wpm: f32,
 }
 
 /// Stop-relative latency and RTF breakdown grouped by `(model_id, backend)`.
@@ -680,6 +694,7 @@ fn summarize_durations(samples: &mut [f64]) -> DurationMetricSummary {
         average_ms: Some(sum / samples.len() as f64),
         p50_ms: percentile_sorted(samples, 0.50),
         p95_ms: percentile_sorted(samples, 0.95),
+        p99_ms: percentile_sorted(samples, 0.99),
         maximum_ms: samples.last().copied(),
     }
 }
@@ -989,6 +1004,46 @@ impl HistoryStore {
         Ok(())
     }
 
+    /// Replace the text of one entry. `post_processed_text` is stored as given, so `None`
+    /// drops a post-processed version of the old text. The word count follows the new
+    /// text and the FTS5 index is kept in step by its update trigger.
+    pub fn update_entry_text(
+        &self,
+        id: i32,
+        transcription_text: &str,
+        post_processed_text: Option<&str>,
+    ) -> Result<(), FsError> {
+        let mut conn = self.open_conn()?;
+        // Immediate: the mode read and the write must not straddle another writer's commit.
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err("history.update_tx", e))?;
+        let mode: Option<Option<String>> = tx
+            .query_row(
+                "SELECT mode FROM transcription_history WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| db_err("history.update_read", e))?;
+        let Some(mode) = mode else {
+            return Err(FsError::new(
+                "history.not_found",
+                format!("no history entry with id {id}"),
+            ));
+        };
+        let word_count =
+            counted_word_count(transcription_text, post_processed_text, mode.as_deref());
+        tx.execute(
+            "UPDATE transcription_history
+             SET transcription_text = ?1, post_processed_text = ?2, word_count = ?3
+             WHERE id = ?4",
+            params![transcription_text, post_processed_text, word_count, id],
+        )
+        .map_err(|e| db_err("history.update_text", e))?;
+        tx.commit().map_err(|e| db_err("history.update_commit", e))
+    }
+
     /// Toggle the `saved` flag on one entry and return its new state.
     pub fn toggle_saved(&self, id: i32) -> Result<bool, FsError> {
         let conn = self.open_conn()?;
@@ -1024,6 +1079,14 @@ impl HistoryStore {
     ) -> Result<StatisticsSummary, FsError> {
         let conn = self.open_conn()?;
         summarize_stats_with_conn(&conn, range)
+    }
+
+    /// Per-day totals of the successful runs [`Self::summarize_statistics`] counts for
+    /// `range`, oldest first, grouped by the UTC date each run started. Days without a
+    /// run are absent.
+    pub fn daily_statistics(&self, range: StatisticsRange) -> Result<Vec<DailyStatsRow>, FsError> {
+        let conn = self.open_conn()?;
+        daily_stats_with_conn(&conn, range)
     }
 
     /// Prune unsaved, non-file-import history rows according to `period`.
@@ -1448,6 +1511,46 @@ fn summarize_stats_with_conn(
         post_processing_latency: summarize_durations(&mut pp_latencies),
         by_model_backend,
     })
+}
+
+fn daily_stats_with_conn(
+    conn: &Connection,
+    range: StatisticsRange,
+) -> Result<Vec<DailyStatsRow>, FsError> {
+    range.validate()?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT strftime('%Y-%m-%d', s.started_at_ms / 1000, 'unixepoch') AS day,
+                    COUNT(*),
+                    SUM(s.word_count),
+                    TOTAL(COALESCE(h.speech_duration_ms, s.audio_duration_ms))
+             FROM transcription_statistics s
+             LEFT JOIN transcription_history h ON s.source_history_id = h.id
+             WHERE s.status = 'success' AND s.completed_at_ms >= ?1 AND s.completed_at_ms < ?2
+             GROUP BY day
+             ORDER BY day",
+        )
+        .map_err(|e| db_err("statistics.daily_prepare", e))?;
+    let rows = stmt
+        .query_map(params![range.start_ms, range.end_ms], |row| {
+            let words = row.get::<_, i64>(2)?.max(0) as u64;
+            let audio_ms: f64 = row.get(3)?;
+            let avg_wpm = if audio_ms > 0.0 {
+                (60_000.0 * words as f64 / audio_ms) as f32
+            } else {
+                0.0
+            };
+            Ok(DailyStatsRow {
+                date: row.get(0)?,
+                dictations: row.get(1)?,
+                words,
+                avg_wpm,
+            })
+        })
+        .map_err(|e| db_err("statistics.daily_query", e))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| db_err("statistics.daily_row", e))?;
+    Ok(rows)
 }
 
 // ---------------------------------------------------------------------------
@@ -1964,6 +2067,156 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn success_run(
+        started_at_ms: i64,
+        audio_ms: i64,
+        words: i64,
+        source_history_id: Option<i64>,
+    ) -> NewStatisticsRun {
+        NewStatisticsRun {
+            started_at_ms,
+            completed_at_ms: started_at_ms + 100,
+            status: StatisticsRunStatus::Success,
+            origin: StatisticsRunOrigin::Normal,
+            model_id: None,
+            engine: None,
+            backend: None,
+            audio_duration_ms: Some(audio_ms),
+            sample_rate_hz: Some(16_000),
+            word_count: Some(words),
+            transcription_latency_ms: Some(50),
+            post_processing_latency_ms: None,
+            post_processing_requested: false,
+            measurement_version: 1,
+            word_count_version: 1,
+            source_history_id,
+        }
+    }
+
+    #[test]
+    fn daily_statistics_groups_successful_runs_by_utc_date() {
+        let dir = temp_dir("daily");
+        let store = HistoryStore::open(dir.join("history.db"), dir.join("recordings")).unwrap();
+        const DAY_MS: i64 = 86_400_000;
+        // 2027-01-01T00:00:00Z.
+        let jan1 = 1_798_761_600_000_i64;
+
+        // Speech time from the linked history row wins over the audio length.
+        let entry = store
+            .save_entry(&NewHistoryEntry {
+                file_name: "d.wav".to_owned(),
+                transcription_text: "spoken words".to_owned(),
+                speech_duration_ms: Some(15_000.0),
+                ..Default::default()
+            })
+            .unwrap();
+        for run in [
+            success_run(jan1 + DAY_MS - 1_000, 30_000, 30, Some(i64::from(entry.id))),
+            success_run(jan1 + DAY_MS, 30_000, 40, None),
+            success_run(jan1 + DAY_MS + 5_000, 30_000, 60, None),
+        ] {
+            store.record_statistics(&run).unwrap();
+        }
+        let mut failed = success_run(jan1 + 10, 30_000, 5, None);
+        failed.status = StatisticsRunStatus::Failed;
+        failed.transcription_latency_ms = None;
+        store.record_statistics(&failed).unwrap();
+
+        let rows = store
+            .daily_statistics(StatisticsRange {
+                start_ms: jan1 as f64,
+                end_ms: (jan1 + 3 * DAY_MS) as f64,
+            })
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                DailyStatsRow {
+                    date: "2027-01-01".to_owned(),
+                    dictations: 1,
+                    words: 30,
+                    avg_wpm: 120.0,
+                },
+                DailyStatsRow {
+                    date: "2027-01-02".to_owned(),
+                    dictations: 2,
+                    words: 100,
+                    avg_wpm: 100.0,
+                },
+            ]
+        );
+
+        let empty = StatisticsRange {
+            start_ms: 0.0,
+            end_ms: 1.0,
+        };
+        assert!(store.daily_statistics(empty).unwrap().is_empty());
+        assert!(
+            store
+                .daily_statistics(StatisticsRange {
+                    start_ms: 2.0,
+                    end_ms: 1.0,
+                })
+                .is_err()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn duration_summary_reports_p99() {
+        let mut samples: Vec<f64> = (1..=100_i32).rev().map(f64::from).collect();
+        let summary = summarize_durations(&mut samples);
+        assert_eq!(summary.p50_ms, Some(51.0));
+        assert_eq!(summary.p95_ms, Some(95.0));
+        assert_eq!(summary.p99_ms, Some(99.0));
+        assert_eq!(summarize_durations(&mut []).p99_ms, None);
+    }
+
+    #[test]
+    fn update_entry_text_rewrites_row_word_count_and_search_index() {
+        let dir = temp_dir("update-text");
+        let store = HistoryStore::open(dir.join("history.db"), dir.join("recordings")).unwrap();
+        let entry = store
+            .save_entry(&NewHistoryEntry {
+                file_name: "u.wav".to_owned(),
+                title: Some("Standup".to_owned()),
+                transcription_text: "kubernetes autoscaling".to_owned(),
+                post_processed_text: Some("Kubernetes autoscaling.".to_owned()),
+                mode: Some("multi_stt".to_owned()),
+                ..Default::default()
+            })
+            .unwrap();
+
+        store
+            .update_entry_text(
+                entry.id,
+                "rust gpui shell",
+                Some("A polished sentence here."),
+            )
+            .unwrap();
+        let updated = store.get_entry_by_id(entry.id).unwrap().unwrap();
+        assert_eq!(updated.transcription_text, "rust gpui shell");
+        assert_eq!(
+            updated.post_processed_text.as_deref(),
+            Some("A polished sentence here.")
+        );
+        // Multi-STT rows count the merged text.
+        assert_eq!(updated.word_count, Some(4));
+        assert_eq!(updated.title, "Standup");
+        assert_eq!(store.search_entries("gpui", 10).unwrap().len(), 1);
+        assert_eq!(store.search_entries("polished", 10).unwrap().len(), 1);
+        assert!(store.search_entries("autoscaling", 10).unwrap().is_empty());
+
+        store.update_entry_text(entry.id, "just two", None).unwrap();
+        let cleared = store.get_entry_by_id(entry.id).unwrap().unwrap();
+        assert_eq!(cleared.post_processed_text, None);
+        assert_eq!(cleared.word_count, Some(2));
+        assert!(store.search_entries("polished", 10).unwrap().is_empty());
+
+        assert!(store.update_entry_text(entry.id + 1, "x", None).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn statistics_summary_computes_percentiles_rtf_and_streak() {
         let dir = temp_dir("stats");
@@ -2012,6 +2265,7 @@ mod tests {
         assert_eq!(summary.transcription_latency.maximum_ms, Some(400.0));
         assert!(summary.transcription_latency.p50_ms.is_some());
         assert!(summary.transcription_latency.p95_ms.is_some());
+        assert_eq!(summary.transcription_latency.p99_ms, Some(400.0));
         assert_eq!(summary.by_model_backend.len(), 2);
 
         let parakeet = &summary.by_model_backend[0];

@@ -181,6 +181,7 @@ pub enum RuntimeCommand {
     Release,
     TranscribeFile(PathBuf),
     DeleteHistory(i32),
+    UnloadModel,
     Shutdown,
 }
 
@@ -311,6 +312,11 @@ impl Runtime {
 
     pub fn delete_history(&self, id: i32) {
         self.send(RuntimeCommand::DeleteHistory(id));
+    }
+
+    /// Unloads the active speech engines to release memory when idle.
+    pub fn unload_model(&self) {
+        self.send(RuntimeCommand::UnloadModel);
     }
 
     /// Applies changed settings. Saving them is the caller's job.
@@ -738,6 +744,17 @@ impl Worker {
                     && let Err(e) = writer.delete_entry(id, Duration::from_secs(2))
                 {
                     log::warn!("Delete history entry {id} failed: {e}");
+                }
+            }
+            RuntimeCommand::UnloadModel => {
+                if matches!(self.runtime.stage(), Stage::Idle) {
+                    self.generation += 1;
+                    self.loading = false;
+                    self.selection = None;
+                    self.runtime.set_engines(None);
+                    self.emit(UiEvent::Model(ModelState::NotSelected));
+                } else {
+                    log::debug!("Ignoring unload_model while runtime is busy");
                 }
             }
             // Handled by the loop.

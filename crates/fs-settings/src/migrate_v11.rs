@@ -26,8 +26,8 @@ use crate::schema::{
     Accelerator, ActivationMode, AfterInsert, ChineseScript, DenoiseMode, HistoryRetention,
     InsertMethod, LanguageDetectionMode, MAX_HOLD_THRESHOLD_MS, MAX_STREAMING_CHUNK_MS,
     MAX_UI_SCALE, MAX_VAD_THRESHOLD, MIN_HOLD_THRESHOLD_MS, MIN_STREAMING_CHUNK_MS, MIN_UI_SCALE,
-    MIN_VAD_THRESHOLD, OverlayAnchor, OverlayMode, PostProcessProviderConfig, Settings, Theme,
-    UpdateChannel, is_hex_color,
+    MIN_VAD_THRESHOLD, OverlayAnchor, OverlayMode, PostProcessProviderConfig, Settings, SoundTheme,
+    Theme, UpdateChannel, is_hex_color,
 };
 use crate::store;
 
@@ -153,7 +153,11 @@ fn map_input(obj: &Map<String, Value>, s: &mut Settings) {
         if let Some(cancel) = binding_value(bindings, "cancel") {
             s.input.cancel_hotkey = cancel;
         }
-        if let Some(pp) = binding_value(bindings, "transcribe_with_post_process") {
+        // Legacy `post_process_enabled` gated this hotkey only: a binding left on a
+        // disabled feature must not start sending dictation to an LLM.
+        if obj.get("post_process_enabled").and_then(Value::as_bool) == Some(true)
+            && let Some(pp) = binding_value(bindings, "transcribe_with_post_process")
+        {
             s.input.post_process_hotkey = (!pp.is_empty()).then_some(pp);
         }
         if let Some(ms) = binding_value(bindings, "multi_stt_transcribe") {
@@ -236,6 +240,16 @@ fn map_recognition(obj: &Map<String, Value>, s: &mut Settings) {
         s.recognition.model = model;
     }
 
+    if let Some(backends) = obj.get("per_model_backends").and_then(Value::as_object) {
+        for (model_id, backend) in backends {
+            if let Some(accelerator) = backend.as_str().and_then(legacy_backend) {
+                s.recognition
+                    .per_model_backends
+                    .insert(model_id.clone(), accelerator);
+            }
+        }
+    }
+
     match obj.get("transcribe_accelerator").and_then(Value::as_str) {
         Some("cpu") => s.recognition.accelerator = Accelerator::Cpu,
         Some("auto" | "gpu") => s.recognition.accelerator = Accelerator::Auto,
@@ -243,22 +257,8 @@ fn map_recognition(obj: &Map<String, Value>, s: &mut Settings) {
     }
 
     // Per-model override for the primary model takes precedence when named.
-    if !s.recognition.model.is_empty()
-        && let Some(backend) = obj
-            .get("per_model_backends")
-            .and_then(Value::as_object)
-            .and_then(|m| m.get(&s.recognition.model))
-            .and_then(Value::as_str)
-    {
-        match backend {
-            "cpu" => s.recognition.accelerator = Accelerator::Cpu,
-            "cuda" => s.recognition.accelerator = Accelerator::Cuda,
-            "vulkan" | "vulkan_nvidia" | "vulkan_intel" => {
-                s.recognition.accelerator = Accelerator::Vulkan;
-            }
-            "metal" => s.recognition.accelerator = Accelerator::Metal,
-            _ => {}
-        }
+    if let Some(&accelerator) = s.recognition.per_model_backends.get(&s.recognition.model) {
+        s.recognition.accelerator = accelerator;
     }
 
     // Ignore 0.1-era integer registry indices; keep only string device selectors.
@@ -407,16 +407,35 @@ fn map_text(obj: &Map<String, Value>, s: &mut Settings) {
         s.text.after_insert = AfterInsert::Space;
     }
 
-    if let Some(enabled) = obj.get("post_process_enabled").and_then(Value::as_bool) {
-        s.text.cleanup_enabled = enabled;
-    }
-
+    // `post_process_enabled` is deliberately not mapped to `cleanup_enabled`: it only
+    // gated the separate post-process hotkey (see `map_input`), while `cleanup_enabled`
+    // sends every plain dictation to an LLM.
     let provider_id = opt_non_empty_str(obj, "post_process_provider_id");
     s.text.post_process_provider_id = provider_id.clone();
+    let mut legacy_base_url = None;
     if let Some(providers) = obj.get("post_process_providers").and_then(Value::as_array) {
         for entry in providers {
             if let Ok(cfg) = serde_json::from_value::<PostProcessProviderConfig>(entry.clone()) {
-                s.text.post_process_providers.push(cfg);
+                if provider_id.as_deref() == Some(cfg.id.as_str()) {
+                    legacy_base_url = Some(cfg.base_url.clone());
+                }
+                // The user's entry replaces the built-in one with the same id.
+                match s
+                    .text
+                    .post_process_providers
+                    .iter_mut()
+                    .find(|p| p.id == cfg.id)
+                {
+                    Some(existing) => {
+                        let mut cfg = cfg;
+                        // A store older than `api_format` keeps the built-in's format.
+                        if cfg.api_format.is_empty() {
+                            cfg.api_format.clone_from(&existing.api_format);
+                        }
+                        *existing = cfg;
+                    }
+                    None => s.text.post_process_providers.push(cfg),
+                }
             }
         }
     }
@@ -437,14 +456,8 @@ fn map_text(obj: &Map<String, Value>, s: &mut Settings) {
         }
     }
     if let Some(ref pid) = provider_id {
-        if let Some(base_url) = s
-            .text
-            .post_process_providers
-            .iter()
-            .find(|p| &p.id == pid)
-            .map(|p| p.base_url.as_str())
-        {
-            s.text.cleanup_endpoint = base_url.to_owned();
+        if let Some(base_url) = legacy_base_url {
+            s.text.cleanup_endpoint = base_url;
         }
         if let Some(model) = s.text.post_process_models.get(pid) {
             s.text.cleanup_model = model.clone();
@@ -452,11 +465,11 @@ fn map_text(obj: &Map<String, Value>, s: &mut Settings) {
     }
 
     if let Some(prompts) = obj.get("post_process_prompts").and_then(Value::as_array) {
-        for entry in prompts {
-            if let Ok(p) = serde_json::from_value::<LlmPrompt>(entry.clone()) {
-                s.text.post_process_prompts.push(p);
-            }
-        }
+        // The user's list replaces the built-in prompts, so deleted ones stay deleted.
+        s.text.post_process_prompts = prompts
+            .iter()
+            .filter_map(|entry| serde_json::from_value::<LlmPrompt>(entry.clone()).ok())
+            .collect();
         let selected_id = opt_non_empty_str(obj, "post_process_selected_prompt_id");
         s.text.post_process_selected_prompt_id = selected_id.clone();
         let chosen = selected_id
@@ -514,6 +527,18 @@ fn map_app(obj: &Map<String, Value>, s: &mut Settings) {
     if let Some(v) = obj.get("audio_feedback").and_then(Value::as_bool) {
         s.app.audio_feedback = v;
     }
+    match obj.get("sound_theme").and_then(Value::as_str) {
+        Some("marimba") => s.app.sound_theme = SoundTheme::Marimba,
+        Some("pop") => s.app.sound_theme = SoundTheme::Pop,
+        Some("custom") => s.app.sound_theme = SoundTheme::Custom,
+        _ => {}
+    }
+    if let Some(volume) = obj.get("audio_feedback_volume").and_then(Value::as_f64) {
+        let v = volume as f32;
+        if v.is_finite() {
+            s.app.audio_feedback_volume = v.clamp(0.0, 1.0);
+        }
+    }
     if let Some(v) = obj.get("mute_while_recording").and_then(Value::as_bool) {
         s.app.mute_while_recording = v;
     }
@@ -562,7 +587,8 @@ fn map_app(obj: &Map<String, Value>, s: &mut Settings) {
     if let Some(channel) = obj.get("update_channel").and_then(Value::as_str) {
         s.app.update_channel = match channel {
             "stable" => UpdateChannel::Stable,
-            "nightly" | "weekly" => UpdateChannel::Nightly,
+            "weekly" => UpdateChannel::Weekly,
+            "nightly" => UpdateChannel::Nightly,
             "dev" => UpdateChannel::Dev,
             _ => s.app.update_channel,
         };
@@ -758,6 +784,17 @@ where
         }
     }
     serde_json::from_value(merged).unwrap_or_default()
+}
+
+/// Maps a legacy per-model backend name; `auto` and unsupported names mean no override.
+fn legacy_backend(name: &str) -> Option<Accelerator> {
+    match name {
+        "cpu" => Some(Accelerator::Cpu),
+        "cuda" => Some(Accelerator::Cuda),
+        "vulkan" | "vulkan_nvidia" | "vulkan_intel" => Some(Accelerator::Vulkan),
+        "metal" => Some(Accelerator::Metal),
+        _ => None,
+    }
 }
 
 fn binding_value(bindings: &Map<String, Value>, id: &str) -> Option<String> {

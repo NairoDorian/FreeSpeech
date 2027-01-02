@@ -6,14 +6,20 @@ use serde::{Deserialize, Serialize};
 use toml::Table;
 
 use crate::rich::{
-    FileTranscriptionSettings, LiveFftSettings, LiveModeSettings, LlamaSettings, LlmPrompt,
-    MultiSttSettings, OverlayScopeSettings, RecallSettings, StreamingLatencyPreset,
-    TypographySettings,
+    CliAgentSettings, FileTranscriptionSettings, LiteRtSettings, LiveFftSettings, LiveModeSettings,
+    LlamaSettings, LlmPrompt, MultiSttSettings, OverlayScopeSettings, RecallSettings,
+    StreamingLatencyPreset, TtsSettings, TypographySettings, default_post_process_prompts,
+    default_post_process_providers,
 };
 
 pub const DEFAULT_HOTKEY: &str = "ctrl+space";
 pub const DEFAULT_CANCEL_HOTKEY: &str = "escape";
 pub const DEFAULT_VAD_THRESHOLD: f32 = 0.35;
+pub const DEFAULT_VAD_PREFILL_MS: u32 = 450;
+pub const DEFAULT_VAD_HANG_MS: u32 = 1650;
+pub const MAX_VAD_PREFILL_MS: u32 = 2000;
+pub const MAX_VAD_HANG_MS: u32 = 5000;
+pub const DEFAULT_AUDIO_FEEDBACK_VOLUME: f32 = 0.6;
 pub const MIN_VAD_THRESHOLD: f32 = 0.05;
 pub const MAX_VAD_THRESHOLD: f32 = 0.95;
 pub const DEFAULT_UNLOAD_TIMEOUT_SECS: u32 = 300;
@@ -66,6 +72,9 @@ pub struct Settings {
     pub recall: RecallSettings,
     pub llama: LlamaSettings,
     pub typography: TypographySettings,
+    pub litert: LiteRtSettings,
+    pub cli_agent: CliAgentSettings,
+    pub tts: TtsSettings,
     /// Raw TOML table preserving unknown sections and keys across save cycles.
     pub(crate) raw: Table,
 }
@@ -87,6 +96,9 @@ impl PartialEq for Settings {
             && self.recall == other.recall
             && self.llama == other.llama
             && self.typography == other.typography
+            && self.litert == other.litert
+            && self.cli_agent == other.cli_agent
+            && self.tts == other.tts
     }
 }
 
@@ -137,6 +149,8 @@ pub struct InputSettings {
     pub cancel_hotkey: String,
     pub post_process_hotkey: Option<String>,
     pub multi_stt_hotkey: Option<String>,
+    pub live_mode_hotkey: Option<String>,
+    pub fix_last_take_hotkey: Option<String>,
     pub microphone: Option<String>,
     pub vad_enabled: bool,
     pub denoise: DenoiseMode,
@@ -144,6 +158,10 @@ pub struct InputSettings {
     pub denoise_vad_threshold: f32,
     pub denoise_vad_grace_ms: u32,
     pub vad_threshold: f32,
+    /// Audio kept from before the detector first reports speech.
+    pub vad_prefill_ms: u32,
+    /// Audio kept after the detector stops reporting speech.
+    pub vad_hang_ms: u32,
     pub mic_idle_timeout_secs: Option<u32>,
     pub pre_roll_enabled: bool,
 }
@@ -156,6 +174,8 @@ impl Default for InputSettings {
             cancel_hotkey: DEFAULT_CANCEL_HOTKEY.to_owned(),
             post_process_hotkey: None,
             multi_stt_hotkey: None,
+            live_mode_hotkey: None,
+            fix_last_take_hotkey: None,
             microphone: None,
             vad_enabled: true,
             denoise: DenoiseMode::Off,
@@ -163,6 +183,8 @@ impl Default for InputSettings {
             denoise_vad_threshold: 0.0,
             denoise_vad_grace_ms: 200,
             vad_threshold: DEFAULT_VAD_THRESHOLD,
+            vad_prefill_ms: DEFAULT_VAD_PREFILL_MS,
+            vad_hang_ms: DEFAULT_VAD_HANG_MS,
             mic_idle_timeout_secs: Some(DEFAULT_MIC_IDLE_TIMEOUT_SECS),
             pre_roll_enabled: false,
         }
@@ -212,6 +234,8 @@ pub struct RecognitionSettings {
     pub chinese_script: ChineseScript,
     pub custom_words: Vec<String>,
     pub per_model_latency_presets: BTreeMap<String, StreamingLatencyPreset>,
+    /// Backend override per model id; a model with no entry follows `accelerator`.
+    pub per_model_backends: BTreeMap<String, Accelerator>,
 }
 
 impl Default for RecognitionSettings {
@@ -231,6 +255,7 @@ impl Default for RecognitionSettings {
             chinese_script: ChineseScript::Off,
             custom_words: Vec::new(),
             per_model_latency_presets: BTreeMap::new(),
+            per_model_backends: BTreeMap::new(),
         }
     }
 }
@@ -315,10 +340,10 @@ impl Default for TextSettings {
             cleanup_local_gguf: None,
             append_markdown_path: None,
             post_process_provider_id: None,
-            post_process_providers: Vec::new(),
+            post_process_providers: default_post_process_providers(),
             post_process_api_keys: BTreeMap::new(),
             post_process_models: BTreeMap::new(),
-            post_process_prompts: Vec::new(),
+            post_process_prompts: default_post_process_prompts(),
             post_process_selected_prompt_id: None,
         }
     }
@@ -358,13 +383,26 @@ pub enum HistoryRetention {
     Days(u32),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Start / stop sound set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundTheme {
+    #[default]
+    Marimba,
+    Pop,
+    Custom,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub overlay_mode: OverlayMode,
     pub overlay_anchor: OverlayAnchor,
     pub overlay_click_through: bool,
     pub audio_feedback: bool,
+    pub sound_theme: SoundTheme,
+    /// Feedback sound volume, `0.0..=1.0`.
+    pub audio_feedback_volume: f32,
     pub mute_while_recording: bool,
     pub output_device: Option<String>,
     pub start_at_login: bool,
@@ -386,6 +424,8 @@ impl Default for AppSettings {
             overlay_anchor: OverlayAnchor::Bottom,
             overlay_click_through: false,
             audio_feedback: false,
+            sound_theme: SoundTheme::Marimba,
+            audio_feedback_volume: DEFAULT_AUDIO_FEEDBACK_VOLUME,
             mute_while_recording: false,
             output_device: None,
             start_at_login: false,
@@ -428,6 +468,7 @@ pub enum OverlayAnchor {
 pub enum UpdateChannel {
     #[default]
     Stable,
+    Weekly,
     Nightly,
     Dev,
 }

@@ -1,17 +1,27 @@
-//! WAV file reading, writing, and sample-count verification via `hound`.
+//! WAV file reading, writing, and sample-count verification via `hound`, and decoding of other
+//! audio formats through an `ffmpeg` found on `PATH`.
 
+#![forbid(unsafe_code)]
+
+use std::io::Read;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use hound::{WavReader, WavSpec, WavWriter};
 use log::debug;
 
 use crate::resampler::FrameResampler;
 use crate::{VAD_FRAME_MS, WHISPER_SAMPLE_RATE};
 
-/// Reads a mono WAV file (16/24/32-bit integer or 32-bit IEEE float) and returns normalized `f32`
-/// samples at 16 kHz, resampling automatically when the file's sample rate differs from 16 kHz.
+/// Extensions [`decode_audio_file`] hands to `ffmpeg`.
+const FFMPEG_EXTENSIONS: [&str; 9] = [
+    "mp3", "m4a", "mp4", "aac", "flac", "ogg", "oga", "opus", "webm",
+];
+
+/// Reads a WAV file (16/24/32-bit integer or 32-bit IEEE float) and returns normalized mono `f32`
+/// samples at 16 kHz, averaging the channels and resampling when the file differs.
 ///
 /// # Errors
 /// Returns an error if the file cannot be opened, has an unsupported bit depth, or contains
@@ -43,6 +53,16 @@ pub fn read_wav_samples<P: AsRef<Path>>(file_path: P) -> Result<Vec<f32>> {
         },
     };
 
+    let channels = usize::from(spec.channels.max(1));
+    let raw_samples = if channels == 1 {
+        raw_samples
+    } else {
+        raw_samples
+            .chunks_exact(channels)
+            .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+            .collect()
+    };
+
     if spec.sample_rate == WHISPER_SAMPLE_RATE {
         Ok(raw_samples)
     } else {
@@ -56,6 +76,94 @@ pub fn read_wav_samples<P: AsRef<Path>>(file_path: P) -> Result<Vec<f32>> {
         resampler.finish(|frame| out.extend_from_slice(frame));
         Ok(out)
     }
+}
+
+/// Decodes an audio file into mono `f32` samples at 16 kHz. WAV files (by extension or RIFF
+/// header) are read directly; `.mp3`, `.m4a`, `.mp4`, `.aac`, `.flac`, `.ogg`, `.oga`, `.opus`
+/// and `.webm` need `ffmpeg` on `PATH`.
+///
+/// # Errors
+/// Returns an error if the file is missing, its format is not supported, `ffmpeg` is needed and
+/// not installed, or the audio cannot be decoded.
+pub fn decode_audio_file(path: &Path) -> Result<Vec<f32>> {
+    if !path.is_file() {
+        bail!("Audio file not found: {}", path.display());
+    }
+    let extension = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if extension == "wav" || has_wav_header(path)? {
+        return read_wav_samples(path)
+            .with_context(|| format!("Could not decode the WAV file {}", path.display()));
+    }
+    if !FFMPEG_EXTENSIONS.contains(&extension.as_str()) {
+        bail!(
+            "Unsupported audio format: {}. Supported: wav, {}",
+            path.display(),
+            FFMPEG_EXTENSIONS.join(", ")
+        );
+    }
+    decode_with_ffmpeg("ffmpeg", path)
+}
+
+fn has_wav_header(path: &Path) -> Result<bool> {
+    let mut header = Vec::with_capacity(12);
+    std::fs::File::open(path)
+        .and_then(|file| file.take(12).read_to_end(&mut header))
+        .with_context(|| format!("Could not read {}", path.display()))?;
+    Ok(header.len() == 12 && header.starts_with(b"RIFF") && header.ends_with(b"WAVE"))
+}
+
+fn decode_with_ffmpeg(program: &str, path: &Path) -> Result<Vec<f32>> {
+    // The `file:` prefix keeps a name with a colon in it from being read as a protocol.
+    let mut input = std::ffi::OsString::from("file:");
+    input.push(path);
+
+    let mut command = Command::new(program);
+    command
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(input)
+        .args(["-vn", "-f", "f32le", "-ac", "1", "-ar"])
+        .arg(WHISPER_SAMPLE_RATE.to_string())
+        .arg("pipe:1")
+        .stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let output = match command.output() {
+        Ok(output) => output,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
+            "ffmpeg is needed to decode {} but was not found on PATH. Install it (Windows: \
+             `winget install ffmpeg`, macOS: `brew install ffmpeg`, Linux: your package manager) \
+             or convert the file to WAV.",
+            path.display()
+        ),
+        Err(e) => return Err(e).context("Could not run ffmpeg"),
+    };
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let reason = stderr.lines().rev().find(|line| !line.trim().is_empty());
+        bail!(
+            "ffmpeg could not decode {}: {}",
+            path.display(),
+            reason.map_or_else(|| output.status.to_string(), |line| line.trim().to_owned())
+        );
+    }
+
+    let (samples, _) = output.stdout.as_chunks::<4>();
+    if samples.is_empty() {
+        bail!("No audio found in {}", path.display());
+    }
+    Ok(samples
+        .iter()
+        .map(|&bytes| f32::from_le_bytes(bytes))
+        .collect())
 }
 
 /// Verifies a WAV file by opening it and checking its reported sample count.
@@ -232,6 +340,54 @@ mod tests {
 
         let decoded = read_wav_samples(tmp.path()).unwrap();
         assert_eq!(decoded.len(), 512);
+    }
+
+    #[test]
+    fn decode_reads_wav_by_extension_or_header() {
+        let tmp = TempWav::new("decode");
+        save_wav_file(tmp.path(), &[0.25; 64]).unwrap();
+        assert_eq!(decode_audio_file(tmp.path()).unwrap().len(), 64);
+
+        // The same bytes under another name are still recognised.
+        let renamed = TempWav(tmp.path().with_extension("bin"));
+        std::fs::copy(tmp.path(), renamed.path()).unwrap();
+        assert_eq!(decode_audio_file(renamed.path()).unwrap().len(), 64);
+    }
+
+    #[test]
+    fn a_stereo_wav_is_averaged_to_mono() {
+        let tmp = TempWav::new("stereo");
+        let spec = WavSpec {
+            channels: 2,
+            sample_rate: WHISPER_SAMPLE_RATE,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut writer = WavWriter::create(tmp.path(), spec).unwrap();
+        for sample in [0.2_f32, 0.6, -0.5, -0.5] {
+            writer.write_sample(sample).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let decoded = decode_audio_file(tmp.path()).unwrap();
+        assert_eq!(decoded.len(), 2);
+        assert!((decoded[0] - 0.4).abs() < 1e-6);
+        assert!((decoded[1] + 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn decode_refuses_missing_and_unsupported_files() {
+        let missing = decode_audio_file(Path::new("no_such_fs_audio_file.mp3")).unwrap_err();
+        assert!(missing.to_string().contains("not found"));
+
+        let tmp = TempWav::new("text");
+        let text = TempWav(tmp.path().with_extension("txt"));
+        std::fs::write(text.path(), b"not audio at all").unwrap();
+        let unsupported = decode_audio_file(text.path()).unwrap_err();
+        assert!(unsupported.to_string().contains("Unsupported audio format"));
+
+        let absent = decode_with_ffmpeg("fs-audio-no-such-ffmpeg", text.path()).unwrap_err();
+        assert!(absent.to_string().contains("not found on PATH"));
     }
 
     #[test]

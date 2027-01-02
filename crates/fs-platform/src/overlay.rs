@@ -67,6 +67,14 @@ mod imp {
         }
 
         pub(super) fn cleanup(&self) {}
+
+        pub(super) fn begin_drag(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+
+        pub(super) fn current_origin(&self) -> Option<(i32, i32)> {
+            None
+        }
     }
 }
 
@@ -204,6 +212,25 @@ impl OverlayHandle {
     #[must_use]
     pub fn uses_direct_composition(&self) -> bool {
         self.inner.uses_direct_composition()
+    }
+
+    /// Lets the user drag the overlay with the mouse button they are holding, without activating
+    /// it. Call it from the drag grip's mouse-down.
+    ///
+    /// On Windows this runs the system's move loop and **returns when the button is released**, so
+    /// [`Self::current_origin`] can be read and saved right after. Like
+    /// [`Self::place_and_show`], it must run on the UI thread and outside any GPUI update closure.
+    /// The move loop consumes the button release. Does nothing on other platforms.
+    pub fn begin_drag(&self) -> anyhow::Result<()> {
+        self.inner.begin_drag()
+    }
+
+    /// The overlay's top-left corner in physical screen pixels, as
+    /// [`OverlayAnchor::Custom`] expects it. `None` if the window is gone, and on platforms other
+    /// than Windows.
+    #[must_use]
+    pub fn current_origin(&self) -> Option<(i32, i32)> {
+        self.inner.current_origin()
     }
 
     /// Explicitly removes any installed native hook (such as the Windows ComCtl32 subclass).

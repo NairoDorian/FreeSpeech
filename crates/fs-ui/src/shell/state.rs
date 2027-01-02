@@ -258,14 +258,14 @@ impl ReleaseChannel {
         }
     }
 
-    /// The persisted setting, which has no weekly value.
+    /// The persisted update channel setting.
     #[must_use]
     pub fn setting(self) -> Option<UpdateChannel> {
         match self {
             Self::Stable => Some(UpdateChannel::Stable),
+            Self::Weekly => Some(UpdateChannel::Weekly),
             Self::Nightly => Some(UpdateChannel::Nightly),
             Self::Dev => Some(UpdateChannel::Dev),
-            Self::Weekly => None,
         }
     }
 }

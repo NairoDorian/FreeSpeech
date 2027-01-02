@@ -14,16 +14,16 @@ use serde::de::DeserializeOwned;
 use toml::{Table, Value};
 
 use crate::rich::{
-    FileTranscriptionSettings, LiveFftSettings, LiveModeSettings, LlamaSettings, LlmPrompt,
-    MultiSttSettings, OverlayScopeSettings, RecallSettings, StreamingLatencyPreset,
-    TypographySettings,
+    CliAgentSettings, FileTranscriptionSettings, LiteRtSettings, LiveFftSettings, LiveModeSettings,
+    LlamaSettings, LlmPrompt, MultiSttSettings, OverlayScopeSettings, RecallSettings,
+    StreamingLatencyPreset, TtsSettings, TypographySettings,
 };
 use crate::schema::{
-    AdvancedSettings, AppOverride, AppSettings, INTERFACE_COLOR_KEYS, InputSettings,
+    Accelerator, AdvancedSettings, AppOverride, AppSettings, INTERFACE_COLOR_KEYS, InputSettings,
     InterfaceSettings, MAX_HOLD_THRESHOLD_MS, MAX_STREAMING_CHUNK_MS, MAX_UI_SCALE,
-    MAX_VAD_THRESHOLD, MIN_HOLD_THRESHOLD_MS, MIN_STREAMING_CHUNK_MS, MIN_UI_SCALE,
-    MIN_VAD_THRESHOLD, McpGrants, OverlayAnchor, PostProcessProviderConfig, RecognitionSettings,
-    Settings, TextSettings, is_hex_color,
+    MAX_VAD_HANG_MS, MAX_VAD_PREFILL_MS, MAX_VAD_THRESHOLD, MIN_HOLD_THRESHOLD_MS,
+    MIN_STREAMING_CHUNK_MS, MIN_UI_SCALE, MIN_VAD_THRESHOLD, McpGrants, OverlayAnchor,
+    PostProcessProviderConfig, RecognitionSettings, Settings, TextSettings, is_hex_color,
 };
 
 /// Result of loading or parsing a `config.toml` file.
@@ -91,6 +91,11 @@ pub fn parse_toml(input: &str) -> LoadResult {
     let typography =
         read_section_salvaging::<TypographySettings>(&table, "typography", &mut warnings)
             .normalized();
+    let litert =
+        read_section_salvaging::<LiteRtSettings>(&table, "litert", &mut warnings).normalized();
+    let cli_agent =
+        read_section_salvaging::<CliAgentSettings>(&table, "cli_agent", &mut warnings).normalized();
+    let tts = read_section_salvaging::<TtsSettings>(&table, "tts", &mut warnings).normalized();
 
     LoadResult {
         settings: Settings {
@@ -109,6 +114,9 @@ pub fn parse_toml(input: &str) -> LoadResult {
             recall,
             llama,
             typography,
+            litert,
+            cli_agent,
+            tts,
             raw: table,
         },
         warnings,
@@ -239,6 +247,16 @@ impl Settings {
             "multi_stt_hotkey",
             self.input.multi_stt_hotkey.as_deref(),
         );
+        set_opt_string(
+            &mut input,
+            "live_mode_hotkey",
+            self.input.live_mode_hotkey.as_deref(),
+        );
+        set_opt_string(
+            &mut input,
+            "fix_last_take_hotkey",
+            self.input.fix_last_take_hotkey.as_deref(),
+        );
         set_opt_string(&mut input, "microphone", self.input.microphone.as_deref());
         set_value(
             &mut input,
@@ -265,6 +283,16 @@ impl Settings {
             &mut input,
             "vad_threshold",
             Value::Float(f64::from(self.input.vad_threshold)),
+        );
+        set_value(
+            &mut input,
+            "vad_prefill_ms",
+            Value::Integer(i64::from(self.input.vad_prefill_ms)),
+        );
+        set_value(
+            &mut input,
+            "vad_hang_ms",
+            Value::Integer(i64::from(self.input.vad_hang_ms)),
         );
         set_opt_timeout(
             &mut input,
@@ -353,6 +381,17 @@ impl Settings {
             }
             recognition.insert("per_model_latency_presets".into(), Value::Table(presets));
         }
+        // Entries this build cannot read (a newer backend name) are kept as written.
+        let mut backends: Table = take_subtable(&mut recognition, "per_model_backends")
+            .into_iter()
+            .filter(|(_, v)| v.clone().try_into::<Accelerator>().is_err())
+            .collect();
+        for (model_id, backend) in &self.recognition.per_model_backends {
+            set_enum(&mut backends, model_id, *backend);
+        }
+        if !backends.is_empty() {
+            recognition.insert("per_model_backends".into(), Value::Table(backends));
+        }
         table.insert("recognition".into(), Value::Table(recognition));
 
         let mut text = take_subtable(&mut table, "text");
@@ -408,9 +447,8 @@ impl Settings {
             "post_process_provider_id",
             self.text.post_process_provider_id.as_deref(),
         );
-        if self.text.post_process_providers.is_empty() {
-            text.remove("post_process_providers");
-        } else if let Ok(v) = Value::try_from(&self.text.post_process_providers) {
+        // An emptied list is written as `[]`: a missing key means "the built-in defaults".
+        if let Ok(v) = Value::try_from(&self.text.post_process_providers) {
             text.insert("post_process_providers".into(), v);
         }
         set_string_map(
@@ -423,9 +461,7 @@ impl Settings {
             "post_process_models",
             &self.text.post_process_models,
         );
-        if self.text.post_process_prompts.is_empty() {
-            text.remove("post_process_prompts");
-        } else if let Ok(v) = Value::try_from(&self.text.post_process_prompts) {
+        if let Ok(v) = Value::try_from(&self.text.post_process_prompts) {
             text.insert("post_process_prompts".into(), v);
         }
         set_opt_string(
@@ -451,6 +487,12 @@ impl Settings {
             &mut app,
             "audio_feedback",
             Value::Boolean(self.app.audio_feedback),
+        );
+        set_enum(&mut app, "sound_theme", self.app.sound_theme);
+        set_value(
+            &mut app,
+            "audio_feedback_volume",
+            Value::Float(f64::from(self.app.audio_feedback_volume)),
         );
         set_value(
             &mut app,
@@ -601,6 +643,19 @@ impl Settings {
             ],
         );
         merge_section_preserving_unknown(&mut table, "typography", &self.typography, &[]);
+        merge_section_preserving_unknown(
+            &mut table,
+            "litert",
+            &self.litert,
+            &["binary_path", "model_path"],
+        );
+        merge_section_preserving_unknown(
+            &mut table,
+            "cli_agent",
+            &self.cli_agent,
+            &["agy_binary", "claude_binary"],
+        );
+        merge_section_preserving_unknown(&mut table, "tts", &self.tts, &["model_path", "family"]);
 
         format!("# Settings (config.toml). Unknown keys are preserved on save.\n{table}")
     }
@@ -632,6 +687,8 @@ fn read_input(section: Option<&Table>, warnings: &mut Vec<String>) -> InputSetti
         cancel_hotkey: read_string(s, "input", "cancel_hotkey", &d.cancel_hotkey, warnings),
         post_process_hotkey: read_opt_string(s, "input", "post_process_hotkey", warnings),
         multi_stt_hotkey: read_opt_string(s, "input", "multi_stt_hotkey", warnings),
+        live_mode_hotkey: read_opt_string(s, "input", "live_mode_hotkey", warnings),
+        fix_last_take_hotkey: read_opt_string(s, "input", "fix_last_take_hotkey", warnings),
         microphone: read_opt_string(s, "input", "microphone", warnings),
         vad_enabled: read_bool(s, "input", "vad_enabled", d.vad_enabled, warnings),
         denoise: read_typed(s, "input", "denoise", d.denoise, warnings),
@@ -670,6 +727,10 @@ fn read_input(section: Option<&Table>, warnings: &mut Vec<String>) -> InputSetti
             d.vad_threshold,
             warnings,
         ),
+        vad_prefill_ms: read_u32(s, "input", "vad_prefill_ms", d.vad_prefill_ms, warnings)
+            .min(MAX_VAD_PREFILL_MS),
+        vad_hang_ms: read_u32(s, "input", "vad_hang_ms", d.vad_hang_ms, warnings)
+            .min(MAX_VAD_HANG_MS),
         mic_idle_timeout_secs: read_opt_timeout(
             s,
             "input",
@@ -780,6 +841,7 @@ fn read_recognition(section: Option<&Table>, warnings: &mut Vec<String>) -> Reco
         ),
         custom_words: read_string_vec(s, "recognition", "custom_words", &d.custom_words, warnings),
         per_model_latency_presets,
+        per_model_backends: read_enum_map(s, "recognition", "per_model_backends", warnings),
     }
 }
 
@@ -787,7 +849,7 @@ fn read_text(section: Option<&Table>, warnings: &mut Vec<String>) -> TextSetting
     let d = TextSettings::default();
     let Some(s) = section else { return d };
     let post_process_providers = match s.get("post_process_providers") {
-        None => Vec::new(),
+        None => d.post_process_providers,
         Some(Value::Array(items)) => items
             .iter()
             .filter_map(
@@ -808,15 +870,15 @@ fn read_text(section: Option<&Table>, warnings: &mut Vec<String>) -> TextSetting
             push_warning(
                 warnings,
                 format!(
-                    "text.post_process_providers expected array, got {}; using empty",
+                    "text.post_process_providers expected array, got {}; using defaults",
                     other.type_str()
                 ),
             );
-            Vec::new()
+            d.post_process_providers
         }
     };
     let post_process_prompts = match s.get("post_process_prompts") {
-        None => Vec::new(),
+        None => d.post_process_prompts,
         Some(Value::Array(items)) => items
             .iter()
             .filter_map(|v| match v.clone().try_into::<LlmPrompt>() {
@@ -834,11 +896,11 @@ fn read_text(section: Option<&Table>, warnings: &mut Vec<String>) -> TextSetting
             push_warning(
                 warnings,
                 format!(
-                    "text.post_process_prompts expected array, got {}; using empty",
+                    "text.post_process_prompts expected array, got {}; using defaults",
                     other.type_str()
                 ),
             );
-            Vec::new()
+            d.post_process_prompts
         }
     };
     TextSettings {
@@ -948,6 +1010,16 @@ fn read_app(section: Option<&Table>, warnings: &mut Vec<String>) -> AppSettings 
             warnings,
         ),
         audio_feedback: read_bool(s, "app", "audio_feedback", d.audio_feedback, warnings),
+        sound_theme: read_typed(s, "app", "sound_theme", d.sound_theme, warnings),
+        audio_feedback_volume: read_f32_clamped(
+            s,
+            "app",
+            "audio_feedback_volume",
+            0.0,
+            1.0,
+            d.audio_feedback_volume,
+            warnings,
+        ),
         mute_while_recording: read_bool(
             s,
             "app",
@@ -1264,6 +1336,81 @@ fn read_f32_range(
         );
         default
     }
+}
+
+/// Like [`read_f32_range`], but an out-of-range number is pulled to the nearest bound.
+fn read_f32_clamped(
+    table: &Table,
+    section: &str,
+    key: &str,
+    min: f32,
+    max: f32,
+    default: f32,
+    warnings: &mut Vec<String>,
+) -> f32 {
+    let raw = match table.get(key) {
+        None => return default,
+        Some(Value::Float(f)) => *f as f32,
+        Some(Value::Integer(i)) => *i as f32,
+        Some(other) => {
+            push_warning(
+                warnings,
+                format!(
+                    "{section}.{key} expected number, got {}; using {default}",
+                    other.type_str()
+                ),
+            );
+            return default;
+        }
+    };
+    if !raw.is_finite() {
+        push_warning(
+            warnings,
+            format!("{section}.{key} = {raw} is not finite; using {default}"),
+        );
+        return default;
+    }
+    if !(min..=max).contains(&raw) {
+        push_warning(
+            warnings,
+            format!("{section}.{key} = {raw} out of range {min}..={max}; clamped"),
+        );
+    }
+    raw.clamp(min, max)
+}
+
+/// Reads a `model id = enum` table, skipping (with a warning) entries that do not parse.
+fn read_enum_map<T: DeserializeOwned>(
+    table: &Table,
+    section: &str,
+    key: &str,
+    warnings: &mut Vec<String>,
+) -> BTreeMap<String, T> {
+    let mut out = BTreeMap::new();
+    match table.get(key) {
+        None => {}
+        Some(Value::Table(tbl)) => {
+            for (k, v) in tbl {
+                match v.clone().try_into::<T>() {
+                    Ok(parsed) => {
+                        out.insert(k.clone(), parsed);
+                    }
+                    Err(_) => push_warning(
+                        warnings,
+                        format!("{section}.{key}.{k} = {v} is invalid; ignored"),
+                    ),
+                }
+            }
+        }
+        Some(other) => push_warning(
+            warnings,
+            format!(
+                "{section}.{key} expected table, got {}; using empty",
+                other.type_str()
+            ),
+        ),
+    }
+    out
 }
 
 fn read_string_vec(

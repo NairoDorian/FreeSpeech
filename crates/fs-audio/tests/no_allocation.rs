@@ -9,6 +9,8 @@
 //! 3. The six real-time capture primitives perform **0 heap allocations**: `FrameResampler::push`
 //!    (48 kHz -> 16 kHz), `StreamRouter::feed`, `ChunkTap::push`, `ConsumerVadGate::process_frame`,
 //!    `PreRollRing` and `SpeechClock`.
+//! 4. The capture consumer's `LiveMeterAtomics` update, and the UI's snapshot of it, perform
+//!    **0 heap allocations**.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -17,6 +19,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use fs_audio::biquad::ShelfEqParams;
+use fs_audio::meter::LiveMeterAtomics;
 use fs_audio::recorder::{
     ChunkTap, ConsumerVadGate, MAX_STREAM_SLOTS, PreRollRing, SpeechClock, StreamRouter,
     VadControls, VadPolicy,
@@ -454,6 +457,20 @@ fn pre_roll_ring_allocates_nothing_after_construction() {
     });
     assert_eq!(drained, 3 * ring.capacity());
     assert_eq!(count, 0, "PreRollRing allocated {count} times");
+}
+
+#[test]
+fn live_meter_update_and_snapshot_allocate_nothing() {
+    let meter = LiveMeterAtomics::new();
+    let frame = [0.25_f32; 256];
+    let count = allocations_of(|| {
+        for round in 0..200 {
+            meter.record_frame(&frame, if round % 2 == 0 { 0 } else { 512 }, 0.5, true);
+            std::hint::black_box(meter.snapshot());
+        }
+    });
+    assert!(meter.snapshot().kept_ms > 0);
+    assert_eq!(count, 0, "LiveMeterAtomics allocated {count} times");
 }
 
 #[test]

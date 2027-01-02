@@ -15,6 +15,12 @@ pub mod store;
 pub use audit::{ALL_SETTING_KEYS, SettingConsumer, SettingUsageRegistry};
 pub use migrate_v11::{MigrationReport, import_v11_json, import_v11_value, migrate_legacy_file};
 pub use rich::{
+    CliAgentSettings, DEFAULT_AGENT_EFFORT, DEFAULT_AGY_MODEL, DEFAULT_CLAUDE_MODEL,
+    DEFAULT_LITERT_MODEL_FILE, DEFAULT_LITERT_MODEL_REPO, DEFAULT_LITERT_PORT, LiteRtBackend,
+    LiteRtSettings, MAX_TTS_SPEED, MIN_TTS_SPEED, TtsSettings, default_post_process_prompts,
+    default_post_process_providers,
+};
+pub use rich::{
     DEFAULT_LLAMA_PORT, DEFAULT_MULTI_STT_EXTRA_MODELS, FFT_SIZES, FftBallisticsMode,
     FftDbReference, FftKaiserBetaMode, FftLoudnessMode, FftMagnitudeNorm, FftOutputBinsMode,
     FftPreset, FftScale, FftSource, FftWarpAggregation, FftWarpInterp, FftWeighting,
@@ -34,13 +40,14 @@ pub use rich::{
 };
 pub use schema::{
     Accelerator, ActivationMode, AdvancedSettings, AfterInsert, AppOverride, AppSettings,
-    ChineseScript, CornerStyle, DEFAULT_HISTORY_LIMIT, DEFAULT_LANGUAGE_DETECTION_WINDOW_SECS,
-    DEFAULT_MIC_IDLE_TIMEOUT_SECS, DEFAULT_PASTE_DELAY_MS, DEFAULT_SELECTED_LANGUAGE, DenoiseMode,
+    ChineseScript, CornerStyle, DEFAULT_AUDIO_FEEDBACK_VOLUME, DEFAULT_HISTORY_LIMIT,
+    DEFAULT_LANGUAGE_DETECTION_WINDOW_SECS, DEFAULT_MIC_IDLE_TIMEOUT_SECS, DEFAULT_PASTE_DELAY_MS,
+    DEFAULT_SELECTED_LANGUAGE, DEFAULT_VAD_HANG_MS, DEFAULT_VAD_PREFILL_MS, DenoiseMode,
     HistoryRetention, INTERFACE_COLOR_KEYS, InputSettings, InsertMethod, InterfaceSettings,
     LanguageDetectionMode, LatencyPreset, MAX_HOLD_THRESHOLD_MS, MAX_STREAMING_CHUNK_MS,
-    MAX_UI_SCALE, MAX_VAD_THRESHOLD, MIN_HOLD_THRESHOLD_MS, MIN_STREAMING_CHUNK_MS, MIN_UI_SCALE,
-    MIN_VAD_THRESHOLD, McpGrants, OverlayAnchor, OverlayMode, PostProcessProviderConfig,
-    RecognitionSettings, ResolvedTextSettings, Settings, TextSettings, Theme, UpdateChannel,
-    is_hex_color,
+    MAX_UI_SCALE, MAX_VAD_HANG_MS, MAX_VAD_PREFILL_MS, MAX_VAD_THRESHOLD, MIN_HOLD_THRESHOLD_MS,
+    MIN_STREAMING_CHUNK_MS, MIN_UI_SCALE, MIN_VAD_THRESHOLD, McpGrants, OverlayAnchor, OverlayMode,
+    PostProcessProviderConfig, RecognitionSettings, ResolvedTextSettings, Settings, SoundTheme,
+    TextSettings, Theme, UpdateChannel, is_hex_color,
 };
 pub use store::{LoadResult, load, parse_toml, save};

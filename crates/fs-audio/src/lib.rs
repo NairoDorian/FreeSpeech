@@ -17,11 +17,17 @@
 //!   `FrameDenoiser`, bounded `rtrb` [`recorder::StreamRouter`], lock-free `try_lock`
 //!   [`recorder::ChunkTap`], opt-in 2-second [`recorder::PreRollRing`], and
 //!   [`recorder::SpeechClock`].
-//! - [`wav`]: WAV I/O and verification via `hound`.
+//! - [`meter`]: lock-free [`meter::LiveMeterAtomics`] the capture consumer writes and the UI
+//!   polls.
+//! - [`playback`]: [`playback::AudioPlayer`] for feedback chimes, History WAV files and TTS PCM,
+//!   on threads that exist only while something plays.
+//! - [`wav`]: WAV I/O and verification via `hound`, other formats through `ffmpeg`.
 
 pub mod biquad;
 pub mod device;
 pub mod lanes;
+pub mod meter;
+pub mod playback;
 pub mod recorder;
 pub mod resampler;
 pub mod scope;
@@ -65,13 +71,18 @@ pub fn exit_threshold(entry_threshold: f32) -> f32 {
 pub use biquad::{BiquadCoefficients, BiquadEq, BiquadShape, BiquadState, ShelfEqParams};
 pub use device::{
     CpalDeviceInfo, default_input_endpoint, default_output_endpoint, get_cpal_host,
-    list_input_devices, list_output_devices,
+    list_input_devices,
+};
+pub use meter::{LiveMeterAtomics, LiveMeterSnapshot};
+pub use playback::{
+    AudioDeviceInfo, AudioPlayer, ChimeCue, ChimeTheme, PlaybackProgress, embedded_chime,
+    list_output_devices, play_pcm_blocking,
 };
 pub use recorder::{
     AnalysisSink, AnalysisSinkRef, AudioFrameCallback, AudioRecorder, ChunkTap, ConsumerVadGate,
     DEFAULT_SPEECH_PAUSE_HOLD_MS, DenoiseControls, MAX_STREAM_SLOTS, PRE_ROLL_SECONDS, PreRollRing,
     RecordedAudio, SpeechActivity, SpeechActivityCallback, SpeechClock, StreamRouter,
-    StreamSlotReceiver, VadControls, VadFrameCallback, VadFrameReport, VadPolicy,
+    StreamSlotReceiver, VadControls, VadFrameCallback, VadFrameReport, VadPauseCheck, VadPolicy,
     is_microphone_access_denied, is_no_input_device_error,
 };
 pub use resampler::FrameResampler;
@@ -87,4 +98,6 @@ pub use spectrum::{
     WindowKind,
 };
 pub use triple_buffer::{TripleBuffer, TripleBufferReader, TripleBufferWriter};
-pub use wav::{read_wav_samples, save_raw_wav_file, save_wav_file, verify_wav_file};
+pub use wav::{
+    decode_audio_file, read_wav_samples, save_raw_wav_file, save_wav_file, verify_wav_file,
+};

@@ -139,6 +139,7 @@ fn statistics() -> StatisticsSummary {
         average_ms: Some(260.0),
         p50_ms: Some(250.0),
         p95_ms: Some(480.0),
+        p99_ms: Some(610.0),
         maximum_ms: Some(700.0),
     };
     StatisticsSummary {
@@ -658,8 +659,11 @@ fn attribution_comes_from_the_identity_module() {
 }
 
 #[test]
-fn the_weekly_channel_has_no_persisted_value() {
-    assert_eq!(ReleaseChannel::Weekly.setting(), None);
+fn the_weekly_channel_maps_to_its_persisted_value() {
+    assert_eq!(
+        ReleaseChannel::Weekly.setting(),
+        Some(UpdateChannel::Weekly)
+    );
     assert_eq!(
         ReleaseChannel::Nightly.setting(),
         Some(UpdateChannel::Nightly)
