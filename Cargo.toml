@@ -181,7 +181,7 @@ split-debuginfo = "packed"
 # Noodle's patch of rust-i18n-support 4.2.4 (pulled by gpui-component) onto toml 1 + itertools 0.14
 # so toml 0.8 and itertools 0.11 are not double-compiled.
 rust-i18n-support = { git = "https://github.com/NairoDorian/rust-i18n", rev = "216555372cad838f57484fd01291cacf1e4d71e0" }
-# Explicit commit pin for transcribe.cpp (0.6.0-fork.3, ggml 1.4.0, TinyASR). Never use branch = "main".
-transcribe-cpp = { git = "https://github.com/NairoDorian/transcribe.cpp", rev = "3cac337ff0b8920628d44733d11ad71cd08e7384" }
-transcribe-cpp-sys = { git = "https://github.com/NairoDorian/transcribe.cpp", rev = "3cac337ff0b8920628d44733d11ad71cd08e7384" }
-transcribe-cpp-types = { git = "https://github.com/NairoDorian/transcribe.cpp", rev = "3cac337ff0b8920628d44733d11ad71cd08e7384" }
+# Explicit commit pin for transcribe.cpp (0.6.0, CPU_REPACK + Parakeet pos_emb cache + LoopGuard + P-core QoS). Never use branch = "main".
+transcribe-cpp = { git = "https://github.com/NairoDorian/transcribe.cpp", rev = "2de1efbe89f2cf05bd93e0ba66f5d480c64c854e" }
+transcribe-cpp-sys = { git = "https://github.com/NairoDorian/transcribe.cpp", rev = "2de1efbe89f2cf05bd93e0ba66f5d480c64c854e" }
+transcribe-cpp-types = { git = "https://github.com/NairoDorian/transcribe.cpp", rev = "2de1efbe89f2cf05bd93e0ba66f5d480c64c854e" }

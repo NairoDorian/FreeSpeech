@@ -20,12 +20,12 @@
         "tauri-plugin-macos-permissions-api": "git+https://github.com/NairoDorian/tauri-plugin-macos-permissions.git",
       },
       "devDependencies": {
-        "@playwright/test": "1.67.0-alpha-2026-12-31",
+        "@playwright/test": "1.67.0-alpha-2027-01-02",
         "@solidjs/vite-plugin": "3.0.1",
         "@tauri-apps/cli": "3.0.0-alpha.6",
         "@types/bun": "1.5.0",
         "@types/node": "26.6.12",
-        "bun-types": "1.5.1-canary.20261231T140934",
+        "bun-types": "1.5.1-canary.20270102T140921",
         "cheerio": "^1.2.0",
         "eslint-plugin-i18next": "^6.1.5",
         "oxlint": "1.100.0",
@@ -33,7 +33,7 @@
         "turndown": "7.2.5",
         "turndown-plugin-gfm": "^1.0.2",
         "typescript": "7.2.0-dev.20261217.1",
-        "vite": "8.4.6",
+        "vite": "8.5.0-beta.0",
       },
     },
   },
@@ -100,7 +100,7 @@
 
     "@oxlint/binding-win32-x64-msvc": ["@oxlint/binding-win32-x64-msvc@1.100.0", "", { "os": "win32", "cpu": "x64" }, "sha512-SZuxZpXZpK80I6aLa4YzV3U7CQwTpaw9yMLa0Gf7MDxD+qO3TMFbM2yZtAdiF/4SR00rYQbJN0jeg6JHf2jxCQ=="],
 
-    "@playwright/test": ["@playwright/test@1.67.0-alpha-2026-12-31", "", { "dependencies": { "playwright": "1.67.0-alpha-2026-12-31" }, "bin": { "playwright": "cli.js" } }, "sha512-lhuqbZjvyKeWq6F6kFO0xXm/gHyqofw3T0UigAL723yWeyeD/3H8inoptYZcfKV3dmKL+8HOqpI+Q3S0J2mRwg=="],
+    "@playwright/test": ["@playwright/test@1.67.0-alpha-2027-01-02", "", { "dependencies": { "playwright": "1.67.0-alpha-2027-01-02" }, "bin": { "playwright": "cli.js" } }, "sha512-arKR7AnKhOzh8VzvmzRDU5+GD+Koc69kj0HpfgC/Lf/2cJX435OifCAcZBkk6sqsSN71DpoVyukB8MP1Rg0e2g=="],
 
     "@rolldown/binding-android-arm-eabi": ["@rolldown/binding-android-arm-eabi@1.6.0", "", { "os": "android", "cpu": "arm" }, "sha512-YMjMgmqf/nk+tzo2uKPmggduG4Ep9PU55Q9neFpo1b22ptLEl0+Ojww4pPh9uFaI7En7ylfX/RUh9WU6RBGq6w=="],
 
@@ -246,7 +246,7 @@
 
     "boolbase": ["boolbase@1.0.0", "", {}, "sha512-JZOSA7Mo9sNGB8+UjSgzdLtokWAky1zbztM3WRLCbZ70/3cTANmQmOdR7y2g+J0e2WXywy1yS468tY+IruqEww=="],
 
-    "bun-types": ["bun-types@1.5.1-canary.20261231T140934", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-Kg8JlTLO87/lm09L3t7I1nu2FAWPxkDyyXFYfmdf2JmklADHJ3juAyYK6u4D6dxDpfny4e0fehdY4L5VFxEcSw=="],
+    "bun-types": ["bun-types@1.5.1-canary.20270102T140921", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-3mV/p3qfljO0ldjwM8Z/+pFe4pjDxmRdSzNY7qXmXoj081e0/F2Q7Z4YcUWCEEFFSpQ8Q7lu2pAzP7CEpvIkCQ=="],
 
     "cheerio": ["cheerio@1.2.0", "", { "dependencies": { "cheerio-select": "^2.1.0", "dom-serializer": "^2.0.0", "domhandler": "^5.0.3", "domutils": "^3.2.2", "encoding-sniffer": "^0.2.1", "htmlparser2": "^10.1.0", "parse5": "^7.3.0", "parse5-htmlparser2-tree-adapter": "^7.1.0", "parse5-parser-stream": "^7.1.2", "undici": "^7.19.0", "whatwg-mimetype": "^4.0.0" } }, "sha512-WDrybc/gKFpTYQutKIK6UvfcuxijIZfMfXaYm8NMsPQxSYvf+13fXUJ4rztGGbJcBQ/GF55gvrZ0Bc0bj/mqvg=="],
 
@@ -338,9 +338,9 @@
 
     "picomatch": ["picomatch@4.0.7", "", {}, "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA=="],
 
-    "playwright": ["playwright@1.67.0-alpha-2026-12-31", "", { "dependencies": { "playwright-core": "1.67.0-alpha-2026-12-31" }, "bin": { "playwright": "cli.js" } }, "sha512-ngpEXVlto4+6q1Fgo1usI6QaJjKN0cbWZlkjYdsSEdFJAijUdtAbqE99kl8JTy5USRYnBp5tF/QFlLs/2lqrHA=="],
+    "playwright": ["playwright@1.67.0-alpha-2027-01-02", "", { "dependencies": { "playwright-core": "1.67.0-alpha-2027-01-02" }, "bin": { "playwright": "cli.js" } }, "sha512-MCFfrXQ17H4vEVcCy0hL9nJX35BsKRGYw2E759JPEDWvvdNAlx5YMsrJkcoY8flxgq74Btr61K4WQdoJF/P9FA=="],
 
-    "playwright-core": ["playwright-core@1.67.0-alpha-2026-12-31", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-5sXLdjt5AfP8EXWPcll2wBg6Q91lR18YW6cmfIY59yazI/yZmxgzlQS2/ZbSPJDIWSWSoZwEMHq5dN9CWH9/Ug=="],
+    "playwright-core": ["playwright-core@1.67.0-alpha-2027-01-02", "", { "bin": { "playwright-core": "cli.js" } }, "sha512-h8N9J0wkY8XXXqW3RIQfETnfv6QK7GAKwA7cTsJ6IyFcCzMGZtMeOHlA4MHJ8/sXIm3z9eq/FkWUGg0f+22f4Q=="],
 
     "postcss": ["postcss@8.5.35", "", { "dependencies": { "nanoid": "^3.3.20", "picocolors": "^1.1.1", "source-map-js": "^1.3.0" } }, "sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA=="],
 
@@ -380,7 +380,7 @@
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
 
-    "vite": ["vite@8.4.6", "", { "dependencies": { "lightningcss": "^1.33.0", "picomatch": "^4.0.7", "postcss": "^8.5.35", "rolldown": "~1.6.0", "tinyglobby": "^0.2.17" }, "optionalDependencies": { "fsevents": "~2.3.3", "napi-windows-process-start-time": "^0.1.0" }, "peerDependencies": { "@types/node": "^20.19.0 || >=22.12.0", "@vitejs/devtools": "^0.7.1 || ^0.8.0 || ^0.9.0", "esbuild": "^0.27.0 || ^0.28.0", "jiti": ">=1.21.0", "less": "^4.0.0", "sass": "^1.70.0", "sass-embedded": "^1.70.0", "stylus": ">=0.54.8", "sugarss": "^5.0.0", "terser": "^5.16.0", "tsx": "^4.8.1", "yaml": "^2.4.2" }, "optionalPeers": ["@types/node", "@vitejs/devtools", "esbuild", "jiti", "less", "sass", "sass-embedded", "stylus", "sugarss", "terser", "tsx", "yaml"], "bin": { "vite": "bin/vite.js" } }, "sha512-b1z0zEJbkB03Zew5iB1JBhEDjfukt/W8pSMyfe+nkXt6H5Etws8QMNrupnu2+sbvy8zwHmW7He47DrYXSgpdAw=="],
+    "vite": ["vite@8.5.0-beta.0", "", { "dependencies": { "lightningcss": "^1.33.0", "picomatch": "^4.0.7", "postcss": "^8.5.35", "rolldown": "~1.6.0", "tinyglobby": "^0.2.17" }, "optionalDependencies": { "fsevents": "~2.3.3", "napi-windows-process-start-time": "^0.1.0" }, "peerDependencies": { "@types/node": "^20.19.0 || >=22.12.0", "@vitejs/devtools": "^0.7.1 || ^0.8.0 || ^0.9.0", "esbuild": "^0.27.0 || ^0.28.0", "jiti": ">=1.21.0", "less": "^4.0.0", "sass": "^1.70.0 || ^2.0.0", "sass-embedded": "^1.70.0 || ^2.0.0", "stylus": ">=0.54.8", "sugarss": "^5.0.0", "terser": "^5.16.0", "tsx": "^4.8.1", "yaml": "^2.4.2" }, "optionalPeers": ["@types/node", "@vitejs/devtools", "esbuild", "jiti", "less", "sass", "sass-embedded", "stylus", "sugarss", "terser", "tsx", "yaml"], "bin": { "vite": "bin/vite.js" } }, "sha512-CPI/y1iisb0wlumAq3tpNMGL7koW2bnrF18fxOGV5SpKYLgvV5f+NdziV7JfZop/cjsXSDCLJ7AnT6Cu5GoHxQ=="],
 
     "vitefu": ["vitefu@1.1.4", "", { "peerDependencies": { "vite": "^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0" }, "optionalPeers": ["vite"] }, "sha512-qbEIDswfXH3x3IYRMScl/bf1AVW0dn7Z8qkr7g7nohkusfuC7tcFa7t5EoTOz60AunosLM9sDrDjHxsX+Up+CQ=="],
 

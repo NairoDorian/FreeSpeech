@@ -76,12 +76,12 @@
     "tauri-plugin-macos-permissions-api": "git+https://github.com/NairoDorian/tauri-plugin-macos-permissions.git"
   },
   "devDependencies": {
-    "@playwright/test": "1.67.0-alpha-2026-12-31",
+    "@playwright/test": "1.67.0-alpha-2027-01-02",
     "@solidjs/vite-plugin": "3.0.1",
     "@tauri-apps/cli": "3.0.0-alpha.6",
     "@types/bun": "1.5.0",
     "@types/node": "26.6.12",
-    "bun-types": "1.5.1-canary.20261231T140934",
+    "bun-types": "1.5.1-canary.20270102T140921",
     "cheerio": "^1.2.0",
     "eslint-plugin-i18next": "^6.1.5",
     "oxlint": "1.100.0",
@@ -89,6 +89,6 @@
     "turndown": "7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
     "typescript": "7.2.0-dev.20261217.1",
-    "vite": "8.4.6"
+    "vite": "8.5.0-beta.0"
   }
 }
