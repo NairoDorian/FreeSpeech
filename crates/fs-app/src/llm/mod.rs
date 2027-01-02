@@ -29,8 +29,9 @@ pub use http::{
 };
 pub use litert::{
     GEMMA4_PRESETS, Gemma4Preset, LITERT_EXE, LiteRtSupervisor, backend_accelerator_hint,
-    backend_cli_flag, build_run_args, build_serve_args, find_gemma4_preset, import_gemma_model,
-    probe_litert_binary, run_one_shot,
+    backend_cli_flag, build_litert_config_json, build_run_args, build_serve_args,
+    find_gemma4_preset, import_gemma_model, import_preset_via_cli, probe_litert_binary,
+    run_one_shot,
 };
 pub use llama::{
     DEFAULT_IDLE_STOP, LOG_CAPACITY, LlamaLease, LlamaStatus, LlamaSupervisor, NoSpawnHook,

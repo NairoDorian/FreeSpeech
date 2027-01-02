@@ -53,7 +53,7 @@ pub const GEMMA4_PRESETS: &[Gemma4Preset] = &[
         id: "gemma-4-E2B-it",
         repo: "litert-community/gemma-4-E2B-it-litert-lm",
         filename: "gemma-4-E2B-it.litertlm",
-        approx_size_gb: "~2.2 GB",
+        approx_size_gb: "~2.3 GB",
         description: "Fast edge cleanup and Multi-STT merge",
         recommended: false,
     },
@@ -61,7 +61,7 @@ pub const GEMMA4_PRESETS: &[Gemma4Preset] = &[
         id: "gemma-4-E4B-it",
         repo: "litert-community/gemma-4-E4B-it-litert-lm",
         filename: "gemma-4-E4B-it.litertlm",
-        approx_size_gb: "~3.8 GB",
+        approx_size_gb: "~3.5 GB",
         description: "Recommended default desktop brain",
         recommended: true,
     },
@@ -74,11 +74,11 @@ pub const GEMMA4_PRESETS: &[Gemma4Preset] = &[
         recommended: false,
     },
     Gemma4Preset {
-        id: "gemma-4-26B-it",
-        repo: "litert-community/gemma-4-26B-it-litert-lm",
-        filename: "gemma-4-26B-it.litertlm",
-        approx_size_gb: "~15.5 GB",
-        description: "MoE flagship quality",
+        id: "gemma-4-26B-A4B-it",
+        repo: "litert-community/gemma-4-26B-A4B-it-litert-lm",
+        filename: "gemma-4-26B-A4B-it.litertlm",
+        approx_size_gb: "~16.9 GB",
+        description: "MoE flagship quality (16+ GB VRAM)",
         recommended: false,
     },
 ];
@@ -86,27 +86,31 @@ pub const GEMMA4_PRESETS: &[Gemma4Preset] = &[
 /// Looks up a curated Gemma 4 preset by its model ID (ASCII case-insensitive).
 #[must_use]
 pub fn find_gemma4_preset(id: &str) -> Option<&'static Gemma4Preset> {
-    GEMMA4_PRESETS
-        .iter()
-        .find(|preset| preset.id.eq_ignore_ascii_case(id.trim()))
+    let trimmed = id.trim();
+    GEMMA4_PRESETS.iter().find(|preset| {
+        preset.id.eq_ignore_ascii_case(trimmed)
+            || (trimmed.eq_ignore_ascii_case("gemma-4-26B-it")
+                && preset.id == "gemma-4-26B-A4B-it")
+    })
 }
 
-/// Maps a [`LiteRtBackend`] setting to the `litert-lm` CLI `--backend` flag.
+/// Maps a [`LiteRtBackend`] setting to the real `litert-lm 0.21+` `--backend` /
+/// `config.json` enum (`"cpu" | "gpu" | "npu"`).
 ///
-/// Specific desktop accelerators map to the runtime's primary execution class
-/// (`"gpu"` / `"npu"` / `"cpu"` / `"auto"`), paired with [`backend_accelerator_hint`]
-/// so vendor delegates (TensorRT-RTX, Vulkan, DirectX 12, OpenVINO NPU, Core ML)
-/// receive explicit delegate preferences without breaking unknown CLI flags.
+/// - [`LiteRtBackend::Auto`] returns `None` (omitted so `litert-lm` chooses its
+///   own default — `litert-lm` rejects `"auto"` as an invalid enum value).
+/// - [`LiteRtBackend::TensorRtRtx`] maps to `Some("npu")` per Google AI Edge's
+///   TensorRT-RTX dispatch architecture (`ai-edge-litert-sdk-nvidia`), whereas
+///   `"gpu"` selects LiteRT's ML Drift WebGPU/D3D12 delegate.
 #[must_use]
-pub fn backend_cli_flag(backend: LiteRtBackend) -> &'static str {
+pub fn backend_cli_flag(backend: LiteRtBackend) -> Option<&'static str> {
     match backend {
-        LiteRtBackend::Auto => "auto",
-        LiteRtBackend::Gpu
-        | LiteRtBackend::TensorRtRtx
-        | LiteRtBackend::Vulkan
-        | LiteRtBackend::DirectX12 => "gpu",
-        LiteRtBackend::OpenVinoNpu | LiteRtBackend::CoreMl => "npu",
-        LiteRtBackend::Cpu => "cpu",
+        LiteRtBackend::Auto => None,
+        LiteRtBackend::TensorRtRtx | LiteRtBackend::OpenVinoNpu | LiteRtBackend::CoreMl => {
+            Some("npu")
+        }
+        LiteRtBackend::Gpu | LiteRtBackend::Vulkan | LiteRtBackend::DirectX12 => Some("gpu"),
+        LiteRtBackend::Cpu => Some("cpu"),
     }
 }
 
@@ -160,6 +164,12 @@ fn default_litert_install_candidates() -> Vec<PathBuf> {
     {
         if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
             let base = PathBuf::from(local_app_data);
+            dirs.push(
+                base.join("FreeSpeech")
+                    .join("litert-venv")
+                    .join("Scripts")
+                    .join(LITERT_EXE),
+            );
             dirs.push(base.join("litert-lm").join(LITERT_EXE));
             dirs.push(base.join("litert-lm").join("bin").join(LITERT_EXE));
             dirs.push(base.join("Programs").join("litert-lm").join(LITERT_EXE));
@@ -212,6 +222,17 @@ fn model_target(settings: &LiteRtSettings) -> String {
 }
 
 fn model_display_id(settings: &LiteRtSettings) -> String {
+    // `litert-lm serve` resolves `model` via `Model.from_model_reference`:
+    // an explicit on-disk `.litertlm` path works directly, while an imported
+    // model is addressed by its registered ID (the file stem).
+    if let Some(path) = settings
+        .model_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return path.to_owned();
+    }
     let target = model_target(settings);
     if let Some(stem) = Path::new(&target)
         .file_stem()
@@ -223,46 +244,182 @@ fn model_display_id(settings: &LiteRtSettings) -> String {
     target
 }
 
-/// Pure command-line builder for `litert-lm serve` bound strictly to `127.0.0.1:<port>`.
+/// Builds the JSON configuration document consumed by `litert-lm serve --config <file>`.
+///
+/// Matches `litert-lm 0.21+`'s `config_schema.json`:
+/// - `default.backend`: `"cpu" | "gpu" | "npu"` (omitted when `Auto`)
+/// - `default.cache`: `"disk"` (caches compiled TensorRT-RTX / WebGPU artifacts)
+/// - `default.thinking`: `false` (avoids chain-of-thought latency during dictation cleanup)
+/// - `default.speculative_decoding`: `"adaptive"` when enabled, `"off"` otherwise
+/// - `default.max_num_tokens`: included only when `>= 1024` (KV cache budget)
 #[must_use]
-pub fn build_serve_args(settings: &LiteRtSettings, port: u16) -> Vec<OsString> {
-    let mut args: Vec<OsString> = vec![
+pub fn build_litert_config_json(settings: &LiteRtSettings) -> String {
+    let mut default_cfg = serde_json::Map::new();
+    if let Some(backend) = backend_cli_flag(settings.backend) {
+        default_cfg.insert(
+            "backend".to_owned(),
+            serde_json::Value::String(backend.to_owned()),
+        );
+    }
+    default_cfg.insert(
+        "cache".to_owned(),
+        serde_json::Value::String("disk".to_owned()),
+    );
+    default_cfg.insert("thinking".to_owned(), serde_json::Value::Bool(false));
+    default_cfg.insert(
+        "speculative_decoding".to_owned(),
+        serde_json::Value::String(
+            if settings.speculative_decoding {
+                "adaptive"
+            } else {
+                "off"
+            }
+            .to_owned(),
+        ),
+    );
+    if settings.max_tokens >= 1024 {
+        default_cfg.insert(
+            "max_num_tokens".to_owned(),
+            serde_json::Value::Number(settings.max_tokens.into()),
+        );
+    }
+    let mut root = serde_json::Map::new();
+    root.insert("default".to_owned(), serde_json::Value::Object(default_cfg));
+    serde_json::to_string_pretty(&serde_json::Value::Object(root))
+        .unwrap_or_else(|_| r#"{"default":{"cache":"disk","thinking":false}}"#.to_owned())
+}
+
+fn supervisor_config_path(port: u16) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "freespeech-litert-{}-{port}.json",
+        std::process::id()
+    ))
+}
+
+/// Pure command-line builder for `litert-lm serve` bound strictly to `127.0.0.1:<port>`.
+///
+/// `litert-lm 0.21+` reads backend, cache, thinking, and speculative-decoding
+/// preferences from `--config <file>` rather than CLI flags on `serve`.
+#[must_use]
+pub fn build_serve_args(_settings: &LiteRtSettings, port: u16, config_path: &Path) -> Vec<OsString> {
+    vec![
         OsString::from("serve"),
-        OsString::from(format!("--backend={}", backend_cli_flag(settings.backend))),
+        OsString::from("--config"),
+        config_path.as_os_str().to_os_string(),
         OsString::from("--host"),
         OsString::from("127.0.0.1"),
         OsString::from("--port"),
         OsString::from(port.to_string()),
-    ];
-    if settings.speculative_decoding {
-        args.push(OsString::from("--speculative-decoding=on"));
-    }
-    if settings.max_tokens > 0 {
-        args.push(OsString::from("--max-tokens"));
-        args.push(OsString::from(settings.max_tokens.to_string()));
-    }
-    args.push(OsString::from(model_target(settings)));
-    args
+    ]
 }
 
-/// Pure command-line builder for `litert-lm run` (one-shot stdin mode).
+/// Pure command-line builder for `litert-lm run` (one-shot piped stdin mode).
 ///
 /// User transcripts are never placed in argv; they are piped strictly on stdin.
 #[must_use]
 pub fn build_run_args(settings: &LiteRtSettings) -> Vec<OsString> {
-    let mut args: Vec<OsString> = vec![
-        OsString::from("run"),
-        OsString::from(format!("--backend={}", backend_cli_flag(settings.backend))),
-    ];
-    if settings.speculative_decoding {
-        args.push(OsString::from("--speculative-decoding=on"));
+    let mut args: Vec<OsString> = vec![OsString::from("run")];
+    if let Some(backend) = backend_cli_flag(settings.backend) {
+        args.push(OsString::from(format!("--backend={backend}")));
     }
-    if settings.max_tokens > 0 {
-        args.push(OsString::from("--max-tokens"));
+    args.push(OsString::from("--cache=disk"));
+    args.push(OsString::from("--thinking=false"));
+    if settings.speculative_decoding {
+        args.push(OsString::from("--speculative-decoding=adaptive"));
+    }
+    if settings.max_tokens >= 1024 {
+        args.push(OsString::from("--max-num-tokens"));
         args.push(OsString::from(settings.max_tokens.to_string()));
     }
-    args.push(OsString::from(model_target(settings)));
+    args.push(OsString::from(model_display_id(settings)));
     args
+}
+
+/// Downloads and registers a curated Gemma 4 preset via `litert-lm import`.
+///
+/// Runs `litert-lm import --from-huggingface-repo=<repo> <filename> <id>` so the
+/// model lands in LiteRT-LM's local registry and is immediately served by
+/// `litert-lm serve` under `preset.id`.
+///
+/// # Errors
+/// `llm.cancelled`, `llm.litert_not_found`, `llm.spawn`, `llm.litert_failed`.
+pub fn import_preset_via_cli(
+    settings: &LiteRtSettings,
+    preset: &Gemma4Preset,
+    cancel: &AtomicBool,
+) -> Result<String, FsError> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(cancelled_error());
+    }
+    let exe =
+        probe_litert_binary(settings.binary_path.as_deref().unwrap_or("")).ok_or_else(|| {
+            FsError::new("llm.litert_not_found", "litert-lm executable was not found")
+                .with_remedy("Install litert-lm or set its binary path in LiteRT-LM settings")
+        })?;
+    let mut command = Command::new(&exe);
+    command
+        .arg("import")
+        .arg(format!("--from-huggingface-repo={}", preset.repo))
+        .arg(preset.filename)
+        .arg(preset.id)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(|e| {
+        FsError::from_io("llm.spawn", format!("could not start {}", exe.display()), e)
+    })?;
+    let stderr_pipe = child.stderr.take();
+    let stderr_thread = std::thread::Builder::new()
+        .name("litert-import-err".into())
+        .spawn(move || {
+            let mut out = Vec::new();
+            if let Some(pipe) = stderr_pipe {
+                let _ = pipe.take(MAX_STDERR_BYTES).read_to_end(&mut out);
+            }
+            out
+        })
+        .ok();
+    let status = loop {
+        if cancel.load(Ordering::Acquire) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(cancelled_error());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(CANCEL_POLL),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(FsError::from_io(
+                    "llm.litert_failed",
+                    "failed waiting for litert-lm import",
+                    e,
+                ));
+            }
+        }
+    };
+    let stderr_bytes = stderr_thread
+        .and_then(|t| t.join().ok())
+        .unwrap_or_default();
+    if !status.success() {
+        let raw_err = String::from_utf8_lossy(&stderr_bytes);
+        let clean = sanitize_control_bytes(raw_err.trim());
+        let redacted = redact_secrets(&clean);
+        let preview: String = redacted.chars().take(300).collect();
+        let msg = if preview.is_empty() {
+            format!("litert-lm import exited with {status}")
+        } else {
+            format!("litert-lm import exited with {status}: {preview}")
+        };
+        return Err(FsError::new("llm.litert_failed", msg));
+    }
+    Ok(preset.id.to_owned())
 }
 
 /// Validates and safely imports a local Gemma 4 / LiteRT model file into
@@ -404,6 +561,8 @@ struct RunningLiteRt {
     port: u16,
     exe: PathBuf,
     args: Vec<OsString>,
+    config_json: String,
+    config_path: PathBuf,
     ready: bool,
 }
 
@@ -435,6 +594,7 @@ impl LiteRtState {
         if let Some(mut running) = self.running.take() {
             let _ = running.child.kill();
             let _ = running.child.wait();
+            let _ = std::fs::remove_file(&running.config_path);
         }
     }
 
@@ -607,7 +767,9 @@ impl LiteRtSupervisor {
             state.last_used = Instant::now();
         }
 
-        let args = build_serve_args(settings, settings.port);
+        let config_path = supervisor_config_path(settings.port);
+        let config_json = build_litert_config_json(settings);
+        let args = build_serve_args(settings, settings.port, &config_path);
         let configured_bin = settings.binary_path.as_deref().unwrap_or("");
 
         // Fast path: already running under us or externally on the target port.
@@ -620,6 +782,7 @@ impl LiteRtSupervisor {
             if let Some(running) = &state.running
                 && running.port == settings.port
                 && running.args == args
+                && running.config_json == config_json
                 && exe.as_deref().is_none_or(|e| e == running.exe.as_path())
             {
                 state.last_used = Instant::now();
@@ -655,7 +818,15 @@ impl LiteRtSupervisor {
                     .with_remedy("Stop the other server or choose another LiteRT-LM port"));
                 }
 
-                self.spawn_locked(&exe, &args, settings)?;
+                std::fs::write(&config_path, &config_json).map_err(|e| {
+                    FsError::from_io(
+                        "llm.spawn",
+                        format!("could not write LiteRT config {}", config_path.display()),
+                        e,
+                    )
+                })?;
+
+                self.spawn_locked(&exe, &args, config_json, config_path, settings)?;
             }
         }
 
@@ -668,6 +839,8 @@ impl LiteRtSupervisor {
         &self,
         exe: &Path,
         args: &[OsString],
+        config_json: String,
+        config_path: PathBuf,
         settings: &LiteRtSettings,
     ) -> Result<(), FsError> {
         let mut command = Command::new(exe);
@@ -747,6 +920,8 @@ impl LiteRtSupervisor {
                 port: settings.port,
                 exe: exe.to_path_buf(),
                 args: args.to_vec(),
+                config_json,
+                config_path,
                 ready: false,
             });
             state.generation
@@ -1028,15 +1203,16 @@ mod tests {
     #[test]
     fn backend_flags_cover_all_variants() {
         let cases = [
-            (LiteRtBackend::Auto, "auto", None),
-            (LiteRtBackend::Gpu, "gpu", None),
-            (LiteRtBackend::TensorRtRtx, "gpu", Some("tensorrt_rtx")),
-            (LiteRtBackend::Vulkan, "gpu", Some("vulkan")),
-            (LiteRtBackend::DirectX12, "gpu", Some("directx12")),
-            (LiteRtBackend::OpenVinoNpu, "npu", Some("openvino_npu")),
-            (LiteRtBackend::CoreMl, "npu", Some("coreml")),
-            (LiteRtBackend::Cpu, "cpu", None),
+            (LiteRtBackend::Auto, None, None),
+            (LiteRtBackend::Gpu, Some("gpu"), None),
+            (LiteRtBackend::TensorRtRtx, Some("npu"), Some("tensorrt_rtx")),
+            (LiteRtBackend::Vulkan, Some("gpu"), Some("vulkan")),
+            (LiteRtBackend::DirectX12, Some("gpu"), Some("directx12")),
+            (LiteRtBackend::OpenVinoNpu, Some("npu"), Some("openvino_npu")),
+            (LiteRtBackend::CoreMl, Some("npu"), Some("coreml")),
+            (LiteRtBackend::Cpu, Some("cpu"), None),
         ];
+        let cfg_path = Path::new("/tmp/litert-test.json");
         for (backend, expected_flag, expected_hint) in cases {
             assert_eq!(backend_cli_flag(backend), expected_flag);
             assert_eq!(backend_accelerator_hint(backend), expected_hint);
@@ -1044,27 +1220,46 @@ mod tests {
             let settings = LiteRtSettings {
                 backend,
                 speculative_decoding: true,
+                max_tokens: 4096,
                 model_path: Some("/models/gemma-4-E4B-it.litertlm".to_owned()),
                 ..LiteRtSettings::default()
             };
-            let serve = as_strings(build_serve_args(&settings, 18081));
+            let cfg: serde_json::Value =
+                serde_json::from_str(&build_litert_config_json(&settings)).unwrap();
+            assert_eq!(
+                cfg["default"].get("backend").and_then(|v| v.as_str()),
+                expected_flag
+            );
+            assert_eq!(cfg["default"]["cache"], "disk");
+            assert_eq!(cfg["default"]["thinking"], false);
+            assert_eq!(cfg["default"]["speculative_decoding"], "adaptive");
+            assert_eq!(cfg["default"]["max_num_tokens"], 4096);
+
+            let serve = as_strings(build_serve_args(&settings, 18081, cfg_path));
             assert_eq!(serve[0], "serve");
-            assert_eq!(serve[1], format!("--backend={expected_flag}"));
+            assert!(serve.contains(&"--config".to_owned()));
             assert!(serve.contains(&"--host".to_owned()));
             assert!(serve.contains(&"127.0.0.1".to_owned()));
             assert!(serve.contains(&"--port".to_owned()));
             assert!(serve.contains(&"18081".to_owned()));
-            assert!(serve.contains(&"--speculative-decoding=on".to_owned()));
-            assert_eq!(
-                serve.last().map(String::as_str),
-                Some("/models/gemma-4-E4B-it.litertlm")
-            );
+            assert!(!serve.iter().any(|a| a.starts_with("--backend")));
 
             let run = as_strings(build_run_args(&settings));
             assert_eq!(run[0], "run");
-            assert_eq!(run[1], format!("--backend={expected_flag}"));
-            assert!(run.contains(&"--speculative-decoding=on".to_owned()));
+            if let Some(flag) = expected_flag {
+                assert!(run.contains(&format!("--backend={flag}")));
+            } else {
+                assert!(!run.iter().any(|a| a.starts_with("--backend")));
+            }
+            assert!(run.contains(&"--cache=disk".to_owned()));
+            assert!(run.contains(&"--thinking=false".to_owned()));
+            assert!(run.contains(&"--speculative-decoding=adaptive".to_owned()));
+            assert!(run.contains(&"--max-num-tokens".to_owned()));
             assert!(!run.contains(&"--port".to_owned()));
+            assert_eq!(
+                run.last().map(String::as_str),
+                Some("/models/gemma-4-E4B-it.litertlm")
+            );
         }
     }
 
@@ -1073,12 +1268,16 @@ mod tests {
         let settings = LiteRtSettings {
             backend: LiteRtBackend::Cpu,
             speculative_decoding: false,
+            max_tokens: 512,
             ..LiteRtSettings::default()
         };
-        let serve = as_strings(build_serve_args(&settings, 18085));
-        assert!(!serve.iter().any(|a| a.contains("speculative-decoding")));
+        let cfg: serde_json::Value =
+            serde_json::from_str(&build_litert_config_json(&settings)).unwrap();
+        assert_eq!(cfg["default"]["speculative_decoding"], "off");
+        assert!(cfg["default"].get("max_num_tokens").is_none());
         let run = as_strings(build_run_args(&settings));
         assert!(!run.iter().any(|a| a.contains("speculative-decoding")));
+        assert!(!run.iter().any(|a| a.contains("max-num-tokens")));
     }
 
     #[test]
