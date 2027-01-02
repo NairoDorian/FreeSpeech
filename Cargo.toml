@@ -1,0 +1,146 @@
+# FreeSpeech pure-Rust + GPUI workspace (docs/2027-01-freespeech-gpui-master-plan.md).
+# `src-tauri` stays excluded during Phases 0-5 so Tauri 3 alpha never conflicts with gpui-kit
+# while v0.11.x remains shippable until Phase 6 cutover.
+
+[workspace]
+resolver = "3"
+members = [
+    "crates/fs-platform",
+    "apps/freespeech-spike",
+]
+exclude = ["src-tauri"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/NairoDorian/FreeSpeech"
+publish = false
+
+[workspace.dependencies]
+fs-platform = { path = "crates/fs-platform", version = "0.0.0" }
+
+# GPUI umbrella — pinned exact; never pin or bump `gpui` independently (Noodle D-13).
+gpui-kit = "=1.2.0"
+
+# Feature alignment (Noodle plans/40 §1.3): keep getrandom unified across dev & test builds so
+# GPUI (accesskit -> uuid -> getrandom) never forks into a second build variant.
+getrandom = { version = "0.4.4", features = ["std", "sys_rng"] }
+
+# Core utilities
+anyhow = "1.0.105"
+async-channel = "2.5.0"
+chrono = "0.4.46"
+clap = { version = "4.6.10", features = ["derive"] }
+dirs = "7.0.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
+log = "0.4.35"
+raw-window-handle = "0.6.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+sha2 = "0.11.3"
+thiserror = "2.0.24"
+toml = { version = "1.2.3", default-features = false, features = ["std", "serde", "parse", "display"] }
+
+# Audio & speech
+cpal = { version = "0.18.2", default-features = false }
+rtrb = "0.4.1"
+rubato = "5.2.0"
+hound = "3.5.1"
+transcribe-cpp = { version = "*", default-features = false }
+
+# OS integration
+arboard = "3.7.0"
+auto-launch = "0.6.1"
+enigo = "0.6.1"
+global-hotkey = "0.10.0"
+handy-keys = "0.3.6"
+open = "5.4.5"
+rfd = "0.17.2"
+sys-locale = "0.3.2"
+tray-icon = { version = "0.29.0", default-features = false }
+
+# Windows Win32 (aligned with gpui_renderer_d3d11 0.3.0)
+windows-core = "0.62"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+winreg = "0.56.0"
+
+# macOS
+objc2 = "0.6.5"
+objc2-foundation = "0.3.2"
+objc2-app-kit = "0.3.2"
+objc2-service-management = "0.3.2"
+core-graphics = "0.25.0"
+core-foundation = "0.10.1"
+
+# Linux
+libc = "0.2.191"
+
+# HTTP / Updater / MCP
+minisign-verify = "0.3.2"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls", "webpki-roots", "json", "gzip"] }
+rmcp = { version = "3.17.0", default-features = false, features = ["server", "macros", "transport-io"] }
+tokio = { version = "1.55.1", default-features = false, features = ["rt", "time", "net", "io-util", "process", "macros"] }
+
+# Storage
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite_migration = "2.9.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+opt-level = 1
+
+# Keep GPUI and audio/DSP dependencies smooth in dev while our crates rebuild fast.
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.dev-release]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = false
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+debug = "line-tables-only"
+split-debuginfo = "packed"
+
+[patch.crates-io]
+# Noodle's patch of rust-i18n-support 4.2.4 (pulled by gpui-component) onto toml 1 + itertools 0.14
+# so toml 0.8 and itertools 0.11 are not double-compiled.
+rust-i18n-support = { git = "https://github.com/NairoDorian/rust-i18n", rev = "216555372cad838f57484fd01291cacf1e4d71e0" }
+# Explicit commit pin for transcribe.cpp (0.6.0-fork.3, ggml 1.4.0, TinyASR). Never use branch = "main".
+transcribe-cpp = { git = "https://github.com/NairoDorian/transcribe.cpp", rev = "3cac337ff0b8920628d44733d11ad71cd08e7384" }
+transcribe-cpp-sys = { git = "https://github.com/NairoDorian/transcribe.cpp", rev = "3cac337ff0b8920628d44733d11ad71cd08e7384" }
+transcribe-cpp-types = { git = "https://github.com/NairoDorian/transcribe.cpp", rev = "3cac337ff0b8920628d44733d11ad71cd08e7384" }

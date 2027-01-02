@@ -186,6 +186,36 @@ const EXEMPTIONS: Exemption[] = [
     reason: "Generated lockfile entry for the crate above.",
   },
   {
+    file: "Cargo.toml",
+    allow: /handy-keys/,
+    reason: "Workspace dependency line for the upstream handy-keys crate.",
+  },
+  {
+    file: "Cargo.lock",
+    allow: /handy-keys/,
+    reason:
+      "Generated workspace lockfile entry for the upstream handy-keys crate.",
+  },
+  {
+    file: "apps/",
+    allow: /handy[_-]keys/,
+    reason: "References the upstream handy-keys keyboard crate.",
+  },
+  {
+    file: "crates/",
+    allow:
+      /handy[_-]keys|handy-computer|blob\.handy\.computer|com\.pais\.handy|Handy Portable Mode/,
+    reason:
+      "External crate name, upstream HF/CDN model hosts, and legacy data/portable migration markers.",
+  },
+  {
+    file: "xtask/",
+    allow:
+      /handy[_-]keys|cjpais\/Handy|upstream Handy|transcribe_cpp_cache|docs\/upstream-watch\.json|"handy"/,
+    reason:
+      "Upstream crate, upstream Handy repository tracking, and transcribe.cpp's cache root.",
+  },
+  {
     file: "src-tauri/src/catalog/",
     allow: /handy-computer|blob\.handy\.computer/,
     reason:
