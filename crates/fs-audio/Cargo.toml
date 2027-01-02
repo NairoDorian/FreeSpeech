@@ -1,0 +1,26 @@
+[package]
+name = "fs-audio"
+description = "Layer 3 pure-Rust audio capture, resampling, zero-alloc AVX2 Multi-FFT spectrum analyzer, and lock-free OverlayScope/Live-FFT triple buffers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+fs-core.workspace = true
+anyhow.workspace = true
+cpal.workspace = true
+hound.workspace = true
+log.workspace = true
+rtrb.workspace = true
+rubato.workspace = true
+rustfft.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[lints]
+workspace = true

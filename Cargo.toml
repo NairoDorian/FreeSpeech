@@ -8,6 +8,7 @@ members = [
     "crates/fs-core",
     "crates/fs-settings",
     "crates/fs-store",
+    "crates/fs-audio",
     "crates/fs-platform",
     "apps/freespeech-spike",
     "xtask",
@@ -25,6 +26,7 @@ publish = false
 fs-core = { path = "crates/fs-core", version = "0.0.0" }
 fs-settings = { path = "crates/fs-settings", version = "0.0.0" }
 fs-store = { path = "crates/fs-store", version = "0.0.0" }
+fs-audio = { path = "crates/fs-audio", version = "0.0.0" }
 fs-platform = { path = "crates/fs-platform", version = "0.0.0" }
 
 # GPUI umbrella — pinned exact; never pin or bump `gpui` independently (Noodle D-13).
@@ -53,6 +55,7 @@ toml = { version = "1.2.3", default-features = false, features = ["std", "serde"
 cpal = { version = "0.18.2", default-features = false }
 rtrb = "0.4.1"
 rubato = "5.2.0"
+rustfft = "6.4.1"
 hound = "3.5.1"
 transcribe-cpp = { version = "=0.6.0", default-features = false }
 
