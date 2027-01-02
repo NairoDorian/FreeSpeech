@@ -1,6 +1,6 @@
 [package]
 name = "fs-platform"
-description = "OS integration boundary for the GPUI workspace: overlay hooks, tray, hotkeys, windowing, paths."
+description = "OS integration boundary for the GPUI workspace: overlay hooks, tray, hotkeys, paste/foreground app, single-instance, autostart, job objects, dialogs, paths."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,16 +9,26 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+arboard.workspace = true
 async-channel.workspace = true
 dirs.workspace = true
+fs-core.workspace = true
+handy-keys.workspace = true
 log.workspace = true
 raw-window-handle.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 tray-icon.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
 windows-core.workspace = true
 winreg.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+enigo.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
@@ -28,6 +38,7 @@ core-graphics.workspace = true
 core-foundation.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+arboard = { workspace = true, features = ["wayland-data-control"] }
 libc.workspace = true
 tray-icon = { workspace = true, features = ["ksni"] }
 

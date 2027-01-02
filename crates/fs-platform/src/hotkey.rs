@@ -543,10 +543,7 @@ mod tests {
             normalize_hotkey("ctrl+nosuchkey"),
             Err(HotkeyError::Invalid { .. })
         ));
-        assert_eq!(
-            normalize_hotkey("fn+f5").is_ok(),
-            cfg!(target_os = "macos")
-        );
+        assert_eq!(normalize_hotkey("fn+f5").is_ok(), cfg!(target_os = "macos"));
     }
 
     #[test]

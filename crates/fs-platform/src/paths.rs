@@ -24,6 +24,7 @@ use fs_core::identity::{IDENTIFIER, LEGACY_PORTABLE_MARKERS, PORTABLE_MARKER};
 
 /// Operating system family whose directory conventions apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
 enum Os {
     Windows,
     MacOs,
@@ -373,9 +374,6 @@ mod tests {
         let roaming = std::env::var_os("APPDATA").expect("APPDATA");
         let local = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
         assert_eq!(paths.data, Path::new(&roaming).join(IDENTIFIER));
-        assert_eq!(
-            paths.logs,
-            Path::new(&local).join(IDENTIFIER).join("logs")
-        );
+        assert_eq!(paths.logs, Path::new(&local).join(IDENTIFIER).join("logs"));
     }
 }
