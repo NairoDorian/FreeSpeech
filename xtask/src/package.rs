@@ -3,6 +3,7 @@
 //! generation matching the v0.11.0 Tauri updater contract (`crates/fs-update`).
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Read as _;
@@ -19,6 +20,14 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 const INSTALLER_NSI: &str = "packaging/windows/installer.nsi";
+const INSTALLER_ICON: &str = "apps/freespeech/assets/icon.ico";
+const LICENSE_FILE: &str = "LICENSE";
+
+/// Where the NSIS setup puts `makensis`; it does not add itself to `PATH`.
+const MAKENSIS_FALLBACKS: &[&str] = &[
+    r"C:\Program Files (x86)\NSIS\makensis.exe",
+    r"C:\Program Files\NSIS\makensis.exe",
+];
 
 #[derive(Args, Debug, Clone)]
 pub struct PackageArgs {
@@ -37,7 +46,7 @@ pub struct PackageArgs {
     /// Target Windows architecture (`x64` or `arm64`).
     #[arg(long, default_value = "x64")]
     pub arch: String,
-    /// Override package version (defaults to `scripts/app-meta.ts` or workspace version).
+    /// Override package version (defaults to `[workspace.package]` in `Cargo.toml`).
     #[arg(long)]
     pub version: Option<String>,
 }
@@ -101,20 +110,24 @@ pub fn installer_versions(raw: &str) -> Result<(String, String)> {
     Ok((xyz, xyzb))
 }
 
-/// Reads the current release version from `scripts/app-meta.ts`, falling back to `0.11.0`.
+/// Reads the release version from `[workspace.package]` in the root `Cargo.toml`, falling back to
+/// the version `xtask` was built with.
 pub fn detect_version(root: &Path) -> String {
-    let meta = root.join("scripts/app-meta.ts");
-    if let Ok(text) = fs::read_to_string(meta) {
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if let Some(rest) = trimmed.strip_prefix("version: \"")
-                && let Some(ver) = rest.strip_suffix("\",")
-            {
-                return ver.to_owned();
-            }
-        }
-    }
-    "0.11.0".to_owned()
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap_or_default();
+    crate::identity::workspace_version(&manifest)
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+        .to_owned()
+}
+
+/// Finds `makensis` on `path_var` (the value of `PATH`), then among `fallbacks`.
+fn find_makensis(path_var: Option<&OsStr>, fallbacks: &[&str]) -> Option<PathBuf> {
+    let exe = format!("makensis{}", std::env::consts::EXE_SUFFIX);
+    path_var
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|dir| dir.join(&exe))
+        .chain(fallbacks.iter().map(PathBuf::from))
+        .find(|candidate| candidate.is_file())
 }
 
 /// Manufacturer label from the second segment of `identity::IDENTIFIER`, matching `installer.nsi`.
@@ -171,17 +184,31 @@ pub fn render_payload_nsh(files: &[PathBuf]) -> Result<String> {
     Ok(out)
 }
 
+/// Inputs of [`build_makensis_args`]. Paths must be absolute for a real build: `makensis`
+/// resolves relative ones against the script's folder.
+#[derive(Debug, Clone, Copy)]
+pub struct InstallerInputs<'a> {
+    pub version_xyz: &'a str,
+    pub version_xyzb: &'a str,
+    pub arch: &'a str,
+    pub main_binary_src: &'a Path,
+    pub payload_nsh: &'a Path,
+    pub outfile: &'a Path,
+    pub installer_script: &'a Path,
+    /// Installer icon; NSIS's own when absent.
+    pub icon: Option<&'a Path>,
+    /// Text of the license page; no such page when absent.
+    pub license: Option<&'a Path>,
+}
+
+fn windows_path(path: &Path) -> String {
+    path.to_string_lossy().replace('/', "\\")
+}
+
 /// Builds the exact `makensis` CLI argument vector satisfying every `RequireDefine`
-/// in `packaging/windows/installer.nsi`.
-pub fn build_makensis_args(
-    version_xyz: &str,
-    version_xyzb: &str,
-    arch: &str,
-    main_binary_src: &Path,
-    payload_nsh: &Path,
-    outfile: &Path,
-    installer_script: &Path,
-) -> Result<Vec<String>> {
+/// in `packaging/windows/installer.nsi`, plus the optional defines there is an input for.
+pub fn build_makensis_args(inputs: &InstallerInputs<'_>) -> Result<Vec<String>> {
+    let arch = inputs.arch;
     if arch != "x64" && arch != "arm64" {
         bail!("unsupported Windows installer arch `{arch}` (expected `x64` or `arm64`)");
     }
@@ -190,31 +217,34 @@ pub fn build_makensis_args(
         .first()
         .copied()
         .unwrap_or(identity::PORTABLE_MARKER);
-    let main_bin_name = format!("{}.exe", identity::SLUG);
+    let main_binary_src = windows_path(inputs.main_binary_src);
 
-    Ok(vec![
+    let mut args = vec![
         format!("/DPRODUCTNAME={}", identity::NAME),
         format!("/DMANUFACTURER={manufacturer}"),
         format!("/DBUNDLEID={}", identity::IDENTIFIER),
-        format!("/DMAINBINARYNAME={main_bin_name}"),
-        format!(
-            "/DMAINBINARYSRCPATH={}",
-            main_binary_src.to_string_lossy().replace('/', "\\")
-        ),
-        format!("/DVERSION={version_xyz}"),
-        format!("/DVERSIONWITHBUILD={version_xyzb}"),
+        // Without an extension: the script appends `.exe` itself.
+        format!("/DMAINBINARYNAME={}", identity::SLUG),
+        format!("/DMAINBINARYSRCPATH={main_binary_src}"),
+        format!("/DVERSION={}", inputs.version_xyz),
+        format!("/DVERSIONWITHBUILD={}", inputs.version_xyzb),
         format!("/DARCH={arch}"),
-        format!("/DOUTFILE={}", outfile.to_string_lossy().replace('/', "\\")),
+        format!("/DOUTFILE={}", windows_path(inputs.outfile)),
         format!("/DLEGACY_PORTABLE_MARKER={legacy_portable}"),
         format!("/DPORTABLE_MARKER={}", identity::PORTABLE_MARKER),
-        format!(
-            "/DPAYLOAD_NSH={}",
-            payload_nsh.to_string_lossy().replace('/', "\\")
-        ),
+        format!("/DPAYLOAD_NSH={}", windows_path(inputs.payload_nsh)),
         format!("/DHOMEPAGE={}", identity::REPO_URL),
         "/DCOMPRESSION=lzma".to_owned(),
-        installer_script.to_string_lossy().replace('/', "\\"),
-    ])
+    ];
+    if let Some(icon) = inputs.icon {
+        args.push(format!("/DINSTALLERICON={}", windows_path(icon)));
+    }
+    if let Some(license) = inputs.license {
+        args.push(format!("/DLICENSE={}", windows_path(license)));
+    }
+    // Last: defines only apply to scripts that follow them.
+    args.push(windows_path(inputs.installer_script));
+    Ok(args)
 }
 
 /// Discovers co-located payload files (`freespeech-cli.exe`, `ggml*.dll`, `transcribe*.dll`)
@@ -325,15 +355,19 @@ pub fn run_package(args: &PackageArgs) -> Result<()> {
         version_xyz,
         args.arch
     ));
-    let makensis_args = build_makensis_args(
-        &version_xyz,
-        &version_xyzb,
-        &args.arch,
-        &main_binary,
-        &payload_nsh,
-        &installer_output,
-        &installer_script,
-    )?;
+    let icon = Some(root.join(INSTALLER_ICON)).filter(|p| p.is_file());
+    let license = Some(root.join(LICENSE_FILE)).filter(|p| p.is_file());
+    let makensis_args = build_makensis_args(&InstallerInputs {
+        version_xyz: &version_xyz,
+        version_xyzb: &version_xyzb,
+        arch: &args.arch,
+        main_binary_src: &main_binary,
+        payload_nsh: &payload_nsh,
+        outfile: &installer_output,
+        installer_script: &installer_script,
+        icon: icon.as_deref(),
+        license: license.as_deref(),
+    })?;
 
     let portable_dir = if args.portable {
         let dir = out_dir.join(format!(
@@ -375,10 +409,12 @@ pub fn run_package(args: &PackageArgs) -> Result<()> {
         return Ok(());
     }
 
-    let status = Command::new("makensis")
+    let makensis = find_makensis(std::env::var_os("PATH").as_deref(), MAKENSIS_FALLBACKS)
+        .context("`makensis` not found; install NSIS 3.x or pass `--dry-run`")?;
+    let status = Command::new(&makensis)
         .args(&makensis_args)
         .status()
-        .context("failed to run `makensis` (install NSIS 3.x or pass `--dry-run`)")?;
+        .with_context(|| format!("failed to run {}", makensis.display()))?;
     if !status.success() {
         bail!("`makensis` exited with {status}");
     }
@@ -390,7 +426,7 @@ pub fn run_package(args: &PackageArgs) -> Result<()> {
 // Release manifest (`latest.json`) + `SHA256SUMS.txt`
 // ---------------------------------------------------------------------------
 
-/// Formats the SemVer version placed into `latest.json` (matching `scripts/release/manifest-lib.ts`).
+/// Formats the SemVer version placed into `latest.json`.
 pub fn format_channel_version(
     base_version: &str,
     channel: Channel,
@@ -649,6 +685,20 @@ mod tests {
     use super::*;
     use base64::Engine as _;
 
+    fn installer_inputs() -> InstallerInputs<'static> {
+        InstallerInputs {
+            version_xyz: "0.12.0",
+            version_xyzb: "0.12.0.0",
+            arch: "x64",
+            main_binary_src: Path::new("target/release/freespeech.exe"),
+            payload_nsh: Path::new("target/dist/payload.nsh"),
+            outfile: Path::new("target/dist/FreeSpeech_0.12.0_x64-setup.exe"),
+            installer_script: Path::new(INSTALLER_NSI),
+            icon: Some(Path::new(INSTALLER_ICON)),
+            license: Some(Path::new(LICENSE_FILE)),
+        }
+    }
+
     #[test]
     fn installer_versions_strip_prerelease_and_v_prefix() {
         assert_eq!(
@@ -684,16 +734,7 @@ mod tests {
     fn makensis_args_supply_every_required_define_in_installer_nsi() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let nsi = fs::read_to_string(root.join(INSTALLER_NSI)).expect("installer.nsi exists");
-        let args = build_makensis_args(
-            "0.12.0",
-            "0.12.0.0",
-            "x64",
-            Path::new("target/release/freespeech.exe"),
-            Path::new("target/dist/payload.nsh"),
-            Path::new("target/dist/FreeSpeech_0.12.0_x64-setup.exe"),
-            Path::new(INSTALLER_NSI),
-        )
-        .unwrap();
+        let args = build_makensis_args(&installer_inputs()).unwrap();
 
         let mut required_count = 0;
         for line in nsi.lines() {
@@ -709,6 +750,80 @@ mod tests {
         }
         assert!(required_count >= 10, "expected >=10 RequireDefine checks");
         assert!(args.iter().any(|a| a.starts_with("/DPAYLOAD_NSH=")));
+
+        // And nothing the script would silently ignore.
+        for arg in &args {
+            if let Some((name, _)) = arg.strip_prefix("/D").and_then(|a| a.split_once('=')) {
+                let usage = format!("${{{name}}}");
+                assert!(nsi.contains(&usage), "installer.nsi never reads {usage}");
+            }
+        }
+    }
+
+    #[test]
+    fn main_binary_name_has_no_extension_because_the_script_appends_it() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let nsi = fs::read_to_string(root.join(INSTALLER_NSI)).expect("installer.nsi exists");
+        assert!(nsi.contains("\"/oname=${MAINBINARYNAME}.exe\""));
+
+        let args = build_makensis_args(&installer_inputs()).unwrap();
+        assert!(args.contains(&format!("/DMAINBINARYNAME={}", identity::SLUG)));
+    }
+
+    #[test]
+    fn icon_and_license_are_passed_before_the_script_only_when_present() {
+        let inputs = installer_inputs();
+        let args = build_makensis_args(&inputs).unwrap();
+        let position = |wanted: &str| args.iter().position(|a| a == wanted);
+        let script = position(r"packaging\windows\installer.nsi").unwrap();
+        assert_eq!(script, args.len() - 1);
+        assert!(position(r"/DINSTALLERICON=apps\freespeech\assets\icon.ico").unwrap() < script);
+        assert!(position("/DLICENSE=LICENSE").unwrap() < script);
+
+        let bare = build_makensis_args(&InstallerInputs {
+            icon: None,
+            license: None,
+            ..inputs
+        })
+        .unwrap();
+        assert_eq!(bare.len(), args.len() - 2);
+    }
+
+    #[test]
+    fn detect_version_reads_workspace_package_and_falls_back() {
+        let dir = std::env::temp_dir().join(format!("xtask-version-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(detect_version(&dir), env!("CARGO_PKG_VERSION"));
+
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nversion = \"1.1.1\"\n\n[workspace.package]\nversion = \"7.8.9\"\n",
+        )
+        .unwrap();
+        assert_eq!(detect_version(&dir), "7.8.9");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn makensis_is_taken_from_path_before_the_default_locations() {
+        let dir = std::env::temp_dir().join(format!("xtask-makensis-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let exe = format!("makensis{}", std::env::consts::EXE_SUFFIX);
+        let on_path = dir.join("path").join(&exe);
+        let fallback = dir.join("default").join(&exe);
+        for file in [&on_path, &fallback] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, b"").unwrap();
+        }
+        let path_var = std::env::join_paths([dir.join("empty"), dir.join("path")]).unwrap();
+        let fallbacks = [fallback.to_str().unwrap()];
+
+        let found = find_makensis(Some(path_var.as_os_str()), &fallbacks);
+        assert_eq!(found, Some(on_path));
+        assert_eq!(find_makensis(None, &fallbacks), Some(fallback.clone()));
+        assert_eq!(find_makensis(None, &[]), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

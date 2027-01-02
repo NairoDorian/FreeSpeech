@@ -8,8 +8,8 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 use crate::build::{Posture, append_selection_args, apply_posture, nextest_available};
-use crate::layers;
 use crate::select::{CrateGroup, Selection, resolve};
+use crate::{identity, layers};
 
 /// Returns whether a cargo target name belongs to the GPUI rendering stack.
 fn is_gpui_unit(name: &str) -> bool {
@@ -145,6 +145,16 @@ pub fn run(opts: &GateOptions<'_>) -> Result<()> {
     for w in &report.warnings {
         eprintln!("    warning: {w}");
     }
+
+    let started = Instant::now();
+    eprintln!("==> identity");
+    let report = identity::check_workspace()?;
+    eprintln!(
+        "    ok (v{}, {} files, {:.1}s)",
+        report.version,
+        report.files,
+        started.elapsed().as_secs_f32()
+    );
 
     if opts.quick {
         return Ok(());

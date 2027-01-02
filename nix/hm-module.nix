@@ -1,7 +1,3 @@
-# GENERATED FILE — DO NOT EDIT.
-#
-# Source: `scripts/app-meta.ts` — run `bun run meta:sync` to regenerate.
-#
 # Home-manager module for FreeSpeech speech-to-text.
 #
 # Provides a systemd user service for autostart.

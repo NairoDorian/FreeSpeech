@@ -3,76 +3,62 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-
-    # bun2nix: generates per-package Nix fetchurl expressions from bun.lock,
-    # replacing the old FOD approach where a single hash covered the entire
-    # node_modules directory (that hash would break on bun version changes).
-    # See: https://github.com/nix-community/bun2nix
-    bun2nix = {
-      url = "github:nix-community/bun2nix/2.0.8";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs =
-    {
-      self,
-      nixpkgs,
-      bun2nix,
-    }:
+    { self, nixpkgs }:
     let
       supportedSystems = [
         "x86_64-linux"
         "aarch64-linux"
       ];
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
-      # Read version from Cargo.toml
-      cargoToml = fromTOML (builtins.readFile ./src-tauri/Cargo.toml);
-      version = cargoToml.package.version;
+      version = (fromTOML (builtins.readFile ./Cargo.toml)).workspace.package.version;
 
-      # Shared native library dependencies for both package build and dev shell.
-      # Keep in sync: if a native dep is needed for compilation, add it here.
-      commonNativeDeps = pkgs: with pkgs; [
-        webkitgtk_4_1
-        gtk3
-        glib
-        libsoup_3
-        alsa-lib
-        libayatana-appindicator
-        libevdev
-        libxtst
-        gtk-layer-shell
-        openssl
-        vulkan-loader
-        vulkan-headers
-        shaderc
-      ];
+      # Native libraries, shared by the package build and the dev shell.
+      # Keep in sync: a dependency needed to compile goes here.
+      buildLibs =
+        pkgs: with pkgs; [
+          alsa-lib
+          dbus
+          fontconfig
+          freetype
+          libxkbcommon
+          openssl
+          shaderc
+          spirv-headers
+          vulkan-headers
+          vulkan-loader
+          wayland
+          libx11
+          libxcb
+        ];
 
-      # GStreamer plugins for WebKitGTK audio/video
-      gstPlugins = pkgs: with pkgs.gst_all_1; [
-        gstreamer
-        gst-plugins-base
-        gst-plugins-good
-        gst-plugins-bad
-        gst-plugins-ugly
-      ];
+      # Libraries the app opens at run time with dlopen, which the linker
+      # therefore records nowhere.
+      runtimeLibs =
+        pkgs: with pkgs; [
+          libxkbcommon
+          vulkan-loader
+          wayland
+          libx11
+          libxcb
+        ];
 
-      # Shared environment variables for Rust/native builds
-      commonEnv = pkgs: let lib = pkgs.lib; in {
-        GST_PLUGIN_SYSTEM_PATH_1_0 = "${lib.makeSearchPathOutput "lib" "lib/gstreamer-1.0" (gstPlugins pkgs)}";
-      };
-
+      buildTools =
+        pkgs: with pkgs; [
+          cmake
+          ninja
+          pkg-config
+          shaderc # glslc, for the engine's Vulkan shaders
+          rustPlatform.bindgenHook
+        ];
     in
     {
       packages = forAllSystems (
         system:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-            overlays = [
-              bun2nix.overlays.default
-            ];
-          };
+          pkgs = nixpkgs.legacyPackages.${system};
           lib = pkgs.lib;
           combinedAlsaPlugins = pkgs.symlinkJoin {
             name = "combined-alsa-plugins";
@@ -88,89 +74,93 @@
             inherit version;
             src = self;
 
-            cargoRoot = "src-tauri";
-            buildAndTestSubdir = "src-tauri";
-            tauriBundleType = "deb";
-
             cargoLock = {
-              lockFile = ./src-tauri/Cargo.lock;
-              # Automatically fetch git dependencies using builtins.fetchGit.
-              # This eliminates the need for manual outputHashes that had to be
-              # updated every time a git dependency changed in Cargo.lock.
-              # Safe for standalone flakes (not allowed in nixpkgs, it is needed by something like crate2nix).
+              lockFile = ./Cargo.lock;
+              # Fetch git dependencies with builtins.fetchGit, so no output hash
+              # has to be updated when a pin moves. Fine for a standalone flake
+              # (nixpkgs itself does not allow it).
               allowBuiltinFetchGit = true;
             };
 
+            # .cargo/config.toml tunes local builds to the host CPU; a package
+            # must run on any machine of its system.
             postPatch = ''
-              ${pkgs.jq}/bin/jq '.bundle.createUpdaterArtifacts = false' \
-                src-tauri/tauri.conf.json > $TMPDIR/tauri.conf.json
-              cp $TMPDIR/tauri.conf.json src-tauri/tauri.conf.json
-
-              # Strip postinstall hook — it runs check-nix-deps.ts which is only
-              # needed during local development, not inside the Nix sandbox.
-              ${pkgs.jq}/bin/jq 'del(.scripts.postinstall)' \
-                package.json > $TMPDIR/package.json
-              cp $TMPDIR/package.json package.json
-
-              # Point libappindicator-sys to the Nix store path
-              substituteInPlace \
-                $cargoDepsCopy/libappindicator-sys-*/src/lib.rs \
-                --replace-fail \
-                  "libayatana-appindicator3.so.1" \
-                  "${pkgs.libayatana-appindicator}/lib/libayatana-appindicator3.so.1"
-
-              # Disable cbindgen in ferrous-opencc (calls cargo metadata which fails in sandbox)
-              # Upstream removed this call in v0.3.1+
-              substituteInPlace $cargoDepsCopy/ferrous-opencc-0.4.0/build.rs \
-                --replace-fail '.expect("Unable to generate bindings")' '.ok();'
-              substituteInPlace $cargoDepsCopy/ferrous-opencc-0.4.0/build.rs \
-                --replace-fail '.write_to_file("opencc.h");' '// skipped'
+              sed -i '/target-cpu=native/d' .cargo/config.toml
             '';
 
-            # Bun dependencies: fetched per-package using hashes from .nix/bun.nix.
-            # This file is auto-generated by `bunx bun2nix -o .nix/bun.nix` and
-            # kept in sync via the postinstall hook in package.json.
-            # To regenerate manually: bun scripts/check-nix-deps.ts
-            bunDeps = pkgs.bun2nix.fetchBunDeps {
-              bunNix = ./.nix/bun.nix;
-            };
+            nativeBuildInputs = buildTools pkgs ++ [ pkgs.makeWrapper ];
+            buildInputs = buildLibs pkgs;
 
-            nativeBuildInputs = with pkgs; [
-              cargo-tauri.hook
-              pkg-config
-              wrapGAppsHook4
-              bun
-              # pkgs.bun2nix (from overlay), not the flake input — `with pkgs;`
-              # doesn't shadow function arguments in Nix.
-              pkgs.bun2nix.hook # Sets up node_modules from pre-fetched bun cache
-              jq
-              cmake
-              rustPlatform.bindgenHook
-              shaderc
+            # cmake is here for the engine's build script, not for this
+            # derivation's own configure step.
+            dontUseCmakeConfigure = true;
+
+            cargoBuildFlags = [
+              "-p"
+              "freespeech"
+              "-p"
+              "freespeech-cli"
             ];
 
-            # Tests require runtime resources (audio devices, model files, GPU/Vulkan)
-            # not available in the Nix build sandbox
-            doCheck = false;
-
-            buildInputs = commonNativeDeps pkgs ++ (with pkgs; [
-              glib-networking
-              libx11
-            ]) ++ gstPlugins pkgs;
-
-            env = commonEnv pkgs // {
+            env = {
               OPENSSL_NO_VENDOR = "1";
+              TRANSCRIBE_MODEL_SET = "full";
+              TRANSCRIBE_CMAKE_ARGS = "-DTRANSCRIBE_CUDA=OFF";
+              # The engine is a shared library with loadable backend modules,
+              # installed below in $out/lib/freespeech.
+              RUSTFLAGS = "-C link-arg=-Wl,-rpath,$ORIGIN/../lib/freespeech";
             };
 
-            preFixup = ''
-              gappsWrapperArgs+=(
-                --set WEBKIT_DISABLE_DMABUF_RENDERER 1
-                --set ALSA_PLUGIN_DIR "${combinedAlsaPlugins}"
-                # Self-update can't work against an immutable /nix/store install
-                # (downloadAndInstall would try to overwrite the store path), so
-                # the Nix-built package always disables the updater.
-                --set FREESPEECH_DISABLE_UPDATER 1
-              )
+            # Tests need audio devices, model files and a Vulkan device, none of
+            # which the build sandbox has.
+            doCheck = false;
+
+            # The engine's libraries are build-script outputs, which the default
+            # install step does not copy.
+            postInstall = ''
+              manifest=$(find target -name transcribe-link.json -path '*/lib*/*' -print -quit)
+              if [ -z "$manifest" ]; then
+                echo "error: transcribe-link.json not found in target/" >&2
+                exit 1
+              fi
+              prefix=$(dirname "$(dirname "$manifest")")
+              mkdir -p $out/lib/freespeech
+              # Only the installed folders: the CMake build tree beside them
+              # holds second copies of the same libraries.
+              for dir in "$prefix"/lib "$prefix"/lib64 "$prefix"/bin; do
+                if [ -d "$dir" ]; then
+                  find "$dir" -name '*.so*' -exec cp -a -n -t $out/lib/freespeech {} +
+                fi
+              done
+              if [ -d "$prefix/share/licenses/transcribe" ]; then
+                mkdir -p $out/share/licenses/freespeech
+                cp -r "$prefix/share/licenses/transcribe" $out/share/licenses/freespeech/
+              fi
+
+              # The 256 px icon `cargo xtask icons` writes, once it is
+              # committed; the 32 px tray icon otherwise.
+              if [ -f packaging/icons/freespeech-256.png ]; then
+                install -Dm644 packaging/icons/freespeech-256.png \
+                  $out/share/icons/hicolor/256x256/apps/freespeech.png
+              else
+                install -Dm644 crates/fs-platform/assets/tray/tray_color_idle.png \
+                  $out/share/icons/hicolor/32x32/apps/freespeech.png
+              fi
+              mkdir -p $out/share/applications
+              printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=FreeSpeech' \
+                'Exec=freespeech' 'Icon=freespeech' 'Terminal=false' \
+                'Categories=Utility;AudioVideo;' > $out/share/applications/freespeech.desktop
+            '';
+
+            # Self-update cannot work against an immutable /nix/store path, so
+            # the Nix-built package always disables the updater.
+            postFixup = ''
+              for bin in freespeech freespeech-cli; do
+                wrapProgram $out/bin/$bin \
+                  --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath (runtimeLibs pkgs)}" \
+                  --set ALSA_PLUGIN_DIR "${combinedAlsaPlugins}" \
+                  --set FREESPEECH_DISABLE_UPDATER 1
+              done
             '';
 
             meta = {
@@ -206,40 +196,28 @@
       devShells = forAllSystems (
         system:
         let
-          pkgs = import nixpkgs {
-            inherit system;
-          };
+          pkgs = nixpkgs.legacyPackages.${system};
         in
         {
           default = pkgs.mkShell {
-            buildInputs = commonNativeDeps pkgs ++ (with pkgs; [
-              # Rust toolchain
-              rustc
-              cargo
-              rust-analyzer
-              clippy
-              # Frontend
-              nodejs
-              bun
-              # Build tools
-              cargo-tauri
-              pkg-config
-              rustPlatform.bindgenHook
-              cmake
-            ]);
+            nativeBuildInputs =
+              buildTools pkgs
+              ++ (with pkgs; [
+                rustc
+                cargo
+                rustfmt
+                clippy
+                rust-analyzer
+              ]);
+            buildInputs = buildLibs pkgs;
 
-            inherit (commonEnv pkgs)
-              GST_PLUGIN_SYSTEM_PATH_1_0;
-
-            LD_LIBRARY_PATH = "${pkgs.lib.makeLibraryPath [ pkgs.libayatana-appindicator pkgs.vulkan-loader ]}";
-
-            # Same as wrapGAppsHook4
-            XDG_DATA_DIRS = "${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}:${pkgs.hicolor-icon-theme}/share";
+            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibs pkgs);
+            # The same posture as the package: no CUDA toolkit needed.
+            TRANSCRIBE_CMAKE_ARGS = "-DTRANSCRIBE_CUDA=OFF";
 
             shellHook = ''
               echo "FreeSpeech development environment"
-              bun install
-              echo "Run 'bun run tauri dev' to start"
+              echo "Run 'cargo xtask dev --cpu' to start"
             '';
           };
         }

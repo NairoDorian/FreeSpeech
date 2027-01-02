@@ -7,6 +7,7 @@ mod build;
 mod edit_loop;
 mod gate;
 mod icons;
+mod identity;
 mod layers;
 mod package;
 mod prune;
@@ -32,9 +33,11 @@ struct Cli {
 enum Command {
     /// Enforce the 7-layer workspace DAG, app-only leaves, headless isolation, engine isolation, and OS homes.
     Layers,
+    /// Reject stale former product names and check the workspace version and `identity::NAME`.
+    Identity,
     /// Check upstream Handy and AIVORelay commits plus tracked GitHub watch items.
     Upstream(UpstreamArgs),
-    /// Run the repository gate (`fmt --check`, `layers`, `clippy`, `test`).
+    /// Run the repository gate (`fmt --check`, `layers`, `identity`, `clippy`, `test`).
     Gate(GateArgs),
     /// Run targeted tests (`--changed`, `-p`, `--group`, `--clippy`, nextest by default).
     Test(TestArgs),
@@ -52,7 +55,7 @@ enum Command {
     Package(package::PackageArgs),
     /// Build 18-key `latest.json` updater manifest and `SHA256SUMS.txt`.
     Release(package::ReleaseArgs),
-    /// Regenerate the Resonant Acoustic Frame app icon, tray icons, and PNG assets.
+    /// Regenerate the Resonant Acoustic Frame app icon, tray icons, and packaging PNGs.
     Icons,
 }
 
@@ -68,7 +71,7 @@ struct UpstreamArgs {
 
 #[derive(Args)]
 struct GateArgs {
-    /// Run only non-compiling checks (`fmt --check` and `layers`).
+    /// Run only non-compiling checks (`fmt --check`, `layers` and `identity`).
     #[arg(long)]
     quick: bool,
     /// Fail if any GPUI unit was rebuilt during `test` (`--message-format=json`).
@@ -231,6 +234,11 @@ fn run(cli: Cli) -> Result<()> {
             for warning in &report.warnings {
                 eprintln!("  warning: {warning}");
             }
+            Ok(())
+        }
+        Command::Identity => {
+            let identity::IdentityReport { version, files } = identity::check_workspace()?;
+            eprintln!("identity: v{version} ok, {files} files scanned");
             Ok(())
         }
         Command::Upstream(args) => upstream::run(args.markdown, args.reviewed.as_deref()),

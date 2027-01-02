@@ -162,7 +162,6 @@ fn normalize_cjk_language(code: &str) -> &str {
 
 /// Decides a `transcribe-cpp` run's `(task, target_language)` from intent.
 ///
-/// Mirrors `src-tauri/src/managers/transcription.rs::cpp_translation_task`:
 /// `Task::Translate` requires an explicit `target_language = Some("en")` and
 /// skips models without `supports_translate` as well as English source audio.
 #[must_use]

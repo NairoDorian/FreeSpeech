@@ -102,18 +102,24 @@ mod tests {
         decode_public_key(PUBLIC_KEY).unwrap();
     }
 
-    /// Parity with the shipping Tauri config, for as long as it is in the tree.
+    /// Every shipped install trusts this key ID only; a changed key strands them.
     #[test]
-    fn the_public_key_matches_tauri_conf() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../src-tauri/tauri.conf.json"
+    fn the_release_public_key_has_expected_key_id() {
+        let text = unwrap_base64(PUBLIC_KEY, "public key").unwrap();
+        let (comment, key) = text.trim_end().split_once('\n').unwrap();
+        assert_eq!(
+            comment,
+            "untrusted comment: minisign public key: 97D9DE5BD85CCABA"
         );
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return;
-        };
-        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(json["plugins"]["updater"]["pubkey"], PUBLIC_KEY);
+        assert!(key.starts_with("RWS6ylzYW97Z"), "{key}");
+
+        // `Ed` algorithm tag, little-endian key ID, then the 32-byte Ed25519 key.
+        let raw = STANDARD.decode(key).unwrap();
+        assert_eq!(raw.len(), 42);
+        assert_eq!(&raw[..2], b"Ed");
+        let key_id = u64::from_le_bytes(raw[2..10].try_into().unwrap());
+        assert_eq!(key_id, 0x97D9_DE5B_D85C_CABA);
+        decode_public_key(PUBLIC_KEY).unwrap();
     }
 
     #[test]

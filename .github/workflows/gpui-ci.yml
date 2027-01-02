@@ -1,32 +1,21 @@
 name: GPUI Workspace CI
 
-# Lean pure-Rust verification for the GPUI workspace (`Cargo.toml` root).
-# Runs alongside the v0.11.x Tauri workflows during Phases 0–5 without touching
-# `upstream-watch.yml` or `gpu-backends.yml`.
+# The primary CI: format, layer and identity checks, then tests and clippy for
+# the pure-Rust workspace.
+#
+# `freespeech-cli` and the desktop app link the speech engine, which CMake
+# builds from source. Windows x64 and Linux x64 enable its Vulkan backend
+# (crates/fs-engine/Cargo.toml), so those runners install the Vulkan SDK even
+# with CUDA turned off.
 
 on:
   push:
     branches: [main]
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".cargo/**"
-      - "crates/**"
-      - "apps/**"
-      - "xtask/**"
-      - "packaging/**"
-      - ".github/workflows/gpui-ci.yml"
   pull_request:
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - ".cargo/**"
-      - "crates/**"
-      - "apps/**"
-      - "xtask/**"
-      - "packaging/**"
-      - ".github/workflows/gpui-ci.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: gpui-ci-${{ github.ref }}
@@ -37,6 +26,10 @@ env:
   TRANSCRIBE_MODEL_SET: full
   TRANSCRIBE_CMAKE_ARGS: "-DTRANSCRIBE_CUDA=OFF"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   layers-and-headless:
     name: Layers, Format & Headless Tests (${{ matrix.os }})
@@ -45,46 +38,127 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
+    env:
+      HEADLESS: >-
+        -p xtask -p fs-core -p fs-settings -p fs-store -p fs-audio
+        -p fs-build-info -p fs-update -p fs-app -p freespeech-cli
     steps:
+      - name: Enable long paths
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" `
+            -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force
+          git config --system core.longpaths true
+
       - uses: actions/checkout@v5
+
+      # `target-cpu=native` is for local builds. A cache restored on a runner
+      # with an older CPU would crash with an illegal instruction.
+      - name: Build for the baseline CPU
+        run: |
+          sed -i.bak '/target-cpu=native/d' .cargo/config.toml
+          rm .cargo/config.toml.bak
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install Linux audio/UI system headers
+
+      - name: Install Linux audio, input and window system headers
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libasound2-dev libdbus-1-dev libxkbcommon-dev libwayland-dev cmake ninja-build
+            libasound2-dev libdbus-1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-dev libxcb1-dev cmake ninja-build
+
+      - name: Install Vulkan SDK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          wget -qO- https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo tee /etc/apt/trusted.gpg.d/lunarg.asc > /dev/null
+          sudo wget -qO /etc/apt/sources.list.d/lunarg-vulkan-1.3.290-noble.list https://packages.lunarg.com/vulkan/1.3.290/lunarg-vulkan-1.3.290-noble.list
+          sudo apt-get update
+          sudo apt-get install -y vulkan-sdk
+
+      - name: Install Vulkan SDK (Windows)
+        if: runner.os == 'Windows'
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+
+      # ggml-vulkan does find_package(SPIRV-Headers CONFIG), which this SDK
+      # install cannot satisfy.
+      - name: Install SPIRV-Headers (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          vcpkg install spirv-headers:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install spirv-headers failed" }
+          $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\','/'
+          $combined = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
+          Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$combined"
+
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Enforce 7-layer workspace DAG
         run: cargo xtask layers
-      - name: Test xtask & pure-Rust headless crates (0 GPUI, 0 C++)
-        run: |
-          cargo test --locked \
-            -p xtask \
-            -p fs-core \
-            -p fs-settings \
-            -p fs-store \
-            -p fs-audio \
-            -p fs-build-info \
-            -p fs-update \
-            -p fs-app
+      - name: Check product identity
+        run: cargo xtask identity
+      - name: Test headless crates
+        run: cargo test --locked $HEADLESS
       - name: Clippy on headless crates
+        run: cargo clippy --locked --all-targets $HEADLESS -- -D warnings
+      - name: Smoke-test freespeech-cli
+        run: cargo run --locked -p freespeech-cli -- --version
+
+  desktop-ui:
+    name: Desktop UI (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Enable long paths
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          cargo clippy --locked --all-targets \
-            -p xtask \
-            -p fs-core \
-            -p fs-settings \
-            -p fs-store \
-            -p fs-audio \
-            -p fs-build-info \
-            -p fs-update \
-            -p fs-app \
-            -- -D warnings
-      - name: Build & smoke-test headless freespeech-cli
+          New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" `
+            -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force
+          git config --system core.longpaths true
+
+      - uses: actions/checkout@v5
+
+      - name: Build for the baseline CPU
         run: |
-          cargo test --locked -p freespeech-cli
-          cargo run --locked -p freespeech-cli -- --version
+          sed -i.bak '/target-cpu=native/d' .cargo/config.toml
+          rm .cargo/config.toml.bak
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Vulkan SDK (Windows)
+        if: runner.os == 'Windows'
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+
+      - name: Install SPIRV-Headers (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          vcpkg install spirv-headers:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install spirv-headers failed" }
+          $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\','/'
+          $combined = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
+          Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$combined"
+
+      - name: Clippy on the desktop app
+        run: cargo clippy --locked -p fs-ui -p freespeech --all-targets --features freespeech/ui-test -- -D warnings
+      - name: Test the desktop app
+        run: cargo test --locked -p fs-ui -p freespeech --features freespeech/ui-test

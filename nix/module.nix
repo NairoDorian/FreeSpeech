@@ -1,7 +1,3 @@
-# GENERATED FILE — DO NOT EDIT.
-#
-# Source: `scripts/app-meta.ts` — run `bun run meta:sync` to regenerate.
-#
 # NixOS module for FreeSpeech speech-to-text.
 #
 # Handles system-level configuration that the package wrapper cannot:
@@ -12,7 +8,7 @@
 #
 # Usage in your flake:
 #
-#   inputs.freespeech.url = "https://github.com/NairoDorian/FreeSpeech";
+#   inputs.freespeech.url = "github:NairoDorian/FreeSpeech";
 #
 #   nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
 #     modules = [

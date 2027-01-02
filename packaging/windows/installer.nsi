@@ -2,9 +2,8 @@
 ; extra plugins, no web runtime.
 ;
 ; Derived from tauri-apps/tauri's NSIS template and utils.nsh (MIT OR
-; Apache-2.0) as customised in src-tauri/nsis/installer.nsi. Registry keys,
-; shortcut names, binary name, portable marker and command line are unchanged so
-; that an installed v0.11.0 upgrades in place.
+; Apache-2.0). Registry keys, shortcut names, binary name, portable marker and
+; command line are unchanged so that an installed v0.11.0 upgrades in place.
 ;
 ; Required defines (makensis /DNAME=value):
 ;   PRODUCTNAME MANUFACTURER BUNDLEID MAINBINARYNAME MAINBINARYSRCPATH

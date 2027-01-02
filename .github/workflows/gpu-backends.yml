@@ -6,7 +6,7 @@ name: GPU backends
 # the engine is built with `dynamic-backends`, so every backend is a module
 # (ggml-*.dll) registered at startup, and Vulkan already runs on any recent
 # GPU. CUDA is faster on NVIDIA cards but heavy, so it is an add-on the app
-# offers on the Advanced page (src-tauri/src/gpu_addons.rs) and installs into
+# offers to download (crates/fs-engine/src/gpu_addons.rs) and installs into
 # its data folder:
 #
 # - one MODULE package per NVIDIA compute capability: ggml-cuda.dll built for
@@ -25,9 +25,9 @@ name: GPU backends
 # every release; run it by hand to (re)build the packages for an existing
 # release tag, or without one to get them as workflow artifacts.
 #
-# Cost: one Windows job per architecture (CUDA toolkit install, an app build,
-# one architecture's kernels) plus one for the runtime, all in parallel. It
-# never runs on a push, so the main build never waits on CUDA.
+# Cost: one Windows job per architecture (CUDA toolkit install, an engine
+# build, one architecture's kernels) plus one for the runtime, all in
+# parallel. It never runs on a push, so the main build never waits on CUDA.
 
 on:
   workflow_dispatch:
@@ -91,7 +91,7 @@ jobs:
     # Move on once a CUDA release supports it.
     runs-on: windows-2022
     steps:
-      # As in build.yml: the engine's build tree runs deep.
+      # As in release.yml: the engine's build tree runs deep.
       - name: Enable long paths
         shell: pwsh
         run: |
@@ -101,23 +101,24 @@ jobs:
 
       - uses: actions/checkout@v5
 
-      # As in build.yml: the shipped module runs on the users' CPUs.
+      # As in release.yml: the shipped module runs on the users' CPUs.
       - name: Build for the target's baseline CPU
         shell: bash
-        run: rm -f .cargo/config.toml src-tauri/.cargo/config.toml
+        run: |
+          sed -i '/target-cpu=native/d' .cargo/config.toml
 
-      - uses: oven-sh/setup-bun@v2
       - uses: dtolnay/rust-toolchain@stable
 
       # The Windows x64 target enables the `vulkan` feature beside `cuda`, so
-      # the engine configures ggml-vulkan too (build.yml installs the same SDK).
+      # the engine configures ggml-vulkan too (release.yml installs the same
+      # SDK).
       - name: Install Vulkan SDK
         uses: humbletim/install-vulkan-sdk@v1.2
         with:
           version: 1.4.309.0
           cache: true
 
-      # As in build.yml: ggml-vulkan does find_package(SPIRV-Headers CONFIG)
+      # As in release.yml: ggml-vulkan does find_package(SPIRV-Headers CONFIG)
       # and this SDK install has no SPIRV-HeadersConfig.cmake, so the
       # header-only package comes from vcpkg onto CMAKE_PREFIX_PATH.
       - name: Install SPIRV-Headers
@@ -136,20 +137,12 @@ jobs:
           cuda: ${{ env.CUDA_VERSION }}
           method: network
 
-      # tauri-build embeds the frontend, so the crate needs dist/ to compile.
-      - name: Build the frontend
-        shell: bash
-        run: |
-          bun install --frozen-lockfile
-          bun run build
-
-      # Plain cargo, not the tauri runner: its lanes either turn CUDA off
-      # (--cpu) or build a whole architecture matrix (--full). The engine's
-      # build script compiles ggml-cuda for exactly this architecture, and
-      # src-tauri/build.rs stages the modules into src-tauri/transcribe-libs/.
+      # Plain cargo, not `cargo xtask build`: its lanes either turn CUDA off
+      # (--cpu) or choose the architectures themselves. The engine's build
+      # script compiles ggml-cuda for exactly this architecture and copies the
+      # runtime DLLs and backend modules into target/release/.
       - name: Build with CUDA for sm_${{ matrix.arch }}
         shell: bash
-        working-directory: src-tauri
         env:
           TRANSCRIBE_CUDA_ARCHITECTURES: ${{ matrix.arch }}
           TRANSCRIBE_MODEL_SET: full
@@ -158,7 +151,7 @@ jobs:
           # build script sets up MSVC itself and uses Ninja, so no Visual
           # Studio CUDA integration is involved.
           TRANSCRIBE_CMAKE_ARGS: -DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler
-        run: cargo build --release
+        run: cargo build --release --locked -p fs-engine
 
       - name: Package ggml-cuda
         shell: bash
@@ -166,13 +159,14 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          name_=$(jq -r .productName src-tauri/tauri.conf.json)
-          version=$(jq -r .version src-tauri/tauri.conf.json)
-          engine=$(grep -o 'transcribe.cpp?branch=main#[0-9a-f]*' src-tauri/Cargo.lock | head -1 | cut -d'#' -f2)
-          module=src-tauri/transcribe-libs/ggml-cuda.dll
+          shopt -s nullglob
+          name_=$(sed -n 's/^pub const NAME: &str = "\([^"]*\)".*/\1/p' crates/fs-core/src/identity.rs)
+          version=$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && $1=="version"{gsub(/["\r]/,"",$3); print $3; exit}' Cargo.toml)
+          engine=$(grep -m1 -oE 'transcribe\.cpp\?[^#"]*#[0-9a-f]{40}' Cargo.lock | cut -d'#' -f2)
+          module=target/release/ggml-cuda.dll
           if [ ! -f "$module" ]; then
-            echo "::error::the build staged no ggml-cuda.dll"
-            ls -la src-tauri/transcribe-libs || true
+            echo "::error::the build produced no ggml-cuda.dll"
+            ls -la target/release/*.dll || true
             exit 1
           fi
           name="${name_}-${version}-cuda${CUDA_VERSION%%.*}-sm${ARCH}-windows-x64"
@@ -214,8 +208,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name_=$(jq -r .productName src-tauri/tauri.conf.json)
-          version=$(jq -r .version src-tauri/tauri.conf.json)
+          shopt -s nullglob
+          name_=$(sed -n 's/^pub const NAME: &str = "\([^"]*\)".*/\1/p' crates/fs-core/src/identity.rs)
+          version=$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && $1=="version"{gsub(/["\r]/,"",$3); print $3; exit}' Cargo.toml)
           major=${CUDA_VERSION%%.*}
           # CUDA 13 keeps its x64 DLLs in bin/x64; earlier toolkits in bin.
           cuda_root="$(cygpath -u "$CUDA_PATH")"
@@ -265,9 +260,10 @@ jobs:
       - name: Write the index
         run: |
           set -euo pipefail
-          name_=$(jq -r .productName src-tauri/tauri.conf.json)
-          version=$(jq -r .version src-tauri/tauri.conf.json)
-          engine=$(grep -o 'transcribe.cpp?branch=main#[0-9a-f]*' src-tauri/Cargo.lock | head -1 | cut -d'#' -f2)
+          shopt -s nullglob
+          name_=$(sed -n 's/^pub const NAME: &str = "\([^"]*\)".*/\1/p' crates/fs-core/src/identity.rs)
+          version=$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && $1=="version"{gsub(/["\r]/,"",$3); print $3; exit}' Cargo.toml)
+          engine=$(grep -m1 -oE 'transcribe\.cpp\?[^#"]*#[0-9a-f]{40}' Cargo.lock | cut -d'#' -f2)
           entry() {
             jq -n --arg asset "$(basename "$1")" --argjson size "$(stat -c %s "$1")" \
               --arg sha "$(sha256sum "$1" | cut -d' ' -f1)" \

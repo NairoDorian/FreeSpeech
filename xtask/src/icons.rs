@@ -6,8 +6,7 @@
 //! - `apps/freespeech/assets/icon.ico` (16, 24, 32, 48, 64, 128, 256 px PNG-in-ICO)
 //! - `crates/fs-platform/assets/tray/tray_color_{idle,recording,transcribing}.png` (32×32)
 //! - `crates/fs-platform/assets/tray/tray_dark_idle_warning.png` (32×32)
-//! - `src-tauri/icons/{32x32,64x64,128x128,128x128@2x,icon,StoreLogo,Square*Logo}.png`
-//! - `src-tauri/icons/icon.ico`
+//! - `packaging/icons/freespeech-{256,512}.png` (Linux and macOS packaging)
 
 use std::fs;
 use std::path::Path;
@@ -348,7 +347,7 @@ fn write_asset(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Regenerates all FreeSpeech window, tray, and legacy Tauri icons.
+/// Regenerates all FreeSpeech window, tray, and packaging icons.
 pub fn run() -> Result<()> {
     let ico_sizes = [16_u32, 24, 32, 48, 64, 128, 256];
     let ico_frames: Vec<(u32, Vec<u8>)> = ico_sizes
@@ -358,7 +357,6 @@ pub fn run() -> Result<()> {
     let ico_bytes = encode_ico(&ico_frames);
 
     write_asset(Path::new("apps/freespeech/assets/icon.ico"), &ico_bytes)?;
-    write_asset(Path::new("src-tauri/icons/icon.ico"), &ico_bytes)?;
 
     // System tray icons (32×32 for crisp Windows 100%-200% DPI scaling).
     let tray_specs = [
@@ -384,32 +382,21 @@ pub fn run() -> Result<()> {
         write_asset(Path::new(rel), &png)?;
     }
 
-    // Legacy Tauri PNGs (kept in sync with the new Resonant Acoustic Frame identity).
-    let tauri_pngs: [(&str, u32); 15] = [
-        ("src-tauri/icons/32x32.png", 32),
-        ("src-tauri/icons/64x64.png", 64),
-        ("src-tauri/icons/128x128.png", 128),
-        ("src-tauri/icons/128x128@2x.png", 256),
-        ("src-tauri/icons/icon.png", 512),
-        ("src-tauri/icons/StoreLogo.png", 50),
-        ("src-tauri/icons/Square30x30Logo.png", 30),
-        ("src-tauri/icons/Square44x44Logo.png", 44),
-        ("src-tauri/icons/Square71x71Logo.png", 71),
-        ("src-tauri/icons/Square89x89Logo.png", 89),
-        ("src-tauri/icons/Square107x107Logo.png", 107),
-        ("src-tauri/icons/Square142x142Logo.png", 142),
-        ("src-tauri/icons/Square150x150Logo.png", 150),
-        ("src-tauri/icons/Square284x284Logo.png", 284),
-        ("src-tauri/icons/Square310x310Logo.png", 310),
+    // Linux and macOS packaging icons.
+    let packaging_specs = [
+        ("packaging/icons/freespeech-256.png", 256),
+        ("packaging/icons/freespeech-512.png", 512),
     ];
-    for (rel, size) in tauri_pngs {
+    for (rel, size) in packaging_specs {
         let png = encode_png(size, size, &rasterize(size, Variant::Idle));
         write_asset(Path::new(rel), &png)?;
     }
 
     eprintln!(
-        "icons: generated apps/freespeech/assets/icon.ico ({} sizes), 4 tray PNGs, and 15 Tauri PNGs + icon.ico",
-        ico_sizes.len()
+        "icons: generated icon.ico ({} sizes), {} tray PNGs, and {} packaging PNGs",
+        ico_sizes.len(),
+        tray_specs.len(),
+        packaging_specs.len()
     );
     Ok(())
 }

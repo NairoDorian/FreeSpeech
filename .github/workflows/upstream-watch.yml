@@ -1,11 +1,11 @@
 name: Upstream watch
 
 # Weekly: what Handy and AIVORelay landed that FreeSpeech has not reviewed yet,
-# and the upstream changes the tauri-specta fork waits for
-# (scripts/upstream-status.ts, configured in docs/upstream-watch.json). One open
-# issue labelled `upstream-watch` holds the latest report. The issue gets a
-# comment only when the summary line changes, so GitHub notifies on news and
-# stays quiet otherwise. Cost: one short Linux job a week.
+# and the upstream changes the forks wait for (`cargo xtask upstream`,
+# configured in docs/upstream-watch.json). One open issue labelled
+# `upstream-watch` holds the latest report. The issue gets a comment only when
+# the summary line changes, so GitHub notifies on news and stays quiet
+# otherwise. Cost: one short Linux job a week.
 
 on:
   schedule:
@@ -32,12 +32,16 @@ jobs:
         with:
           # HEAD..upstream/main needs this repository's whole history.
           fetch-depth: 0
-      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Build the report
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: bun scripts/upstream-status.ts --markdown > "$RUNNER_TEMP/upstream-watch.md"
+          # Replaces .cargo/config.toml's `target-cpu=native`: a cache restored
+          # on another runner's CPU must still run.
+          RUSTFLAGS: "-C target-cpu=generic"
+        run: cargo xtask upstream --markdown > "$RUNNER_TEMP/upstream-watch.md"
       - name: Update the upstream-watch issue
         env:
           GH_TOKEN: ${{ github.token }}

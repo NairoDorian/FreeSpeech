@@ -1,5 +1,25 @@
 name: "Release"
 
+# A stable release, started by hand:
+#
+#   create-release   version and tag checks, then a draft release
+#   build            release binaries and packages: Windows x64 (NSIS installer
+#                    and portable zip), macOS arm64 (.app.tar.gz), Linux x64
+#                    (.deb and AppImage)
+#   cuda-addons      gpu-backends.yml, attached to the same draft
+#   finalize         minisign signatures, latest.json, SHA256SUMS.txt,
+#                    attestation, and publishing when asked
+#
+# The installers carry the CPU backend plus Vulkan (Metal on macOS). CUDA ships
+# beside them as a per-architecture add-on (docs/GPU_BACKENDS.md).
+#
+# Updater signing reads the TAURI_SIGNING_PRIVATE_KEY repository secret, or
+# FREESPEECH_SIGNING_PRIVATE_KEY when that one is unset, each with its
+# `_PASSWORD` twin. The secret names are the ones the repository already holds,
+# and the key must match `PUBLIC_KEY` in crates/fs-update/src/verify.rs.
+# Without a key the run leaves an unsigned draft with no latest.json, and
+# `publish: true` is refused.
+
 on:
   workflow_dispatch:
     inputs:
@@ -18,16 +38,22 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   create-release:
     permissions:
       contents: write
       actions: read
+      checks: read
     runs-on: ubuntu-latest
     outputs:
-      release-id: ${{ steps.create-release.outputs.result }}
       version: ${{ steps.get-version.outputs.version }}
-      notes-present: ${{ steps.get-version.outputs.notes-present }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -36,113 +62,316 @@ jobs:
 
       - name: Get version and validate release preconditions
         id: get-version
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY || secrets.FREESPEECH_SIGNING_PRIVATE_KEY }}
+          PUBLISH: ${{ inputs.publish }}
+          SKIP_CI_CHECK: ${{ inputs.skip_ci_check }}
         run: |
           set -euo pipefail
-          VERSION=$(grep -o '"version": "[^"]*"' src-tauri/tauri.conf.json | cut -d'"' -f4)
-          echo "Application version from tauri.conf.json: $VERSION"
+          VERSION=$(awk '/^\[workspace\.package\]/{f=1;next} /^\[/{f=0} f && $1=="version"{gsub(/["\r]/,"",$3); print $3; exit}' Cargo.toml)
+          echo "Application version from Cargo.toml: $VERSION"
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "ERROR: version '$VERSION' must be strict numeric X.Y.Z for OS installers" >&2
             exit 1
           fi
 
           if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1; then
-            echo "ERROR: tag v${VERSION} already exists on origin; bump version first (bun run release:prepare)" >&2
+            echo "ERROR: tag v${VERSION} already exists on origin; bump [workspace.package] version first" >&2
             exit 1
           fi
 
-          if [ "${{ inputs.skip_ci_check }}" != "true" ]; then
+          if [ "$PUBLISH" = "true" ] && [ -z "$SIGNING_KEY" ]; then
+            echo "ERROR: publish=true needs the updater signing key secret" >&2
+            exit 1
+          fi
+
+          if [ "$SKIP_CI_CHECK" != "true" ]; then
             echo "Checking CI status for $GITHUB_SHA..."
             FAILED=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs" \
-              --jq '[.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | select(.name != "nix build check") | .name] | join(", ")')
+              --jq '[.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")')
             if [ -n "$FAILED" ]; then
               echo "ERROR: failing CI checks on $GITHUB_SHA: $FAILED (pass skip_ci_check=true to override)" >&2
               exit 1
             fi
           fi
 
-          NOTES_FILE="src/content/release-notes/${VERSION}.md"
-          if [ -f "$NOTES_FILE" ]; then
-            echo "notes-present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "notes-present=false" >> "$GITHUB_OUTPUT"
-          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Create Draft Release
-        id: create-release
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const fs = require("node:fs");
-            const version = "${{ steps.get-version.outputs.version }}";
-            const notesPath = `src/content/release-notes/${version}.md`;
-            const hasNotes = fs.existsSync(notesPath);
-            const body = hasNotes ? fs.readFileSync(notesPath, "utf8").trim() : undefined;
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.get-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 {f=1; next} f && /^## \[/ {exit} f' \
+            CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            notes=(--notes-file "$RUNNER_TEMP/notes.md")
+          else
+            notes=(--generate-notes)
+          fi
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
+            --title "v$VERSION" "${notes[@]}"
 
-            const { data } = await github.rest.repos.createRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag_name: `v${version}`,
-              target_commitish: context.sha,
-              name: `v${version}`,
-              body,
-              draft: true,
-              prerelease: false,
-              generate_release_notes: !hasNotes,
-            });
-            return data.id;
-
-  publish-tauri:
-    permissions:
-      contents: write
+  build:
+    name: Build ${{ matrix.name }}
     needs: create-release
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: "macos-26" # for Arm based macs (M1 and above). Uses macOS 26 for Apple Intelligence SDK.
-            args: "--target aarch64-apple-darwin"
-            target: "aarch64-apple-darwin"
-          - platform: "macos-latest" # for Intel based macs.
-            args: "--target x86_64-apple-darwin"
-            target: "x86_64-apple-darwin"
-          - platform: "ubuntu-22.04" # Build .deb on 22.04
-            args: "--bundles deb"
-            target: "x86_64-unknown-linux-gnu"
-          - platform: "ubuntu-24.04" # Build AppImage and RPM on 24.04
-            args: "--bundles appimage,rpm"
-            target: "x86_64-unknown-linux-gnu"
-          - platform: "ubuntu-24.04-arm" # Build for ARM64 Linux
-            args: "--bundles appimage,deb,rpm"
-            target: "aarch64-unknown-linux-gnu"
-          - platform: "windows-latest"
-            args: ""
-            target: "x86_64-pc-windows-msvc"
-          - platform: "windows-11-arm" # for ARM64 Windows runner
-            args: "--target aarch64-pc-windows-msvc"
-            target: "aarch64-pc-windows-msvc"
+          - name: windows-x64
+            platform: windows-latest
+          - name: macos-arm64
+            platform: macos-latest
+          - name: linux-x64
+            platform: ubuntu-latest
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 150
+    env:
+      VERSION: ${{ needs.create-release.outputs.version }}
+      TRANSCRIBE_MODEL_SET: full
+      TRANSCRIBE_CMAKE_ARGS: "-DTRANSCRIBE_CUDA=OFF"
+      FREESPEECH_RELEASE_CHANNEL: stable
+    steps:
+      # The engine's build tree runs deep.
+      - name: Enable long paths (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" `
+            -Name "LongPathsEnabled" -Value 1 -PropertyType DWORD -Force
+          git config --system core.longpaths true
 
-    uses: ./.github/workflows/build.yml
-    with:
-      platform: ${{ matrix.platform }}
-      target: ${{ matrix.target }}
-      build-args: ${{ matrix.args }}
-      channel: "stable"
-      sign-binaries: true
-      asset-prefix: "freespeech"
-      upload-artifacts: false
-      release-id: ${{ needs.create-release.outputs.release-id }}
-      # Releases always build from scratch — never restore the Rust cache, so a
-      # stale cached native lib can never be linked into a shipped artifact.
-      no-cache: true
-    secrets: inherit
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      # These artifacts run on the users' CPUs, not the runner's.
+      # .cargo/config.toml holds `target-cpu=native` for local builds only:
+      # here it would tie the binaries to the runner's CPU, and on GitHub's
+      # macOS runners native detection drops Apple Silicon's crypto features,
+      # so `ring` stops compiling. `assume-unchanged` keeps the build from
+      # reporting itself as made from a dirty tree.
+      - name: Build for the target's baseline CPU
+        run: |
+          sed -i.bak '/target-cpu=native/d' .cargo/config.toml
+          rm .cargo/config.toml.bak
+          git update-index --assume-unchanged .cargo/config.toml
+
+      # No Rust cache: a release is compiled from scratch, so a stale cached
+      # native library can never be linked into a shipped artifact.
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libdbus-1-dev libfontconfig-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev \
+            libx11-xcb-dev libxcb1-dev cmake ninja-build
+
+      - name: Install Vulkan SDK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          wget -qO- https://packages.lunarg.com/lunarg-signing-key-pub.asc | sudo tee /etc/apt/trusted.gpg.d/lunarg.asc > /dev/null
+          sudo wget -qO /etc/apt/sources.list.d/lunarg-vulkan-1.3.290-noble.list https://packages.lunarg.com/vulkan/1.3.290/lunarg-vulkan-1.3.290-noble.list
+          sudo apt-get update
+          sudo apt-get install -y vulkan-sdk
+
+      - name: Install Vulkan SDK (Windows)
+        if: runner.os == 'Windows'
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+
+      # ggml-vulkan does find_package(SPIRV-Headers CONFIG), which this SDK
+      # install cannot satisfy.
+      - name: Install SPIRV-Headers (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          vcpkg install spirv-headers:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install spirv-headers failed" }
+          $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\','/'
+          $combined = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
+          Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$combined"
+
+      - name: Install NSIS (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco install nsis failed" }
+          Add-Content $env:GITHUB_PATH "${env:ProgramFiles(x86)}\NSIS"
+
+      # On Linux the engine is a shared library with loadable backend modules,
+      # installed in ../lib/<Name> beside the binaries' folder.
+      - name: Build release binaries
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            name=$(sed -n 's/^pub const NAME: &str = "\([^"]*\)".*/\1/p' crates/fs-core/src/identity.rs)
+            export RUSTFLAGS="-C link-arg=-Wl,-rpath,\$ORIGIN/../lib/$name"
+          fi
+          cargo xtask build --release --cpu -p freespeech -p freespeech-cli
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          cargo xtask package --release --portable --version "$VERSION"
+          out="$PWD/out"
+          mkdir -p "$out"
+          cp target/dist/*-setup.exe "$out/"
+          portable=$(basename target/dist/*-portable)
+          manifest=$(find target/release/build -name transcribe-link.json -path '*/lib*/*' -print -quit)
+          licenses="$(dirname "$(dirname "$manifest")")/share/licenses/transcribe"
+          cp LICENSE "target/dist/$portable/"
+          if [ -d "$licenses" ]; then
+            cp -r "$licenses" "target/dist/$portable/licenses"
+          fi
+          (cd target/dist && 7z a -tzip "$out/$portable.zip" "$portable" > /dev/null)
+
+      # The installed layout must start: a missing engine DLL stops the CLI
+      # before it can print its version.
+      - name: Smoke-test the installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "install-smoke"
+          $setup = (Get-Item out/*-setup.exe).FullName
+          $proc = Start-Process -FilePath $setup -ArgumentList @("/S", "/PORTABLE", "/D=$dir") -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "silent portable install failed with exit code $($proc.ExitCode)" }
+          & (Join-Path $dir "freespeech-cli.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw "the installed freespeech-cli.exe did not start" }
+
+      # Ad-hoc signed: there is no Developer ID certificate.
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          name=$(sed -n 's/^pub const NAME: &str = "\([^"]*\)".*/\1/p' crates/fs-core/src/identity.rs)
+          slug=$(sed -n 's/^pub const SLUG: &str = "\([^"]*\)".*/\1/p' crates/fs-core/src/identity.rs)
+          id=$(sed -n 's/^pub const IDENTIFIER: &str = "\([^"]*\)".*/\1/p' crates/fs-core/src/identity.rs)
+          app="target/dist/$name.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/licenses" out
+          cp "target/release/$slug" "target/release/$slug-cli" "$app/Contents/MacOS/"
+          cp LICENSE "$app/Contents/Resources/licenses/"
+          manifest=$(find target/release/build -name transcribe-link.json -path '*/lib*/*' -print -quit)
+          if [ -n "$manifest" ]; then
+            licenses="$(dirname "$(dirname "$manifest")")/share/licenses/transcribe"
+            if [ -d "$licenses" ]; then
+              cp -R "$licenses" "$app/Contents/Resources/licenses/"
+            fi
+          fi
+          icon_key=""
+          if sips -s format icns packaging/icons/freespeech-512.png \
+               --out "$app/Contents/Resources/icon.icns" >/dev/null 2>&1; then
+            icon_key="<key>CFBundleIconFile</key><string>icon</string>"
+          else
+            echo "::warning::sips could not make an .icns; the bundle has no icon"
+          fi
+          cat > "$app/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key><string>$slug</string>
+            <key>CFBundleIdentifier</key><string>$id</string>
+            <key>CFBundleName</key><string>$name</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$VERSION</string>
+            <key>CFBundleVersion</key><string>$VERSION</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSMicrophoneUsageDescription</key>
+            <string>$name records your voice to transcribe it on this computer.</string>
+            $icon_key
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          tar -czf "out/${name}_${VERSION}_aarch64.app.tar.gz" -C target/dist "$name.app"
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          name=$(sed -n 's/^pub const NAME: &str = "\([^"]*\)".*/\1/p' crates/fs-core/src/identity.rs)
+          slug=$(sed -n 's/^pub const SLUG: &str = "\([^"]*\)".*/\1/p' crates/fs-core/src/identity.rs)
+          root="$PWD/target/dist/root"
+          libs="$root/usr/lib/$name"
+          mkdir -p "$root/usr/bin" "$libs" "$root/usr/share/applications" \
+            "$root/usr/share/licenses/$slug" out
+          install -m755 "target/release/$slug" "target/release/$slug-cli" "$root/usr/bin/"
+
+          # libtranscribe, ggml and the backend modules, from the engine's
+          # install prefix. The loader finds the modules beside libtranscribe.
+          manifest=$(find target/release/build -name transcribe-link.json -path '*/lib*/*' -print -quit)
+          [ -n "$manifest" ] || { echo "ERROR: no engine install found" >&2; exit 1; }
+          prefix=$(dirname "$(dirname "$manifest")")
+          lib_dir="$prefix/$(jq -r '.lib_dir // "lib"' "$manifest")"
+          module_dir="$prefix/$(jq -r '.module_dir // .lib_dir // "lib"' "$manifest")"
+          cp -a "$lib_dir"/*.so* "$libs/"
+          if [ "$(realpath "$module_dir")" != "$(realpath "$lib_dir")" ]; then
+            cp -a "$module_dir"/*.so* "$libs/"
+          fi
+          compgen -G "$libs/libtranscribe.so*" >/dev/null || { echo "ERROR: libtranscribe missing" >&2; exit 1; }
+          compgen -G "$libs/libggml-cpu*.so" >/dev/null || { echo "ERROR: no ggml CPU module" >&2; exit 1; }
+
+          cp LICENSE "$root/usr/share/licenses/$slug/"
+          if [ -d "$prefix/share/licenses/transcribe" ]; then
+            cp -r "$prefix/share/licenses/transcribe" "$root/usr/share/licenses/$slug/"
+          fi
+          # The 256 px icon `cargo xtask icons` writes, once it is committed;
+          # the 32 px tray icon otherwise.
+          icon=packaging/icons/freespeech-256.png
+          icon_size=256x256
+          if [ ! -f "$icon" ]; then
+            icon=crates/fs-platform/assets/tray/tray_color_idle.png
+            icon_size=32x32
+          fi
+          install -Dm644 "$icon" "$root/usr/share/icons/hicolor/$icon_size/apps/$slug.png"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$name" \
+            "Exec=$slug" "Icon=$slug" 'Terminal=false' 'Categories=Utility;AudioVideo;' \
+            > "$root/usr/share/applications/$slug.desktop"
+
+          # The installed layout must start from its own libraries.
+          "$root/usr/bin/$slug-cli" --version
+
+          # AppImage first: dpkg's control folder must not end up inside it.
+          appdir="$PWD/target/dist/$name.AppDir"
+          cp -a "$root" "$appdir"
+          ln -s "usr/bin/$slug" "$appdir/AppRun"
+          cp "$root/usr/share/applications/$slug.desktop" "$appdir/"
+          cp "$root/usr/share/icons/hicolor/$icon_size/apps/$slug.png" "$appdir/"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          ARCH=x86_64 "$RUNNER_TEMP/appimagetool" --appimage-extract-and-run \
+            "$appdir" "out/${name}_${VERSION}_amd64.AppImage"
+
+          mkdir -p "$root/DEBIAN"
+          printf '%s\n' "Package: $slug" "Version: $VERSION" 'Architecture: amd64' \
+            'Maintainer: NairoDorian' 'Section: utils' 'Priority: optional' \
+            'Depends: libc6, libstdc++6, libasound2t64 | libasound2, libvulkan1, libfontconfig1, libfreetype6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libxcb1' \
+            "Description: $name speech to text, running on this computer" \
+            > "$root/DEBIAN/control"
+          dpkg-deb --root-owner-group --build "$root" "out/${name}_${VERSION}_amd64.deb"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
 
   # The CUDA add-on packages and their index (docs/GPU_BACKENDS.md), attached
   # to the same draft release. The installers carry CPU + Vulkan; an NVIDIA
-  # owner downloads the module for their card from the Advanced page.
+  # owner downloads the module for their card from inside the app.
   cuda-addons:
     permissions:
       contents: write
@@ -150,155 +379,127 @@ jobs:
     uses: ./.github/workflows/gpu-backends.yml
     with:
       release-tag: v${{ needs.create-release.outputs.version }}
-    secrets: inherit
 
   finalize-release:
-    name: "Checksum, attest, and verify release"
-    needs: [create-release, publish-tauri, cuda-addons]
+    name: "Sign, checksum, attest, and verify release"
+    needs: [create-release, build, cuda-addons]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: write
       id-token: write
       attestations: write
+    env:
+      VERSION: ${{ needs.create-release.outputs.version }}
+      TAG: v${{ needs.create-release.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Download draft release assets, enrich latest.json, and generate SHA256SUMS.txt
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      # The signature format crates/fs-update/src/verify.rs reads: a minisign
+      # signature file, base64-encoded once more, in <artifact>.sig.
+      - name: Sign the artifacts
+        id: sign
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ needs.create-release.outputs.release-id }}
-          VERSION: ${{ needs.create-release.outputs.version }}
+          TAURI_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_PASS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          FS_KEY: ${{ secrets.FREESPEECH_SIGNING_PRIVATE_KEY }}
+          FS_PASS: ${{ secrets.FREESPEECH_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          mkdir -p ./draft-assets
-          bun -e '
-            import { createHash } from "node:crypto";
-            import { existsSync, readFileSync, writeFileSync } from "node:fs";
-            import { join } from "node:path";
-            import { formatSha256Sums } from "./scripts/release/manifest-lib";
+          if [ -n "$TAURI_KEY" ]; then
+            SIGNING_KEY="$TAURI_KEY"
+            SIGNING_PASSWORD="$TAURI_PASS"
+          else
+            SIGNING_KEY="$FS_KEY"
+            SIGNING_PASSWORD="$FS_PASS"
+          fi
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning::no signing key secret: unsigned draft without latest.json"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y minisign
 
-            const token = process.env.GH_TOKEN!;
-            const repo = process.env.GITHUB_REPOSITORY!;
-            const releaseId = process.env.RELEASE_ID!;
-            const version = process.env.VERSION!;
-            const headers = {
-              Authorization: `Bearer ${token}`,
-              Accept: "application/vnd.github+json",
-              "X-GitHub-Api-Version": "2022-11-28",
-            };
+          key="$RUNNER_TEMP/minisign.key"
+          trap 'rm -f "$key"' EXIT
+          umask 077
+          # The secret is the key file, either as is or base64-encoded.
+          case "$SIGNING_KEY" in
+            "untrusted comment:"*) printf '%s\n' "$SIGNING_KEY" > "$key" ;;
+            *) printf '%s' "$SIGNING_KEY" | base64 -d > "$key" ;;
+          esac
 
-            const relRes = await fetch(`https://api.github.com/repos/${repo}/releases/${releaseId}`, { headers });
-            if (!relRes.ok) throw new Error(`Failed to fetch draft release (${relRes.status})`);
-            const rel = (await relRes.json()) as {
-              upload_url: string;
-              assets: Array<{ id: number; name: string; url: string }>;
-            };
+          public=$(sed -n 's/^pub const PUBLIC_KEY: &str = "\([^"]*\)".*/\1/p' \
+            crates/fs-update/src/verify.rs | base64 -d | sed -n 2p)
 
-            const dir = "./draft-assets";
-            const checksumEntries: Array<{ filename: string; sha256: string }> = [];
+          for file in dist/*; do
+            comment=$(printf 'timestamp:%s\tfile:%s' "$(date +%s)" "$(basename "$file")")
+            printf '%s\n' "$SIGNING_PASSWORD" |
+              minisign -S -s "$key" -m "$file" -x "$RUNNER_TEMP/signature" -t "$comment"
+            # A key that does not match the app's would strand every install.
+            minisign -V -q -P "$public" -m "$file" -x "$RUNNER_TEMP/signature"
+            base64 -w0 "$RUNNER_TEMP/signature" > "$file.sig"
+          done
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
-            for (const asset of rel.assets) {
-              if (asset.name === "SHA256SUMS.txt") continue;
-              const dl = await fetch(asset.url, {
-                headers: { Authorization: `Bearer ${token}`, Accept: "application/octet-stream" },
-                redirect: "follow",
-              });
-              if (!dl.ok) throw new Error(`Failed to download ${asset.name} (${dl.status})`);
-              const buf = Buffer.from(await dl.arrayBuffer());
-              writeFileSync(join(dir, asset.name), buf);
-            }
+      # The add-on files are already on the release; they are fetched so that
+      # SHA256SUMS.txt and the attestation cover them.
+      - name: Fetch the CUDA add-ons
+        run: gh release download "$TAG" --pattern '*-cuda*' --dir dist
 
-            // Inject shipped release notes into latest.json so the in-app updater dialog shows them.
-            const notesPath = `src/content/release-notes/${version}.md`;
-            const manifestPath = join(dir, "latest.json");
-            if (existsSync(manifestPath) && existsSync(notesPath)) {
-              const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Record<string, unknown>;
-              const notes = readFileSync(notesPath, "utf8").trim();
-              if (notes) {
-                manifest.notes = notes;
-                writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-                const oldAsset = rel.assets.find((a) => a.name === "latest.json");
-                if (oldAsset) {
-                  await fetch(`https://api.github.com/repos/${repo}/releases/assets/${oldAsset.id}`, {
-                    method: "DELETE",
-                    headers,
-                  });
-                }
-                const uploadBase = rel.upload_url.replace(/\{.*$/, "");
-                const up = await fetch(`${uploadBase}?name=latest.json`, {
-                  method: "POST",
-                  headers: {
-                    Authorization: `Bearer ${token}`,
-                    Accept: "application/vnd.github+json",
-                    "Content-Type": "application/json",
-                  },
-                  body: readFileSync(manifestPath),
-                });
-                if (!up.ok) throw new Error(`Failed to re-upload latest.json (${up.status})`);
-              }
-            }
+      - name: Write latest.json and SHA256SUMS.txt
+        env:
+          SIGNED: ${{ steps.sign.outputs.signed }}
+        run: |
+          set -euo pipefail
+          notes=$(awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 {f=1; next} f && /^## \[/ {exit} f' CHANGELOG.md)
+          cargo xtask release --version "$VERSION" --channel stable --dir dist \
+            --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
+            --notes "$notes"
+          # An empty manifest would leave every updater without a download.
+          if [ "$SIGNED" != "true" ]; then
+            rm dist/latest.json
+          fi
 
-            for (const asset of rel.assets) {
-              if (asset.name === "SHA256SUMS.txt") continue;
-              const p = join(dir, asset.name);
-              if (!existsSync(p)) continue;
-              const sha256 = createHash("sha256").update(readFileSync(p)).digest("hex");
-              checksumEntries.push({ filename: asset.name, sha256 });
-            }
-
-            const sumsPath = join(dir, "SHA256SUMS.txt");
-            writeFileSync(sumsPath, formatSha256Sums(checksumEntries), "utf8");
-
-            const oldSums = rel.assets.find((a) => a.name === "SHA256SUMS.txt");
-            if (oldSums) {
-              await fetch(`https://api.github.com/repos/${repo}/releases/assets/${oldSums.id}`, {
-                method: "DELETE",
-                headers,
-              });
-            }
-            const uploadBase = rel.upload_url.replace(/\{.*$/, "");
-            const upSums = await fetch(`${uploadBase}?name=SHA256SUMS.txt`, {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${token}`,
-                Accept: "application/vnd.github+json",
-                "Content-Type": "text/plain; charset=utf-8",
-              },
-              body: readFileSync(sumsPath),
-            });
-            if (!upSums.ok) throw new Error(`Failed to upload SHA256SUMS.txt (${upSums.status})`);
-            console.log(`Uploaded SHA256SUMS.txt (${checksumEntries.length} assets)`);
-          '
+      - name: Upload to the draft release
+        run: |
+          set -euo pipefail
+          find dist -maxdepth 1 -type f ! -name '*-cuda*' -print0 |
+            xargs -0 gh release upload "$TAG" --clobber
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
-          subject-path: ./draft-assets/*
+          subject-path: ./dist/*
 
       - name: Publish release (when publish=true)
-        if: ${{ inputs.publish }}
-        uses: actions/github-script@v9
-        with:
-          script: |
-            await github.rest.repos.updateRelease({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              release_id: Number("${{ needs.create-release.outputs.release-id }}"),
-              draft: false,
-            });
+        if: ${{ inputs.publish && steps.sign.outputs.signed == 'true' }}
+        run: gh release edit "$TAG" --draft=false --latest
 
       - name: Verify published stable release
-        if: ${{ inputs.publish }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        if: ${{ inputs.publish && steps.sign.outputs.signed == 'true' }}
         run: |
-          bun scripts/release/verify-published.ts \
-            --repo "$GITHUB_REPOSITORY" \
-            --tag "v${{ needs.create-release.outputs.version }}" \
-            --verify-attestations
+          set -euo pipefail
+          gh release download "$TAG" --dir published
+          (cd published && sha256sum --check --strict SHA256SUMS.txt)
+          latest=$(curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors \
+            "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest.json" | jq -r .version)
+          if [ "$latest" != "$VERSION" ]; then
+            echo "ERROR: releases/latest serves version $latest, not $VERSION" >&2
+            exit 1
+          fi
+          for file in dist/*; do
+            gh attestation verify "published/$(basename "$file")" --repo "$GITHUB_REPOSITORY"
+          done
