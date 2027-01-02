@@ -1,11 +1,16 @@
-//! The `Ctrl+K` command palette: every page, tab and frequent action, narrowed by typing.
+//! The `Ctrl+K` command palette: every page, tab and frequent action, narrowed by typing,
+//! with match highlighting, shortcut hints, scrollbar and outside-click dismissal.
+
+use std::ops::Range;
 
 use fs_settings::{DenoiseMode, Theme};
 use gpui_kit::component::input::{Enter, Input, MoveDown, MoveUp};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, Rgba,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Context, Div, FontWeight, HighlightStyle, InteractiveElement as _, ParentElement as _, Rgba,
+    StatefulInteractiveElement as _, Styled as _, StyledText, Window, div, px,
 };
 
 use super::UltimateShellView;
@@ -14,10 +19,9 @@ use super::state::{
     ModelsTab, SettingChange, ShellCommand, ShellSnapshot, StatusPopover, TranscribeTab,
     VisualsTab, WorkspaceId,
 };
-use crate::theme::{space, text_size};
 
-const PALETTE_WIDTH: f32 = 520.0;
-const VISIBLE_ROWS: usize = 12;
+const PALETTE_WIDTH: f32 = 540.0;
+const LIST_MAX_HEIGHT: f32 = 380.0;
 
 /// What choosing a palette row does.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +35,7 @@ pub enum PaletteAction {
     FixLastTake,
     CopyDiagnostics,
     ToggleConsole,
+    ToggleMicTest,
     SelectModel(String),
     UnloadModel,
     ToggleMultiStt,
@@ -44,6 +49,8 @@ pub enum PaletteAction {
     ExportRecall,
     StartLiveMode,
     PickFiles,
+    RefreshCliModels,
+    TestVoice,
     CheckForUpdates,
 }
 
@@ -52,6 +59,7 @@ pub enum PaletteAction {
 pub struct PaletteEntry {
     pub title: String,
     pub group: &'static str,
+    pub shortcut: Option<&'static str>,
     pub action: PaletteAction,
 }
 
@@ -59,6 +67,21 @@ fn entry(group: &'static str, title: impl Into<String>, action: PaletteAction) -
     PaletteEntry {
         title: title.into(),
         group,
+        shortcut: None,
+        action,
+    }
+}
+
+fn entry_key(
+    group: &'static str,
+    title: impl Into<String>,
+    shortcut: &'static str,
+    action: PaletteAction,
+) -> PaletteEntry {
+    PaletteEntry {
+        title: title.into(),
+        group,
+        shortcut: Some(shortcut),
         action,
     }
 }
@@ -68,7 +91,14 @@ pub(super) fn palette_entries(snapshot: &ShellSnapshot) -> Vec<PaletteEntry> {
     use PaletteAction as A;
     let mut entries: Vec<PaletteEntry> = WorkspaceId::ALL
         .into_iter()
-        .map(|workspace| entry("Go to", workspace.title(), A::Workspace(workspace)))
+        .map(|workspace| {
+            entry_key(
+                "Go to",
+                workspace.title(),
+                workspace.shortcut_hint(),
+                A::Workspace(workspace),
+            )
+        })
         .collect();
     entries.extend(
         TranscribeTab::ALL
@@ -88,9 +118,12 @@ pub(super) fn palette_entries(snapshot: &ShellSnapshot) -> Vec<PaletteEntry> {
     entries.extend([
         entry("Action", "Start or stop dictation", A::ToggleDictation),
         entry("Action", "Fix last take", A::FixLastTake),
+        entry("Action", "Toggle microphone level test", A::ToggleMicTest),
         entry("Action", "Copy diagnostics", A::CopyDiagnostics),
-        entry("Action", "Toggle log console", A::ToggleConsole),
+        entry_key("Action", "Toggle log console", "F12", A::ToggleConsole),
         entry("Action", "Unload the model", A::UnloadModel),
+        entry("Action", "Refresh CLI agent models", A::RefreshCliModels),
+        entry("Action", "Test TTS voice", A::TestVoice),
         entry("Action", "Check for updates", A::CheckForUpdates),
         entry(
             "Status",
@@ -148,7 +181,6 @@ pub(super) fn palette_entries(snapshot: &ShellSnapshot) -> Vec<PaletteEntry> {
 
 fn word_score(word: &str, text: &[char]) -> Option<u32> {
     let wanted: Vec<char> = word.chars().collect();
-    // A whole substring beats any scattered match.
     if let Some(start) = text
         .windows(wanted.len())
         .position(|window| window == wanted.as_slice())
@@ -172,6 +204,40 @@ fn word_score(word: &str, text: &[char]) -> Option<u32> {
         next = found + 1;
     }
     Some(score)
+}
+
+/// Byte ranges inside `title` where `query` words match, for accent highlighting.
+fn match_ranges(query: &str, title: &str) -> Vec<Range<usize>> {
+    let lower = title.to_lowercase();
+    let mut ranges = Vec::new();
+    for word in query.to_lowercase().split_whitespace() {
+        if word.is_empty() {
+            continue;
+        }
+        if let Some(byte_start) = lower.find(word) {
+            let end = byte_start + word.len();
+            if end <= title.len()
+                && title.is_char_boundary(byte_start)
+                && title.is_char_boundary(end)
+            {
+                ranges.push(byte_start..end);
+            }
+        }
+    }
+    ranges.sort_by_key(|r| r.start);
+    ranges.dedup();
+    // Merge overlapping ranges so StyledText never panics on overlaps.
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+            continue;
+        }
+        merged.push(range);
+    }
+    merged
 }
 
 /// How well `text` answers `query`: every word of the query must appear in order, as a run or
@@ -210,6 +276,7 @@ impl UltimateShellView {
         self.is_palette_open = true;
         self.popover = None;
         self.palette_selected = 0;
+        self.palette_scroll.scroll_to_item(0);
         self.fields.palette.update(cx, |state, cx| {
             state.set_value("", window, cx);
             state.focus(window, cx);
@@ -225,6 +292,7 @@ impl UltimateShellView {
 
     pub(super) fn palette_typed(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.palette_selected = 0;
+        self.palette_scroll.scroll_to_item(0);
         cx.notify();
     }
 
@@ -235,6 +303,7 @@ impl UltimateShellView {
             let count = count as isize;
             let at = self.palette_selected as isize;
             self.palette_selected = (at + step).rem_euclid(count) as usize;
+            self.palette_scroll.scroll_to_item(self.palette_selected);
             cx.notify();
         }
     }
@@ -271,6 +340,11 @@ impl UltimateShellView {
             A::FixLastTake => self.request_fix_last_take(window, cx),
             A::CopyDiagnostics => self.copy_diagnostics(cx),
             A::ToggleConsole => self.toggle_console(window, cx),
+            A::ToggleMicTest => {
+                self.snapshot.mic_test_active = !self.snapshot.mic_test_active;
+                self.emit(ShellCommand::ToggleMicTest);
+                cx.notify();
+            }
             A::SelectModel(id) => self.commit(SettingChange::Model(id), cx),
             A::UnloadModel => self.emit(ShellCommand::UnloadModel),
             A::ToggleMultiStt => {
@@ -312,6 +386,14 @@ impl UltimateShellView {
                 self.show_transcribe(TranscribeTab::Files, window, cx);
                 self.emit(ShellCommand::PickFiles);
             }
+            A::RefreshCliModels => {
+                self.show_models(ModelsTab::PostProcess, window, cx);
+                self.emit(ShellCommand::RefreshCliModels);
+            }
+            A::TestVoice => {
+                self.show_models(ModelsTab::Voice, window, cx);
+                self.emit(ShellCommand::TestVoice);
+            }
             A::CheckForUpdates => {
                 self.show_workspace(WorkspaceId::System, window, cx);
                 self.emit(ShellCommand::CheckForUpdates);
@@ -319,45 +401,68 @@ impl UltimateShellView {
         }
     }
 
-    pub(super) fn render_palette(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn render_palette(&self, cx: &Context<Self>) -> gpui_kit::Stateful<Div> {
         let tokens = self.tokens;
+        let query = self.fields.palette.read(cx).value().to_string();
         let matches = self.palette_matches(cx);
         let selected = self.palette_selected.min(matches.len().saturating_sub(1));
-        let first = selected.saturating_sub(VISIBLE_ROWS - 1);
-        let rows = matches
-            .into_iter()
-            .enumerate()
-            .skip(first)
-            .take(VISIBLE_ROWS)
-            .map(|(index, entry)| {
-                let is_on = index == selected;
-                let action = entry.action.clone();
-                div()
-                    .id(("palette-row", index))
-                    .debug_selector(move || format!("palette-row-{index}"))
-                    .flex()
-                    .flex_row()
-                    .justify_between()
-                    .px(px(space::L))
-                    .py(px(space::S))
-                    .border_l_2()
-                    .border_color(if is_on { tokens.accent } else { tokens.panel })
-                    .when(is_on, |row| row.bg(tokens.raised))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(tokens.raised))
-                    .child(parts::text(entry.title, &tokens))
-                    .child(parts::note(entry.group, &tokens))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.run_palette_action(action.clone(), window, cx);
-                    }))
-            });
+        let hover = parts::hover_bg(&tokens);
+        let sel_bg = parts::selection_bg(&tokens);
+        let accent_style = HighlightStyle {
+            color: Some(tokens.accent.into()),
+            font_weight: Some(FontWeight::BOLD),
+            ..HighlightStyle::default()
+        };
+        let total = matches.len();
+        let rows = matches.into_iter().enumerate().map(|(index, entry)| {
+            let is_on = index == selected;
+            let action = entry.action.clone();
+            let ranges = match_ranges(&query, &entry.title);
+            let title_el = StyledText::new(entry.title)
+                .with_highlights(ranges.into_iter().map(move |range| (range, accent_style)));
+            div()
+                .id(("palette-row", index))
+                .debug_selector(move || format!("palette-row-{index}"))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .flex_none()
+                .gap(parts::sz(8.0))
+                .px(parts::sz(12.0))
+                .py(parts::sz(7.0))
+                .border_l_2()
+                .border_color(if is_on { tokens.accent } else { tokens.panel })
+                .when(is_on, |row| row.bg(sel_bg))
+                .cursor_pointer()
+                .hover(move |style| style.bg(hover))
+                .child(
+                    div()
+                        .text_size(parts::sz(parts::type_px::BODY))
+                        .text_color(tokens.text)
+                        .child(title_el),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(parts::sz(6.0))
+                        .when_some(entry.shortcut, |right, key| right.child(parts::keycap(key)))
+                        .child(parts::note(entry.group, &tokens)),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_palette_action(action.clone(), window, cx);
+                }))
+        });
         let scrim = Rgba {
             r: 0.0,
             g: 0.0,
             b: 0.0,
-            a: 0.6,
+            a: 0.62,
         };
         div()
+            .id("palette-backdrop")
             .absolute()
             .top_0()
             .left_0()
@@ -365,21 +470,24 @@ impl UltimateShellView {
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(64.0))
+            .pt(parts::sz(64.0))
             .bg(scrim)
             .occlude()
+            // Clicking outside the palette card dismisses it.
+            .on_click(cx.listener(|this, _, window, cx| this.close_palette(window, cx)))
             .child(
                 div()
+                    .id("palette-card")
                     .debug_selector(|| "palette".to_owned())
-                    .w(px(PALETTE_WIDTH))
+                    .w(parts::sz(PALETTE_WIDTH))
                     .flex()
                     .flex_col()
                     .bg(tokens.panel)
                     .border_1()
                     .border_color(tokens.accent)
                     .rounded(px(tokens.radius))
-                    .text_size(px(text_size::BODY))
-                    // The query field binds these itself, so the list takes them first.
+                    .text_size(parts::sz(parts::type_px::BODY))
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                         this.palette_step(-1, cx);
                         cx.stop_propagation();
@@ -394,12 +502,69 @@ impl UltimateShellView {
                     }))
                     .child(
                         div()
-                            .p(px(space::M))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(Input::new(&self.fields.palette)),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(parts::sz(8.0))
+                            .p(parts::sz(8.0))
+                            .child(Icon::new(IconName::Search).small().text_color(tokens.dim))
+                            .child(div().flex_1().child(Input::new(&self.fields.palette))),
                     )
                     .child(parts::hairline(&tokens))
-                    .child(div().flex().flex_col().children(rows)),
+                    .child(
+                        div()
+                            .relative()
+                            .max_h(parts::sz(LIST_MAX_HEIGHT))
+                            .child(
+                                div()
+                                    .id("palette-list")
+                                    .max_h(parts::sz(LIST_MAX_HEIGHT))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.palette_scroll)
+                                    .flex()
+                                    .flex_col()
+                                    .when(total == 0, |list| {
+                                        list.child(parts::empty_state(
+                                            IconName::Search,
+                                            "No matching commands or pages",
+                                            None,
+                                            &tokens,
+                                        ))
+                                    })
+                                    .children(rows),
+                            )
+                            .vertical_scrollbar(&self.palette_scroll),
+                    )
+                    .child(parts::hairline(&tokens))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .px(parts::sz(10.0))
+                            .py(parts::sz(5.0))
+                            .bg(tokens.raised)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(parts::sz(6.0))
+                                    .child(parts::keycap("↑↓"))
+                                    .child(parts::note("move", &tokens))
+                                    .child(parts::keycap("Enter"))
+                                    .child(parts::note("run", &tokens))
+                                    .child(parts::keycap("Esc"))
+                                    .child(parts::note("close", &tokens)),
+                            )
+                            .child(parts::mono_text(
+                                format!("{total} items"),
+                                &self.faces.mono,
+                                parts::type_px::MICRO,
+                                tokens.dim,
+                            )),
+                    ),
             )
     }
 }

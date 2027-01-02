@@ -1,10 +1,12 @@
 //! Workspace 8, System: updates, diagnostics, the local door's grants, startup and help.
 
 use fs_core::{identity, redact_secrets};
+use gpui_kit::component::IconName;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     ClipboardItem, Context, Div, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    div, px,
+    Window, div,
 };
 
 use super::UltimateShellView;
@@ -18,7 +20,7 @@ const SHORTCUTS: [(&str, &str); 4] = [
     ("Ctrl+1 … Ctrl+8", "Open a workspace"),
     ("Ctrl+K", "Command palette"),
     ("F12", "Log console"),
-    ("Esc", "Close the palette, popover or console"),
+    ("Esc", "Cancel recording or close overlay"),
 ];
 
 const CHANNEL_SELECTORS: [&str; 4] = [
@@ -28,7 +30,6 @@ const CHANNEL_SELECTORS: [&str; 4] = [
     "channel-dev",
 ];
 
-/// The name of the project this one began as, from the identity module's oldest marker.
 pub(super) fn upstream_name() -> &'static str {
     identity::LEGACY_PORTABLE_MARKERS
         .last()
@@ -36,13 +37,11 @@ pub(super) fn upstream_name() -> &'static str {
         .unwrap_or("upstream")
 }
 
-/// Where the project lists what upstream landed.
 pub(super) fn upstream_watch_url() -> String {
     format!("{}/issues?q=label%3Aupstream-watch", identity::REPO_URL)
 }
 
-/// The text `Copy diagnostics` puts on the clipboard. It holds no API key, and the free text in
-/// it goes through secret redaction.
+/// Redacted diagnostics text placed on the clipboard. Never contains secrets or API keys.
 pub(super) fn diagnostics_report(snapshot: &ShellSnapshot) -> String {
     let build = &snapshot.diagnostics;
     let settings = &snapshot.settings;
@@ -74,6 +73,9 @@ pub(super) fn diagnostics_report(snapshot: &ShellSnapshot) -> String {
             grants.join(", ")
         ),
     ];
+    if let (Some(used), Some(total)) = (snapshot.vram_used_mb, snapshot.vram_total_mb) {
+        lines.push(format!("VRAM {used}/{total} MB"));
+    }
     for notice in &snapshot.notices {
         lines.push(format!(
             "Notice {}: {}",
@@ -90,7 +92,7 @@ pub(super) fn diagnostics_report(snapshot: &ShellSnapshot) -> String {
 fn update_text(state: &UpdateState) -> String {
     match state {
         UpdateState::Unknown => "Not checked yet".to_owned(),
-        UpdateState::Checking => "Checking…".to_owned(),
+        UpdateState::Checking => "Checking for updates…".to_owned(),
         UpdateState::UpToDate => "Up to date".to_owned(),
         UpdateState::Available { version } => format!("{version} is available"),
         UpdateState::Downloading { fraction } => {
@@ -106,6 +108,19 @@ impl UltimateShellView {
         let report = diagnostics_report(&self.snapshot);
         cx.write_to_clipboard(ClipboardItem::new_string(report));
         self.emit(ShellCommand::CopyDiagnostics);
+    }
+
+    pub(super) fn copy_diagnostics_with_toast(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.copy_diagnostics(cx);
+        self.push_toast(
+            Notification::success("Diagnostics copied (secrets redacted)"),
+            window,
+            cx,
+        );
     }
 
     pub(super) fn render_system(&self, cx: &Context<Self>) -> Div {
@@ -136,7 +151,7 @@ impl UltimateShellView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.snapshot.update.channel = channel;
                         if let Some(setting) = channel.setting() {
-                            this.snapshot.settings.app.update_channel = setting;
+                            this.commit(SettingChange::UpdateChannel(setting), cx);
                         }
                         this.emit(ShellCommand::SetReleaseChannel(channel));
                         cx.notify();
@@ -146,69 +161,120 @@ impl UltimateShellView {
             update.state,
             UpdateState::Available { .. } | UpdateState::ReadyToInstall { .. }
         );
-        parts::named_card("card-updater", "Updates", &tokens)
-            .child(parts::field("Channel", &tokens).children(channels))
-            .child(parts::note(
-                format!("Version {} · commit {}", build.version, build.commit),
+        let status_tone = match &update.state {
+            UpdateState::UpToDate => tokens.ok,
+            UpdateState::Available { .. } | UpdateState::ReadyToInstall { .. } => tokens.accent,
+            UpdateState::Checking | UpdateState::Downloading { .. } => tokens.warning,
+            UpdateState::Failed { .. } => tokens.danger,
+            UpdateState::Unknown => tokens.dim,
+        };
+        parts::card_header(
+            "card-updater",
+            "Updates",
+            "Select Stable, Weekly, Nightly or Dev release channel.",
+            Some(div().child(parts::status_badge(
+                update_text(&update.state),
+                status_tone,
                 &tokens,
-            ))
-            .child(parts::text(update_text(&update.state), &tokens))
-            .child(
-                parts::row()
-                    .child(
-                        parts::button("update-check", "Check now", tokens.accent, &tokens)
-                            .on_click(cx.listener(|this, _, _, _| {
-                                this.emit(ShellCommand::CheckForUpdates);
-                            })),
+            ))),
+            &tokens,
+        )
+        .child(parts::field("Channel", &tokens).children(channels))
+        .child(parts::mono_text(
+            format!("Version {} · commit {}", build.version, build.commit),
+            &self.faces.mono,
+            parts::type_px::LABEL,
+            tokens.dim,
+        ))
+        .child(
+            parts::row()
+                .child(
+                    parts::button_with(
+                        "update-check",
+                        "Check now",
+                        Some(IconName::RefreshCw),
+                        parts::ButtonVariant::Default,
+                        tokens.accent,
+                        &tokens,
                     )
-                    .when(can_install, |row| {
-                        row.child(
-                            parts::button("update-install", "Install", tokens.ok, &tokens)
-                                .on_click(cx.listener(|this, _, _, _| {
-                                    this.emit(ShellCommand::InstallUpdate);
-                                })),
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.emit(ShellCommand::CheckForUpdates);
+                    })),
+                )
+                .when(can_install, |row| {
+                    row.child(
+                        parts::button_with(
+                            "update-install",
+                            "Install",
+                            Some(IconName::ArrowDown),
+                            parts::ButtonVariant::Primary,
+                            tokens.ok,
+                            &tokens,
                         )
-                    })
-                    .child(
-                        parts::toggle("update-auto", "Check automatically", checks, &tokens)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.commit(SettingChange::UpdateChecks(!checks), cx);
-                            })),
+                        .on_click(cx.listener(|this, _, _, _| {
+                            this.emit(ShellCommand::InstallUpdate);
+                        })),
+                    )
+                })
+                .child(
+                    parts::toggle("update-auto", "Check automatically", checks, &tokens).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.commit(SettingChange::UpdateChecks(!checks), cx);
+                        }),
                     ),
-            )
+                ),
+        )
     }
 
     fn diagnostics_card(&self, cx: &Context<Self>) -> Div {
         let tokens = self.tokens;
         let build = &self.snapshot.diagnostics;
-        parts::named_card("card-diagnostics", "Diagnostics and CPU QoS", &tokens)
-            .child(parts::text(
-                format!(
-                    "{} · {} · {}",
-                    build.version, build.target, build.build_date
-                ),
-                &tokens,
-            ))
-            .child(parts::text(
-                format!(
-                    "{} · {} performance + {} efficiency cores",
-                    build.cpu_name, build.performance_cores, build.efficiency_cores
-                ),
-                &tokens,
-            ))
-            .child(parts::note(build.qos.clone(), &tokens))
-            .child(parts::note(build.data_dir.clone(), &tokens))
-            .child(
-                parts::row().child(
-                    parts::button(
+        parts::card_header(
+            "card-diagnostics",
+            "Diagnostics and hardware",
+            "Copy a clean, secret-redacted report for troubleshooting.",
+            Some(
+                div().child(
+                    parts::button_with(
                         "system-copy-diagnostics",
                         "Copy diagnostics",
+                        Some(IconName::Copy),
+                        parts::ButtonVariant::Default,
                         tokens.accent,
                         &tokens,
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.copy_diagnostics_with_toast(window, cx);
+                    })),
                 ),
-            )
+            ),
+            &tokens,
+        )
+        .child(parts::mono_text(
+            format!(
+                "{} · {} · {}",
+                build.version, build.target, build.build_date
+            ),
+            &self.faces.mono,
+            parts::type_px::BODY,
+            tokens.text,
+        ))
+        .child(parts::mono_text(
+            format!(
+                "{} · {}P + {}E cores",
+                build.cpu_name, build.performance_cores, build.efficiency_cores
+            ),
+            &self.faces.mono,
+            parts::type_px::LABEL,
+            tokens.text,
+        ))
+        .child(parts::note(build.qos.clone(), &tokens))
+        .child(parts::mono_text(
+            build.data_dir.clone(),
+            &self.faces.mono,
+            parts::type_px::LABEL,
+            tokens.dim,
+        ))
     }
 
     fn grants_card(&self, cx: &Context<Self>) -> Div {
@@ -219,7 +285,7 @@ impl UltimateShellView {
         let grants = McpVerb::ALL.into_iter().map(|verb| {
             let granted = verb.is_granted(settings);
             parts::row()
-                .child(div().w(px(180.0)).flex_none().child(
+                .child(div().w(parts::sz(188.0)).flex_none().child(
                     parts::toggle(verb.selector(), verb.label(), granted, &tokens).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.commit(SettingChange::McpGrant(verb, !granted), cx);
@@ -228,21 +294,33 @@ impl UltimateShellView {
                 ))
                 .child(parts::note(verb.consent_text(), &tokens))
         });
-        parts::named_card(
+        parts::card_header(
             "card-grants",
-            "Local door: fs-door / fs-mcp grants",
+            "Local automation grants",
+            "Per-capability permissions for the local door and MCP server. Every grant defaults to off.",
+            Some(
+                div().child(parts::status_badge(
+                    format!("{} clients", door.clients),
+                    if door.is_mcp_running {
+                        tokens.ok
+                    } else {
+                        tokens.dim
+                    },
+                    &tokens,
+                )),
+            ),
             &tokens,
         )
         .child(
-            parts::toggle("mcp-enabled", "Serve MCP", enabled, &tokens).on_click(cx.listener(
-                move |this, _, _, cx| {
+            parts::toggle("mcp-enabled", "Enable local MCP server", enabled, &tokens).on_click(
+                cx.listener(move |this, _, _, cx| {
                     this.commit(SettingChange::McpEnabled(!enabled), cx);
-                },
-            )),
+                }),
+            ),
         )
         .child(parts::note(
             format!(
-                "Door {} · MCP {} · {} clients. Every grant is off until you turn it on.",
+                "Door {} · MCP {}",
                 if door.is_door_running {
                     "running"
                 } else {
@@ -253,7 +331,6 @@ impl UltimateShellView {
                 } else {
                     "stopped"
                 },
-                door.clients
             ),
             &tokens,
         ))
@@ -265,70 +342,99 @@ impl UltimateShellView {
         let build = &self.snapshot.diagnostics;
         let autostart = self.snapshot.settings.app.start_at_login;
         let hidden = self.snapshot.settings.app.start_hidden;
-        parts::named_card("card-startup", "Startup and portable mode", &tokens)
-            .child(
-                parts::row()
-                    .child(
-                        parts::toggle("system-autostart", "Start at login", autostart, &tokens)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.commit(SettingChange::Autostart(!autostart), cx);
-                            })),
-                    )
-                    .child(
-                        parts::toggle("system-hidden", "Start hidden", hidden, &tokens).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.commit(SettingChange::StartHidden(!hidden), cx);
-                            }),
-                        ),
+        parts::card_header(
+            "card-startup",
+            "Startup and portable mode",
+            "Control login launch behavior and verify installation mode.",
+            None,
+            &tokens,
+        )
+        .child(
+            parts::row()
+                .child(
+                    parts::toggle("system-autostart", "Start at login", autostart, &tokens)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.commit(SettingChange::Autostart(!autostart), cx);
+                        })),
+                )
+                .child(
+                    parts::toggle("system-hidden", "Start hidden", hidden, &tokens).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.commit(SettingChange::StartHidden(!hidden), cx);
+                        }),
                     ),
-            )
-            .child(parts::note(
-                format!(
-                    "{} · autostart {}",
-                    if build.is_portable {
-                        "Portable mode"
-                    } else {
-                        "Installed mode"
-                    },
-                    if build.is_autostart_registered {
-                        "registered"
-                    } else {
-                        "not registered"
-                    }
                 ),
-                &tokens,
-            ))
+        )
+        .child(parts::note(
+            format!(
+                "{} · autostart {}",
+                if build.is_portable {
+                    "Portable mode"
+                } else {
+                    "Installed mode"
+                },
+                if build.is_autostart_registered {
+                    "registered"
+                } else {
+                    "not registered"
+                }
+            ),
+            &tokens,
+        ))
     }
 
     fn help_card(&self, cx: &Context<Self>) -> Div {
         let tokens = self.tokens;
-        let shortcuts = SHORTCUTS
-            .into_iter()
-            .map(|(keys, what)| parts::field(keys, &tokens).child(parts::text(what, &tokens)));
-        parts::named_card("card-help", "Help and attribution", &tokens)
-            .children(shortcuts)
-            .child(parts::note(
-                format!(
-                    "{} began as a fork of {} by CJ Pais, MIT licensed.",
-                    identity::NAME,
-                    upstream_name()
-                ),
-                &tokens,
-            ))
-            .child(
-                parts::row()
-                    .child(
-                        parts::button("help-upstream", "upstream-watch", tokens.accent, &tokens)
-                            .on_click(cx.listener(|this, _, _, _| {
-                                this.emit(ShellCommand::OpenLink(upstream_watch_url()));
-                            })),
+        let shortcuts = SHORTCUTS.into_iter().map(|(keys, what)| {
+            parts::field(keys, &tokens)
+                .child(parts::keycap(keys))
+                .child(parts::text(what, &tokens))
+        });
+        parts::card_header(
+            "card-help",
+            "Shortcuts and attribution",
+            "Keyboard navigation and upstream project credits.",
+            None,
+            &tokens,
+        )
+        .children(shortcuts)
+        .child(parts::hairline(&tokens))
+        .child(parts::note(
+            format!(
+                "{} began as a fork of {} by CJ Pais, MIT licensed.",
+                identity::NAME,
+                upstream_name()
+            ),
+            &tokens,
+        ))
+        .child(
+            parts::row()
+                .child(
+                    parts::button_with(
+                        "help-upstream",
+                        "upstream-watch",
+                        Some(IconName::ExternalLink),
+                        parts::ButtonVariant::Default,
+                        tokens.accent,
+                        &tokens,
                     )
-                    .child(
-                        parts::button("help-repository", "Repository", tokens.accent, &tokens)
-                            .on_click(cx.listener(|this, _, _, _| {
-                                this.emit(ShellCommand::OpenLink(identity::REPO_URL.to_owned()));
-                            })),
-                    ),
-            )
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.emit(ShellCommand::OpenLink(upstream_watch_url()));
+                    })),
+                )
+                .child(
+                    parts::button_with(
+                        "help-repository",
+                        "Repository",
+                        Some(IconName::ExternalLink),
+                        parts::ButtonVariant::Default,
+                        tokens.accent,
+                        &tokens,
+                    )
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.emit(ShellCommand::OpenLink(identity::REPO_URL.to_owned()));
+                    })),
+                ),
+        )
     }
 }

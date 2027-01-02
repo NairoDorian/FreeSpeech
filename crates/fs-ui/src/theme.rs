@@ -4,15 +4,76 @@
 //! tokens and never spell a colour by hand; [`apply_theme`] pushes the same values into the kit's
 //! own [`Theme`] so stock components match.
 
+use std::borrow::Cow;
+
 use fs_settings::{
     CornerStyle, InterfaceSettings, Settings, Theme as ThemeChoice, TypographySettings,
     is_hex_color,
 };
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Hsla, Rgba, SharedString, px, rgb, transparent_black};
+use gpui_kit::{App, Hsla, Rems, Rgba, SharedString, px, rems, rgb, transparent_black};
 
 /// Micro-chamfer corner radius, logical pixels.
 pub const CHAMFER: f32 = 1.0;
+
+/// Official embedded Libron family name.
+pub const LIBRON_FAMILY: &str = "Libron";
+
+/// Guaranteed monospaced fallback family when `typography.mono` is `"inherit"`.
+#[cfg(target_os = "windows")]
+pub const DEFAULT_MONO_FAMILY: &str = "Consolas";
+#[cfg(target_os = "macos")]
+pub const DEFAULT_MONO_FAMILY: &str = "Menlo";
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub const DEFAULT_MONO_FAMILY: &str = "DejaVu Sans Mono";
+
+/// Opacity for unavailable or disabled controls (matches Noodle's `UNAVAILABLE_OPACITY`).
+pub const UNAVAILABLE_OPACITY: f32 = 0.45;
+
+/// Semantic type ramp sizes in logical pixels at 1.0x UI scale (Noodle parity).
+pub const TYPE_PAGE: f32 = 18.0;
+pub const TYPE_CARD: f32 = 13.0;
+pub const TYPE_BODY: f32 = 13.0;
+pub const TYPE_LABEL: f32 = 11.0;
+pub const TYPE_MICRO: f32 = 10.0;
+
+const LIBRON_REGULAR: &[u8] = include_bytes!("../assets/fonts/libron/Libron-Regular.ttf");
+const LIBRON_BOLD: &[u8] = include_bytes!("../assets/fonts/libron/Libron-Bold.ttf");
+const LIBRON_ITALIC: &[u8] = include_bytes!("../assets/fonts/libron/Libron-Italic.ttf");
+const LIBRON_BOLD_ITALIC: &[u8] = include_bytes!("../assets/fonts/libron/Libron-BoldItalic.ttf");
+
+/// Registers the four embedded official Libron v0.31 TTF faces with this `App`'s text system.
+///
+/// Called per `App` (after `gpui_kit::init`) so both the desktop binary and headless tests load
+/// the bundled fonts cleanly.
+pub fn register_fonts(cx: &App) {
+    let faces = vec![
+        Cow::Borrowed(LIBRON_REGULAR),
+        Cow::Borrowed(LIBRON_BOLD),
+        Cow::Borrowed(LIBRON_ITALIC),
+        Cow::Borrowed(LIBRON_BOLD_ITALIC),
+    ];
+    if let Err(err) = cx.text_system().add_fonts(faces) {
+        log::warn!("failed to register embedded {LIBRON_FAMILY} fonts: {err}");
+    }
+}
+
+/// Converts a logical pixel size at 1.0x scale into [`Rems`] so `Theme::font_size` scales it.
+#[must_use]
+pub fn scaled_rems(px_at_1x: f32) -> Rems {
+    rems(px_at_1x / 16.0)
+}
+
+/// Clamps the persisted UI scale into the supported range (`0.75..=1.6`), defaulting to `1.0`
+/// for non-finite values.
+#[must_use]
+pub fn clamp_ui_scale(scale: f32) -> f32 {
+    if scale.is_finite() {
+        scale.clamp(0.75, 1.6)
+    } else {
+        1.0
+    }
+}
 
 /// Compact spacing scale, logical pixels.
 pub mod space {
@@ -50,6 +111,8 @@ pub struct ThemeTokens {
     pub text: Rgba,
     pub dim: Rgba,
     pub accent: Rgba,
+    /// Hover and active-row highlight, distinct from selection [`Self::accent`].
+    pub highlight: Rgba,
     pub danger: Rgba,
     pub warning: Rgba,
     pub ok: Rgba,
@@ -64,7 +127,7 @@ impl Default for ThemeTokens {
 }
 
 impl ThemeTokens {
-    /// True-black palette with the neon-cyan accent.
+    /// True-black palette with the neon-cyan accent and violet hover highlight.
     #[must_use]
     pub fn amoled() -> Self {
         Self {
@@ -76,6 +139,7 @@ impl ThemeTokens {
             text: rgb(0xff_ff_ff),
             dim: rgb(0x9a_9a_a2),
             accent: rgb(0x1f_e0_ff),
+            highlight: rgb(0xa0_8c_ff),
             danger: rgb(0xff_4d_5e),
             warning: rgb(0xe6_b4_50),
             ok: rgb(0x3d_d6_8c),
@@ -83,8 +147,8 @@ impl ThemeTokens {
         }
     }
 
-    /// Light palette. The accent and the status colours are darkened so they stay readable as
-    /// text on white.
+    /// Light palette. The accent, highlight and status colours are darkened so they stay readable
+    /// as text on white, and card borders use a firmer hairline for crisp separation.
     #[must_use]
     pub fn light() -> Self {
         Self {
@@ -92,10 +156,11 @@ impl ThemeTokens {
             ground: rgb(0xff_ff_ff),
             raised: rgb(0xf6_f6_f8),
             panel: rgb(0xee_ee_f1),
-            hairline: rgb(0xc9_c9_d0),
+            hairline: rgb(0xb4_b4_be),
             text: rgb(0x0b_0b_0c),
             dim: rgb(0x5c_5c_66),
             accent: rgb(0x00_73_8c),
+            highlight: rgb(0x5b_42_c4),
             danger: rgb(0xc4_1e_33),
             warning: rgb(0x86_5c_00),
             ok: rgb(0x12_74_4a),
@@ -129,6 +194,7 @@ impl ThemeTokens {
             ("text", &mut tokens.text),
             ("text_dim", &mut tokens.dim),
             ("accent", &mut tokens.accent),
+            ("highlight", &mut tokens.highlight),
             ("notice", &mut tokens.warning),
             ("danger", &mut tokens.danger),
         ] {
@@ -137,6 +203,18 @@ impl ThemeTokens {
             }
         }
         tokens
+    }
+
+    /// Soft 0.28-alpha glow around hovered interactive elements (Noodle `hover_glow`).
+    #[must_use]
+    pub fn hover_glow(&self) -> Hsla {
+        self.highlight.alpha(0.28).into()
+    }
+
+    /// Subtle 0.22-alpha tint behind a highlighted/selected row (Noodle `selection_row`).
+    #[must_use]
+    pub fn selection_row(&self) -> Hsla {
+        self.highlight.alpha(0.22).into()
     }
 
     /// Black or white, whichever reads better on the accent.
@@ -178,7 +256,11 @@ impl Typefaces {
             menus: resolve(&typography.menus),
             overlay: resolve(&typography.overlay),
             transcript: resolve(&typography.transcript),
-            mono: resolve(&typography.mono),
+            mono: if typography.mono == "inherit" {
+                SharedString::from(DEFAULT_MONO_FAMILY)
+            } else {
+                SharedString::from(typography.mono.clone())
+            },
         }
     }
 }
@@ -265,11 +347,16 @@ pub fn apply_theme_with_appearance(
     Theme::change(mode, None, cx);
     let faces = Typefaces::from_settings(&settings.typography);
     let has_own_mono = settings.typography.mono != "inherit";
+    let ui_scale = clamp_ui_scale(settings.interface.scale);
     Theme::update(cx, |theme| {
         write_kit_theme(theme, &tokens);
         theme.font_family = faces.ui.clone();
+        theme.font_size = px(16.0 * ui_scale);
+        theme.mono_font_size = px(13.0 * ui_scale);
         if has_own_mono {
             theme.mono_font_family = faces.mono.clone();
+        } else if theme.mono_font_family.is_empty() || theme.mono_font_family == faces.ui {
+            theme.mono_font_family = SharedString::from(DEFAULT_MONO_FAMILY);
         }
     });
     tokens
@@ -311,7 +398,7 @@ fn write_kit_theme(theme: &mut Theme, tokens: &ThemeTokens) {
     c.accent_foreground = text;
     c.selection = hsla(tokens.accent.alpha(0.30));
     c.drag_border = accent;
-    c.drop_target = hsla(tokens.accent.alpha(0.20));
+    c.drop_target = tokens.hover_glow();
     c.muted = panel;
     c.muted_foreground = dim;
 
@@ -363,8 +450,8 @@ fn write_kit_theme(theme: &mut Theme, tokens: &ThemeTokens) {
     c.list = ground;
     c.list_even = raised;
     c.list_head = panel;
-    c.list_hover = hover;
-    c.list_active = hover;
+    c.list_hover = hsla(mix(tokens.panel, tokens.highlight, 0.14));
+    c.list_active = hsla(mix(tokens.panel, tokens.highlight, 0.22));
     c.list_active_border = accent;
     c.list_highlight_foreground = accent;
 
@@ -449,6 +536,7 @@ mod tests {
                 tokens.text,
                 tokens.dim,
                 tokens.accent,
+                tokens.highlight,
                 tokens.danger,
                 tokens.warning,
                 tokens.ok,
@@ -480,5 +568,29 @@ mod tests {
         let faces = Typefaces::from_settings(&typography);
         assert_eq!(faces.overlay, SharedString::from("Inter"));
         assert_eq!(faces.mono, SharedString::from("Consolas"));
+    }
+
+    #[test]
+    fn inherit_mono_stays_monospaced() {
+        let typography = TypographySettings::default();
+        let faces = Typefaces::from_settings(&typography);
+        assert_eq!(faces.mono, SharedString::from(DEFAULT_MONO_FAMILY));
+        assert_ne!(faces.mono, faces.ui);
+    }
+
+    #[test]
+    fn noodle_tokens_and_scale_helpers_behave_as_documented() {
+        for tokens in [ThemeTokens::amoled(), ThemeTokens::light()] {
+            assert_ne!(tokens.highlight, tokens.accent);
+            assert!((tokens.hover_glow().a - 0.28).abs() < 1e-4);
+            assert!((tokens.selection_row().a - 0.22).abs() < 1e-4);
+        }
+        assert!((UNAVAILABLE_OPACITY - 0.45).abs() < 1e-4);
+        assert_eq!(scaled_rems(16.0), rems(1.0));
+        assert_eq!(scaled_rems(12.0), rems(0.75));
+        assert_eq!(clamp_ui_scale(0.1), 0.75);
+        assert_eq!(clamp_ui_scale(3.0), 1.6);
+        assert_eq!(clamp_ui_scale(f32::NAN), 1.0);
+        assert!(contrast_ratio(ThemeTokens::light().hairline, ThemeTokens::light().ground) >= 1.8);
     }
 }

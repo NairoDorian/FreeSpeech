@@ -1,16 +1,22 @@
-//! Workspace 1, Dictate: hotkeys, how text is inserted, per-app rules and Fix-Last-Take.
+//! Workspace 1, Dictate: press-to-bind hotkeys, live level/VAD check, language,
+//! insertion rules, per-app rules and Fix-Last-Take.
 
 use fs_settings::{ActivationMode, AfterInsert, AppOverride, InsertMethod};
+use gpui_kit::component::IconName;
 use gpui_kit::component::input::Input;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, Window, div, px,
 };
 
 use super::UltimateShellView;
+use super::controls::hotkey_of;
 use super::parts;
-use super::state::{FixRecord, HotkeySlot, SettingChange, ShellCommand, learned_words, parse_list};
-use crate::theme::space;
+use super::state::{
+    FixRecord, HotkeySlot, SettingChange, ShellCommand, language_name, learned_words,
+    parse_hotkey_caps, parse_list,
+};
 
 /// How many corrections the page lists.
 const LISTED_FIXES: usize = 6;
@@ -39,6 +45,8 @@ const AFTER_INSERTS: [(AfterInsert, &str, &str); 4] = [
     (AfterInsert::Newline, "Newline", "after-newline"),
     (AfterInsert::Enter, "Press Enter", "after-enter"),
 ];
+
+const QUICK_LANGUAGES: [&str; 8] = ["auto", "en", "fr", "de", "es", "zh", "ja", "ko"];
 
 fn insert_label(method: InsertMethod) -> &'static str {
     INSERT_METHODS
@@ -74,6 +82,8 @@ impl UltimateShellView {
     pub(super) fn render_dictate(&self, cx: &Context<Self>) -> Div {
         parts::column()
             .child(self.hotkey_card(cx))
+            .child(self.dictate_level_card(cx))
+            .child(self.dictate_language_card(cx))
             .child(self.insert_card(cx))
             .child(self.fix_card(cx))
             .child(self.words_card(cx))
@@ -82,18 +92,139 @@ impl UltimateShellView {
 
     fn hotkey_card(&self, cx: &Context<Self>) -> Div {
         let tokens = self.tokens;
+        let recording = self.snapshot.hotkey_recording.as_ref();
         let rows = HotkeySlot::ALL
             .into_iter()
-            .zip(&self.fields.hotkeys)
             .enumerate()
-            .map(|(index, (slot, input))| {
-                parts::field(slot.label(), &tokens).child(
+            .map(|(index, slot)| {
+                let bound = hotkey_of(&self.snapshot, slot);
+                let is_recording = recording.is_some_and(|r| r.slot == slot);
+                let live_keys = recording
+                    .filter(|r| r.slot == slot)
+                    .map(|r| r.live_keys.as_str())
+                    .unwrap_or("");
+                let error = self.snapshot.hotkey_errors.get(&slot).cloned().or_else(|| {
+                    recording
+                        .filter(|r| r.slot == slot)
+                        .and_then(|r| r.error.clone())
+                });
+
+                let caps_el = if is_recording {
+                    let live_caps = parse_hotkey_caps(live_keys);
                     div()
-                        .debug_selector(move || format!("hotkey-{index}"))
-                        .w(px(220.0))
-                        .child(Input::new(input)),
-                )
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(parts::sz(4.0))
+                        .when(live_caps.is_empty(), |r| {
+                            r.child(
+                                parts::note("Listening… press keys, Esc to cancel", &tokens)
+                                    .text_color(tokens.accent),
+                            )
+                        })
+                        .children(live_caps.into_iter().map(parts::keycap))
+                } else {
+                    let caps = parse_hotkey_caps(&bound);
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(parts::sz(4.0))
+                        .when(caps.is_empty(), |r| {
+                            r.child(parts::note("Not bound", &tokens))
+                        })
+                        .children(caps.into_iter().map(parts::keycap))
+                };
+
+                let record_btn = if is_recording {
+                    parts::button_with(
+                        format!("hotkey-record-{index}"),
+                        "Cancel",
+                        Some(IconName::Close),
+                        parts::ButtonVariant::Danger,
+                        tokens.danger,
+                        &tokens,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.snapshot.hotkey_recording = None;
+                        this.emit(ShellCommand::CancelHotkeyRecord);
+                        cx.notify();
+                    }))
+                } else {
+                    parts::button(
+                        format!("hotkey-record-{index}"),
+                        "Record",
+                        tokens.accent,
+                        &tokens,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.snapshot.hotkey_errors.remove(&slot);
+                        this.snapshot.hotkey_recording = Some(super::state::HotkeyRecordingState {
+                            slot,
+                            live_keys: String::new(),
+                            error: None,
+                        });
+                        this.emit(ShellCommand::StartHotkeyRecord(slot));
+                        cx.notify();
+                    }))
+                };
+
+                let clear_btn = (!bound.is_empty() && !is_recording).then(|| {
+                    parts::icon_button(
+                        format!("hotkey-clear-{index}"),
+                        IconName::Close,
+                        tokens.warning,
+                        "Clear binding",
+                        &tokens,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.snapshot.hotkey_errors.remove(&slot);
+                        match slot {
+                            HotkeySlot::LiveMode => this.snapshot.live_mode_hotkey.clear(),
+                            HotkeySlot::FixLastTake => this.snapshot.fix_last_take_hotkey.clear(),
+                            _ => {}
+                        }
+                        this.commit(SettingChange::Hotkey(slot, String::new()), cx);
+                    }))
+                });
+
+                parts::column()
+                    .gap(parts::sz(3.0))
+                    .child(
+                        parts::field(slot.label(), &tokens)
+                            .child(
+                                div()
+                                    .debug_selector(move || format!("hotkey-{index}"))
+                                    .min_w(parts::sz(180.0))
+                                    .min_h(parts::sz(28.0))
+                                    .px(parts::sz(8.0))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .bg(tokens.raised)
+                                    .border_1()
+                                    .border_color(if is_recording {
+                                        tokens.accent
+                                    } else if error.is_some() {
+                                        tokens.danger
+                                    } else {
+                                        tokens.hairline
+                                    })
+                                    .rounded(px(tokens.radius))
+                                    .child(caps_el),
+                            )
+                            .child(record_btn)
+                            .children(clear_btn),
+                    )
+                    .when_some(error, |col, msg| {
+                        col.child(div().pl(parts::sz(140.0)).child(parts::status_badge(
+                            msg,
+                            tokens.danger,
+                            &tokens,
+                        )))
+                    })
             });
+
         let activation = self.snapshot.settings.input.activation;
         let modes = ACTIVATIONS.into_iter().map(|(mode, label, selector)| {
             parts::chip(selector, label, mode == activation, &tokens).on_click(
@@ -101,21 +232,92 @@ impl UltimateShellView {
             )
         });
         let pre_roll = self.snapshot.settings.input.pre_roll_enabled;
-        parts::named_card("card-hotkeys", "Global hotkeys", &tokens)
-            .children(rows)
-            .child(parts::note("Press Enter in a field to save it", &tokens))
-            .child(parts::field("Activation", &tokens).children(modes))
-            .child(
-                parts::toggle(
-                    "dictate-pre-roll",
-                    "Keep the last 2 s before the hotkey (pre-roll)",
-                    pre_roll,
-                    &tokens,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.commit(SettingChange::PreRoll(!pre_roll), cx);
-                })),
+        parts::card_header(
+            "card-hotkeys",
+            "Global hotkeys",
+            "Click Record and press your chord — releases commit immediately, Esc cancels.",
+            None,
+            &tokens,
+        )
+        .children(rows)
+        .child(parts::hairline(&tokens))
+        .child(parts::field("Activation", &tokens).children(modes))
+        .child(
+            parts::toggle(
+                "dictate-pre-roll",
+                "Keep the last 2 s before the hotkey (pre-roll)",
+                pre_roll,
+                &tokens,
             )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.commit(SettingChange::PreRoll(!pre_roll), cx);
+            })),
+        )
+    }
+
+    fn dictate_level_card(&self, cx: &Context<Self>) -> Div {
+        let tokens = self.tokens;
+        let input = &self.snapshot.settings.input;
+        let (strip, test_btn) = parts::level_vad_meter(
+            "dictate",
+            self.snapshot.input_level,
+            self.snapshot.peak_level,
+            input.vad_threshold,
+            self.snapshot.is_speaking,
+            self.snapshot.mic_test_active,
+            &self.faces.mono,
+            &tokens,
+        );
+        let btn = test_btn.on_click(cx.listener(|this, _, _, cx| {
+            this.snapshot.mic_test_active = !this.snapshot.mic_test_active;
+            this.emit(ShellCommand::ToggleMicTest);
+            cx.notify();
+        }));
+        parts::card_header(
+            "card-dictate-level",
+            "Microphone level & VAD check",
+            "Amber line marks the VAD threshold; microphone stays closed unless testing or recording.",
+            Some(div().child(btn)),
+            &tokens,
+        )
+        .child(strip)
+    }
+
+    fn dictate_language_card(&self, cx: &Context<Self>) -> Div {
+        let tokens = self.tokens;
+        let selected = self.snapshot.settings.recognition.selected_language.clone();
+        let translate = self.snapshot.settings.recognition.translate_to_english;
+        let chips = QUICK_LANGUAGES.into_iter().map(|code| {
+            let is_on = selected.eq_ignore_ascii_case(code);
+            parts::chip(
+                format!("dictate-lang-{code}"),
+                language_name(code),
+                is_on,
+                &tokens,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.commit(SettingChange::SelectedLanguage(code.to_owned()), cx);
+            }))
+        });
+        parts::card_header(
+            "card-dictate-lang",
+            "Recognition language",
+            "Choose a primary spoken language or let the model auto-detect it.",
+            None,
+            &tokens,
+        )
+        .child(parts::field("Primary", &tokens).children(chips))
+        .child(
+            parts::toggle(
+                "dictate-translate-en",
+                "Translate speech to English",
+                translate,
+                &tokens,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.commit(SettingChange::TranslateToEnglish(!translate), cx);
+            })),
+        )
     }
 
     fn insert_card(&self, cx: &Context<Self>) -> Div {
@@ -134,16 +336,22 @@ impl UltimateShellView {
                 move |this, _, _, cx| this.commit(SettingChange::AfterInsert(choice), cx),
             ))
         });
-        parts::named_card("card-insert", "Insert text", &tokens)
-            .child(parts::field("Method", &tokens).children(methods))
-            .child(parts::field("Then", &tokens).children(afters))
-            .child(
-                parts::toggle("dictate-fillers", "Remove filler words", fillers, &tokens).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.commit(SettingChange::RemoveFillers(!fillers), cx);
-                    }),
-                ),
-            )
+        parts::card_header(
+            "card-insert",
+            "Insert text",
+            "Choose how recognized text lands in the focused window.",
+            None,
+            &tokens,
+        )
+        .child(parts::field("Method", &tokens).children(methods))
+        .child(parts::field("Then", &tokens).children(afters))
+        .child(
+            parts::toggle("dictate-fillers", "Remove filler words", fillers, &tokens).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.commit(SettingChange::RemoveFillers(!fillers), cx);
+                }),
+            ),
+        )
     }
 
     fn fix_card(&self, cx: &Context<Self>) -> Div {
@@ -163,31 +371,43 @@ impl UltimateShellView {
                 };
                 parts::note(format!("{} → {}{learned}", fix.before, fix.after), &tokens)
             });
-        parts::named_card("card-fix", "Fix-Last-Take", &tokens)
-            .child(parts::text(
-                if last.is_empty() {
-                    "No take yet".to_owned()
-                } else {
-                    last.clone()
-                },
-                &tokens,
-            ))
-            .child(
-                parts::row()
-                    .child(
-                        div()
-                            .debug_selector(|| "fix-input".to_owned())
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(Input::new(&self.fields.fix_take)),
+        parts::card_header(
+            "card-fix",
+            "Fix-Last-Take",
+            "Correct the last dictation and automatically add new vocabulary words.",
+            None,
+            &tokens,
+        )
+        .child(parts::text(
+            if last.is_empty() {
+                "No take yet".to_owned()
+            } else {
+                last.clone()
+            },
+            &tokens,
+        ))
+        .child(
+            parts::row()
+                .child(
+                    div()
+                        .debug_selector(|| "fix-input".to_owned())
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(Input::new(&self.fields.fix_take)),
+                )
+                .child(
+                    parts::button_with(
+                        "fix-apply",
+                        "Apply",
+                        Some(IconName::Check),
+                        parts::ButtonVariant::Primary,
+                        tokens.accent,
+                        &tokens,
                     )
-                    .child(
-                        parts::button("fix-apply", "Apply", tokens.accent, &tokens).on_click(
-                            cx.listener(|this, _, window, cx| this.fix_last_take(window, cx)),
-                        ),
-                    ),
-            )
-            .children(history)
+                    .on_click(cx.listener(|this, _, window, cx| this.fix_last_take(window, cx))),
+                ),
+        )
+        .children(history)
     }
 
     fn words_card(&self, cx: &Context<Self>) -> Div {
@@ -209,14 +429,20 @@ impl UltimateShellView {
                             }
                         }))
                 });
-        parts::named_card("card-words", "Custom words", &tokens)
-            .child(parts::row().gap(px(space::S)).children(words))
-            .child(
-                div()
-                    .debug_selector(|| "word-input".to_owned())
-                    .w(px(260.0))
-                    .child(Input::new(&self.fields.custom_word)),
-            )
+        parts::card_header(
+            "card-words",
+            "Custom vocabulary",
+            "Names, acronyms and domain terms biased during recognition.",
+            None,
+            &tokens,
+        )
+        .child(parts::row().gap(parts::sz(4.0)).children(words))
+        .child(
+            div()
+                .debug_selector(|| "word-input".to_owned())
+                .w(parts::sz(280.0))
+                .child(Input::new(&self.fields.custom_word)),
+        )
     }
 
     fn app_rules_card(&self, cx: &Context<Self>) -> Div {
@@ -238,7 +464,7 @@ impl UltimateShellView {
                 parts::row()
                     .child(
                         div()
-                            .w(px(128.0))
+                            .w(parts::sz(132.0))
                             .flex_none()
                             .child(parts::text(app.clone(), &tokens)),
                     )
@@ -299,9 +525,11 @@ impl UltimateShellView {
                         })),
                     )
                     .child(
-                        parts::button(
+                        parts::button_with(
                             format!("rule-remove-{index}"),
                             "Remove",
+                            Some(IconName::Delete),
+                            parts::ButtonVariant::Danger,
                             tokens.danger,
                             &tokens,
                         )
@@ -316,14 +544,20 @@ impl UltimateShellView {
                         })),
                     )
             });
-        parts::named_card("card-rules", "Per-app rules  [apps.\"Code.exe\"]", &tokens)
-            .children(rules)
-            .child(
-                div()
-                    .debug_selector(|| "rule-input".to_owned())
-                    .w(px(260.0))
-                    .child(Input::new(&self.fields.app_rule)),
-            )
+        parts::card_header(
+            "card-rules",
+            "Per-app rules",
+            "Override insertion, cleanup and filler removal for specific applications.",
+            None,
+            &tokens,
+        )
+        .children(rules)
+        .child(
+            div()
+                .debug_selector(|| "rule-input".to_owned())
+                .w(parts::sz(280.0))
+                .child(Input::new(&self.fields.app_rule)),
+        )
     }
 
     /// Edits the rule of `app` and keeps it.

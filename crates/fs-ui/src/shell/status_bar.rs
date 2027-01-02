@@ -1,7 +1,8 @@
-//! The 22 px status bar and its four popovers: engine, audio, latency and health.
+//! The 24 px status bar and its four popovers: engine, audio, latency and health.
 
 use fs_core::{LatencyReceipt, NoticeSeverity};
 use fs_settings::{Accelerator, DenoiseMode};
+use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, InteractiveElement as _, ParentElement as _, Rgba, SharedString, Stateful,
@@ -11,9 +12,8 @@ use gpui_kit::{
 use super::parts;
 use super::state::{DictationPhase, SettingChange, ShellCommand, StatusPopover, WorkspaceId};
 use super::{STATUS_BAR_HEIGHT, UltimateShellView};
-use crate::theme::{space, text_size};
 
-const POPOVER_WIDTH: f32 = 340.0;
+const POPOVER_WIDTH: f32 = 356.0;
 
 pub(super) fn accelerator_label(accelerator: Accelerator) -> &'static str {
     match accelerator {
@@ -67,11 +67,13 @@ impl UltimateShellView {
         popover: StatusPopover,
         dot: Rgba,
         label: impl Into<SharedString>,
+        mono: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let tokens = self.tokens;
         let selector = popover.segment_selector();
         let is_open = self.popover == Some(popover);
+        let hover = parts::hover_bg(&tokens);
         div()
             .id(selector)
             .debug_selector(move || selector.to_owned())
@@ -81,14 +83,22 @@ impl UltimateShellView {
             .h_full()
             .min_w(px(0.0))
             .overflow_hidden()
-            .gap(px(space::S))
-            .px(px(space::M))
+            .gap(parts::sz(5.0))
+            .px(parts::sz(8.0))
             .border_r_1()
             .border_color(tokens.hairline)
             .when(is_open, |segment| segment.bg(tokens.raised))
+            .when(mono, |segment| segment.font_family(self.faces.mono.clone()))
             .cursor_pointer()
-            .hover(move |style| style.bg(tokens.raised))
-            .child(div().flex_none().w(px(6.0)).h(px(6.0)).bg(dot))
+            .hover(move |style| style.bg(hover))
+            .child(
+                div()
+                    .flex_none()
+                    .w(parts::sz(6.0))
+                    .h(parts::sz(6.0))
+                    .rounded(px(99.0))
+                    .bg(dot),
+            )
             .child(div().whitespace_nowrap().child(label.into()))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_popover(popover, cx)))
     }
@@ -148,42 +158,49 @@ impl UltimateShellView {
             tokens.warning
         };
 
+        let hover = parts::hover_bg(&tokens);
         div()
             .debug_selector(|| "status-bar".to_owned())
             .flex_none()
-            .h(px(STATUS_BAR_HEIGHT))
+            .h(parts::sz(STATUS_BAR_HEIGHT))
             .flex()
             .flex_row()
             .items_center()
             .border_t_1()
             .border_color(tokens.hairline)
             .bg(tokens.panel)
-            .text_size(px(text_size::MICRO))
+            .text_size(parts::sz(parts::type_px::MICRO))
             .text_color(tokens.dim)
-            .child(self.segment(StatusPopover::Engine, engine_dot, engine, cx))
-            .child(self.segment(StatusPopover::Audio, audio_dot, audio, cx))
+            .child(self.segment(StatusPopover::Engine, engine_dot, engine, false, cx))
+            .child(self.segment(StatusPopover::Audio, audio_dot, audio, false, cx))
             .child(
-                self.segment(StatusPopover::Latency, tokens.accent, latency, cx)
+                self.segment(StatusPopover::Latency, tokens.accent, latency, true, cx)
                     .flex_1(),
             )
-            .child(self.segment(StatusPopover::Notices, health_dot, health, cx))
+            .child(self.segment(StatusPopover::Notices, health_dot, health, false, cx))
             .child(
                 div()
                     .id("status-console")
                     .debug_selector(|| "status-console".to_owned())
+                    .flex()
+                    .flex_row()
                     .flex_none()
-                    .px(px(space::M))
+                    .items_center()
+                    .h_full()
+                    .px(parts::sz(8.0))
                     .cursor_pointer()
+                    .hover(move |s| s.bg(hover).text_color(tokens.text))
                     .child("F12 Log")
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_console(window, cx))),
             )
     }
 
+    /// Renders a transparent click-catcher plus the open popover so clicking outside closes it.
     pub(super) fn render_popover(
         &self,
         popover: StatusPopover,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> gpui_kit::Stateful<Div> {
         let tokens = self.tokens;
         let (title, body) = match popover {
             StatusPopover::Engine => ("Engine and model", self.engine_popover(cx)),
@@ -196,41 +213,65 @@ impl UltimateShellView {
             .id(selector)
             .debug_selector(move || selector.to_owned())
             .absolute()
-            .bottom(px(STATUS_BAR_HEIGHT))
-            .w(px(POPOVER_WIDTH))
-            .max_h(px(360.0))
+            .bottom(parts::sz(STATUS_BAR_HEIGHT))
+            .w(parts::sz(POPOVER_WIDTH))
+            .max_h(parts::sz(380.0))
             .overflow_y_scroll()
             .occlude()
             .flex()
             .flex_col()
-            .gap(px(space::M))
-            .p(px(space::L))
+            .gap(parts::sz(8.0))
+            .p(parts::sz(12.0))
             .bg(tokens.panel)
             .border_1()
             .border_color(tokens.accent)
             .rounded(px(tokens.radius))
+            .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
                     .justify_between()
-                    .child(parts::note(title, &tokens))
                     .child(
-                        parts::button("popover-close", "×", tokens.accent, &tokens).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.popover = None;
-                                cx.notify();
-                            }),
-                        ),
+                        div()
+                            .text_size(parts::sz(parts::type_px::CARD_TITLE))
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(tokens.text)
+                            .child(title),
+                    )
+                    .child(
+                        parts::icon_button(
+                            "popover-close",
+                            IconName::Close,
+                            tokens.accent,
+                            "Close (Esc)",
+                            &tokens,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.popover = None;
+                            cx.notify();
+                        })),
                     ),
             )
             .child(body);
-        match popover {
-            StatusPopover::Engine => panel.left(px(space::XS)),
-            StatusPopover::Audio => panel.left(px(super::RAIL_WIDTH)),
-            StatusPopover::Latency => panel.right(px(180.0)),
-            StatusPopover::Notices => panel.right(px(space::XS)),
-        }
+        let positioned = match popover {
+            StatusPopover::Engine => panel.left(parts::sz(2.0)),
+            StatusPopover::Audio => panel.left(parts::sz(super::RAIL_WIDTH)),
+            StatusPopover::Latency => panel.right(parts::sz(180.0)),
+            StatusPopover::Notices => panel.right(parts::sz(2.0)),
+        };
+        div()
+            .id("popover-backdrop")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.popover = None;
+                cx.notify();
+            }))
+            .child(positioned)
     }
 
     fn engine_popover(&self, cx: &Context<Self>) -> Div {
@@ -257,14 +298,16 @@ impl UltimateShellView {
             });
         parts::column()
             .child(parts::text(snapshot.active_model_name(), &tokens))
-            .child(parts::note(
+            .child(parts::mono_text(
                 format!(
                     "Runs on {} · {} · {} extra Multi-STT models",
                     accelerator_label(snapshot.backend),
                     vram_text(snapshot.vram_used_mb, snapshot.vram_total_mb),
                     snapshot.multi_stt_active_count()
                 ),
-                &tokens,
+                &self.faces.mono,
+                parts::type_px::LABEL,
+                tokens.dim,
             ))
             .child(parts::row().children(quick))
             .child(
@@ -304,26 +347,24 @@ impl UltimateShellView {
                 }),
             )
         });
+        let (meter_strip, test_btn) = parts::level_vad_meter(
+            "popover",
+            snapshot.input_level,
+            snapshot.peak_level,
+            input.vad_threshold,
+            snapshot.is_speaking,
+            snapshot.mic_test_active,
+            &self.faces.mono,
+            &tokens,
+        );
         parts::column()
             .child(parts::text(snapshot.microphone_name(), &tokens))
-            .child(
-                parts::row()
-                    .child(parts::note("Level", &tokens))
-                    .child(parts::meter(
-                        snapshot.input_level,
-                        tokens.voice(snapshot.is_speaking),
-                        180.0,
-                        &tokens,
-                    ))
-                    .child(parts::note(
-                        if snapshot.is_speaking {
-                            "speech"
-                        } else {
-                            "quiet"
-                        },
-                        &tokens,
-                    )),
-            )
+            .child(meter_strip)
+            .child(test_btn.on_click(cx.listener(|this, _, _, cx| {
+                this.snapshot.mic_test_active = !this.snapshot.mic_test_active;
+                this.emit(ShellCommand::ToggleMicTest);
+                cx.notify();
+            })))
             .child(
                 parts::row()
                     .child(parts::note("RNNoise", &tokens))
@@ -348,36 +389,38 @@ impl UltimateShellView {
     fn latency_popover(&self, cx: &Context<Self>) -> Div {
         let tokens = self.tokens;
         let snapshot = &self.snapshot;
+        let mono = &self.faces.mono;
+        let metric = |label: &'static str, ms: u64| {
+            div()
+                .flex()
+                .flex_row()
+                .justify_between()
+                .child(parts::note(label, &tokens))
+                .child(parts::mono_text(
+                    format!("{ms} ms"),
+                    mono,
+                    parts::type_px::LABEL,
+                    tokens.text,
+                ))
+        };
         let detail = match &snapshot.last_receipt {
             Some(receipt) => parts::column()
-                .child(parts::text(
-                    format!(
-                        "Hotkey to first sample {} ms",
-                        receipt.hotkey_to_first_sample_ms
-                    ),
-                    &tokens,
+                .gap(parts::sz(4.0))
+                .child(metric(
+                    "Hotkey to first sample",
+                    receipt.hotkey_to_first_sample_ms,
                 ))
-                .child(parts::text(
-                    format!("Speech {} ms", receipt.speech_ms),
-                    &tokens,
-                ))
-                .child(parts::text(
-                    format!("Transcribe {} ms", receipt.transcribe_ms),
-                    &tokens,
-                ))
-                .child(parts::text(
-                    format!("LLM {} ms", snapshot.last_llm_ms.unwrap_or(0)),
-                    &tokens,
-                ))
-                .child(parts::text(
-                    format!("Paste {} ms", receipt.paste_ms),
-                    &tokens,
-                )),
+                .child(metric("Speech", receipt.speech_ms))
+                .child(metric("Transcribe", receipt.transcribe_ms))
+                .child(metric("LLM", snapshot.last_llm_ms.unwrap_or(0)))
+                .child(metric("Paste", receipt.paste_ms)),
             None => parts::column().child(parts::note("No take yet", &tokens)),
         };
         parts::column()
             .child(detail)
-            .child(parts::note(snapshot.last_take_text.clone(), &tokens))
+            .when(!snapshot.last_take_text.is_empty(), |col| {
+                col.child(parts::note(snapshot.last_take_text.clone(), &tokens))
+            })
             .child(
                 parts::button(
                     "popover-fix-last-take",
@@ -403,10 +446,15 @@ impl UltimateShellView {
             let source = notice.source;
             let code = notice.code.as_str().to_owned();
             parts::column()
-                .gap(px(space::XS))
+                .gap(parts::sz(4.0))
                 .child(
                     parts::row()
-                        .child(parts::badge(notice.code.as_str().to_owned(), tone, &tokens))
+                        .justify_between()
+                        .child(parts::status_badge(
+                            notice.code.as_str().to_owned(),
+                            tone,
+                            &tokens,
+                        ))
                         .child(
                             parts::button(
                                 format!("notice-dismiss-{index}"),

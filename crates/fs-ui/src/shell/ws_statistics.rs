@@ -1,24 +1,23 @@
-//! Workspace 7, Statistics: tiles and charts over a [`StatisticsSummary`], painted as quads.
+//! Workspace 7, Statistics: tabular tiles, VRAM telemetry and daily charts over a
+//! [`StatisticsSummary`], painted as quads.
 
 use fs_store::{ModelBackendStats, StatisticsSummary};
+use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Rgba, Styled as _, Window, canvas, div, px,
+    ParentElement as _, Pixels, Rgba, SharedString, Styled as _, Window, canvas, div, px,
 };
 
 use super::UltimateShellView;
 use super::parts;
 use super::state::{DayBucket, format_duration};
 use crate::overlay_scope::{Area, paint_rect};
-use crate::theme::{ThemeTokens, space, text_size};
+use crate::theme::ThemeTokens;
 
 const CHART_HEIGHT: f32 = 96.0;
-/// Space between neighbouring bars.
 const BAR_GAP: f32 = 2.0;
 
-/// Where each bar of `values` stands inside `area`, scaled to the largest value. A bar for a
-/// value above zero is at least one pixel tall.
 pub(super) fn bar_areas(area: Area, values: &[f32]) -> Vec<Area> {
     let peak = values
         .iter()
@@ -76,7 +75,6 @@ fn bar_chart(values: Vec<f32>, tone: Rgba, baseline: Rgba) -> impl IntoElement {
     .size_full()
 }
 
-/// A line drawn as a dot per value and the step between neighbours.
 fn sparkline(values: Vec<f32>, tone: Rgba) -> impl IntoElement {
     canvas(
         |_, _: &mut Window, _: &mut App| {},
@@ -121,28 +119,37 @@ fn chart_card(
     title: &'static str,
     chart: impl IntoElement,
     caption: String,
+    mono_font: &SharedString,
     tokens: &ThemeTokens,
 ) -> Div {
     parts::named_card(selector, title, tokens)
-        .child(div().h(px(CHART_HEIGHT)).w_full().child(chart))
-        .child(parts::note(caption, tokens))
+        .child(div().h(parts::sz(CHART_HEIGHT)).w_full().child(chart))
+        .child(parts::mono_text(
+            caption,
+            mono_font,
+            parts::type_px::LABEL,
+            tokens.dim,
+        ))
 }
 
-fn tile(label: &'static str, value: String, tokens: &ThemeTokens) -> Div {
+fn tile(label: &'static str, value: String, mono_font: &SharedString, tokens: &ThemeTokens) -> Div {
     div()
         .flex()
         .flex_col()
         .flex_none()
-        .w(px(132.0))
-        .p(px(space::L))
+        .w(parts::sz(144.0))
+        .p(parts::sz(12.0))
+        .gap(parts::sz(2.0))
         .bg(tokens.panel)
         .border_1()
         .border_color(tokens.hairline)
         .rounded(px(tokens.radius))
         .child(
             div()
-                .text_size(px(text_size::TITLE))
-                .font_weight(FontWeight::BOLD)
+                .font_family(mono_font.clone())
+                .text_size(parts::sz(parts::type_px::PAGE_TITLE))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tokens.text)
                 .child(value),
         )
         .child(parts::note(label, tokens))
@@ -163,9 +170,19 @@ fn rtf_text(value: Option<f64>) -> String {
     value.map_or_else(|| "—".to_owned(), |rtf| format!("{rtf:.2}"))
 }
 
+fn vram_tile_value(used: Option<u32>, total: Option<u32>) -> String {
+    let gb = |mb: u32| f64::from(mb) / 1024.0;
+    match (used, total) {
+        (Some(u), Some(t)) => format!("{:.1}/{:.1}G", gb(u), gb(t)),
+        (Some(u), None) => format!("{:.1} GB", gb(u)),
+        _ => "—".to_owned(),
+    }
+}
+
 impl UltimateShellView {
     pub(super) fn render_statistics(&self, _: &Context<Self>) -> Div {
         let tokens = self.tokens;
+        let mono = &self.faces.mono;
         let summary = self.snapshot.statistics.as_ref();
         let days = &self.snapshot.daily;
 
@@ -174,28 +191,39 @@ impl UltimateShellView {
             .child(tile(
                 "dictations",
                 summary.map_or(0, |s| s.transcription_count).to_string(),
+                mono,
                 &tokens,
             ))
             .child(tile(
                 "words",
                 summary.map_or(0, |s| s.total_words).to_string(),
+                mono,
                 &tokens,
             ))
             .child(tile(
                 "audio",
                 format_duration(summary.map_or(0.0, |s| s.total_audio_duration_ms) as u64),
+                mono,
                 &tokens,
             ))
             .child(tile(
-                "words per minute",
+                "words per min",
                 summary
                     .and_then(|s| s.approximate_words_per_minute)
                     .map_or_else(|| "—".to_owned(), |wpm| format!("{wpm:.0}")),
+                mono,
                 &tokens,
             ))
             .child(tile(
                 "day streak",
                 summary.map_or(0, |s| s.current_streak_days).to_string(),
+                mono,
+                &tokens,
+            ))
+            .child(tile(
+                "VRAM",
+                vram_tile_value(self.snapshot.vram_used_mb, self.snapshot.vram_total_mb),
+                mono,
                 &tokens,
             ));
 
@@ -208,13 +236,21 @@ impl UltimateShellView {
             .child(tiles)
             .when(
                 summary.is_none_or(|s| s.transcription_count == 0),
-                |column| column.child(parts::note("No dictations in this period", &tokens)),
+                |column| {
+                    column.child(parts::empty_state(
+                        IconName::ChartPie,
+                        "Complete a dictation to populate daily trends and latency percentiles.",
+                        None,
+                        &tokens,
+                    ))
+                },
             )
             .child(chart_card(
                 "chart-dictations",
                 "Dictations per day",
                 bar_chart(dictations, tokens.accent, tokens.hairline),
                 span.clone(),
+                mono,
                 &tokens,
             ))
             .child(chart_card(
@@ -222,6 +258,7 @@ impl UltimateShellView {
                 "Words per day",
                 bar_chart(words, tokens.ok, tokens.hairline),
                 span.clone(),
+                mono,
                 &tokens,
             ))
             .child(chart_card(
@@ -229,6 +266,7 @@ impl UltimateShellView {
                 "Words per minute trend",
                 sparkline(speed, tokens.warning),
                 span,
+                mono,
                 &tokens,
             ))
             .child(self.latency_card(summary))
@@ -246,7 +284,7 @@ impl UltimateShellView {
             .to_vec();
         chart_card(
             "chart-latency",
-            "Decode latency  p50 · p95 · p99",
+            "Decode latency  (p50 · p95 · p99)",
             bar_chart(values, tokens.accent, tokens.hairline),
             format!(
                 "p50 {} · p95 {} · p99 {} · {} samples",
@@ -255,6 +293,7 @@ impl UltimateShellView {
                 ms_text(p99),
                 decode.sample_count
             ),
+            &self.faces.mono,
             &tokens,
         )
     }
@@ -275,7 +314,7 @@ impl UltimateShellView {
                 .debug_selector(move || format!("stats-model-{index}"))
                 .child(
                     div()
-                        .w(px(240.0))
+                        .w(parts::sz(240.0))
                         .flex_none()
                         .overflow_hidden()
                         .whitespace_nowrap()
@@ -285,7 +324,7 @@ impl UltimateShellView {
                         )),
                 )
                 .child(parts::meter(share, tokens.accent, 160.0, &tokens))
-                .child(parts::note(
+                .child(parts::mono_text(
                     format!(
                         "RTF {} (p95 {}) · p50 {} · {} takes",
                         rtf_text(group.rtf_average),
@@ -293,13 +332,21 @@ impl UltimateShellView {
                         ms_text(group.transcription_latency.p50_ms),
                         group.transcription_count
                     ),
-                    &tokens,
+                    &self.faces.mono,
+                    parts::type_px::LABEL,
+                    tokens.dim,
                 ))
         });
-        parts::named_card("card-breakdown", "By model and backend", &tokens)
-            .children(rows)
-            .when(groups.is_empty(), |card| {
-                card.child(parts::note("No runs yet", &tokens))
-            })
+        parts::card_header(
+            "card-breakdown",
+            "By model and backend",
+            "Compare real-time factor and median decode latency across engines.",
+            None,
+            &tokens,
+        )
+        .children(rows)
+        .when(groups.is_empty(), |card| {
+            card.child(parts::note("No runs recorded yet", &tokens))
+        })
     }
 }

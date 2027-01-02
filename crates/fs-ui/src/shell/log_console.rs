@@ -2,7 +2,9 @@
 //!
 //! The level chips and the search box only hide lines from this view. Capture is never changed.
 
+use gpui_kit::component::IconName;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     ClipboardItem, Context, Div, InteractiveElement as _, ParentElement as _, Rgba, ScrollHandle,
@@ -12,9 +14,9 @@ use log::Level;
 
 use super::UltimateShellView;
 use super::parts;
-use crate::theme::{ThemeTokens, space, text_size};
+use crate::theme::ThemeTokens;
 
-const DRAWER_HEIGHT: f32 = 220.0;
+const DRAWER_HEIGHT: f32 = 230.0;
 /// Most lines the drawer lays out; the newest win.
 const MOST_LINES: usize = 500;
 /// How far into a line its level word is looked for, in words.
@@ -154,7 +156,7 @@ impl UltimateShellView {
         div()
             .debug_selector(|| "console".to_owned())
             .flex_none()
-            .h(px(DRAWER_HEIGHT))
+            .h(parts::sz(DRAWER_HEIGHT))
             .flex()
             .flex_col()
             .border_t_1()
@@ -162,11 +164,11 @@ impl UltimateShellView {
             .bg(tokens.panel)
             .child(
                 parts::row()
-                    .p(px(space::S))
+                    .p(parts::sz(6.0))
                     .children(chips)
                     .child(
                         div()
-                            .w(px(200.0))
+                            .w(parts::sz(200.0))
                             .child(Input::new(&self.fields.log_search)),
                     )
                     .child(
@@ -178,8 +180,15 @@ impl UltimateShellView {
                         ),
                     )
                     .child(
-                        parts::button("log-copy", "Copy lines", tokens.accent, &tokens)
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_console(cx))),
+                        parts::button_with(
+                            "log-copy",
+                            "Copy lines",
+                            Some(IconName::Copy),
+                            parts::ButtonVariant::Default,
+                            tokens.accent,
+                            &tokens,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_console(cx))),
                     )
                     .child(
                         parts::button(
@@ -190,29 +199,48 @@ impl UltimateShellView {
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
                     )
-                    .child(parts::note(format!("{total} lines"), &tokens))
+                    .child(parts::mono_text(
+                        format!("{total} lines"),
+                        &self.faces.mono,
+                        parts::type_px::MICRO,
+                        tokens.dim,
+                    ))
                     .child(
-                        parts::button("log-close", "×", tokens.accent, &tokens).on_click(
-                            cx.listener(|this, _, window, cx| this.toggle_console(window, cx)),
-                        ),
+                        parts::icon_button(
+                            "log-close",
+                            IconName::Close,
+                            tokens.accent,
+                            "Close console (F12)",
+                            &tokens,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_console(window, cx);
+                        })),
                     ),
             )
             .child(
                 div()
-                    .id("console-lines")
+                    .relative()
                     .flex_1()
                     .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.console.scroll)
-                    .px(px(space::M))
-                    .flex()
-                    .flex_col()
-                    .font_family(self.faces.mono.clone())
-                    .text_size(px(text_size::MICRO))
-                    .when(total == 0, |list| {
-                        list.child(parts::note("Nothing to show", &tokens))
-                    })
-                    .children(rows),
+                    .child(
+                        div()
+                            .id("console-lines")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.console.scroll)
+                            .px(parts::sz(8.0))
+                            .py(parts::sz(4.0))
+                            .flex()
+                            .flex_col()
+                            .font_family(self.faces.mono.clone())
+                            .text_size(parts::sz(parts::type_px::MICRO))
+                            .when(total == 0, |list| {
+                                list.child(parts::note("Nothing to show", &tokens))
+                            })
+                            .children(rows),
+                    )
+                    .vertical_scrollbar(&self.console.scroll),
             )
     }
 }

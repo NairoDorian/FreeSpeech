@@ -18,8 +18,8 @@ use fs_settings::{MULTI_STT_MAX_EXTRA_MODELS, Settings};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, Rgba, SharedString, Stateful, Styled as _, Window, div, px,
-    relative,
+    ParentElement as _, Render, Rgba, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, linear_color_stop, linear_gradient, px, relative,
 };
 
 use crate::overlay_scope::{OverlayScopeConfig, ScopeReader, overlay_scope, poll_scope};
@@ -27,11 +27,11 @@ use crate::stream_reveal::{
     DEFAULT_DOUBT_THRESHOLD, DEFAULT_REVEAL_SPEED, StreamReveal, classify_tokens, doubt_ranges,
     reveal_stride,
 };
-use crate::theme::{ThemeTokens, Typefaces, space, text_size};
+use crate::theme::{ThemeTokens, Typefaces, mix, space, text_size};
 use crate::transcript_text::{
     TranscriptContent, TranscriptLayout, TranscriptStyle, transcript_canvas,
 };
-use crate::widgets::{ViewAction, text_button, voice_dot};
+use crate::widgets::{ViewAction, status_dot, text_button, voice_dot};
 
 /// Logical width of the pill.
 pub const PILL_WIDTH: f32 = 340.0;
@@ -44,7 +44,12 @@ const LIVE_HEIGHT: f32 = 148.0;
 const LIVE_SCOPE_HEIGHT: f32 = 24.0;
 const NOTICE_HEIGHT: f32 = 112.0;
 const SLOT_HEIGHT: f32 = 42.0;
+const MERGED_BLOCK_HEIGHT: f32 = 44.0;
 const SLOTS_PER_ROW: usize = 3;
+/// Period of the subtle blink / arming pulse.
+const BLINK_PERIOD: Duration = Duration::from_millis(530);
+/// Step period of the transcribing / polishing indicator.
+const SPINNER_PERIOD: Duration = Duration::from_millis(180);
 /// The primary model and every extra one.
 pub const MAX_SLOTS: usize = 1 + MULTI_STT_MAX_EXTRA_MODELS;
 /// Ground opacity while the window is composited with its own alpha.
@@ -175,6 +180,39 @@ pub struct NoticeCard {
     pub action: Option<SharedString>,
 }
 
+/// High-level lifecycle phase rendered by the overlay card.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverlayPhase {
+    #[default]
+    Idle,
+    /// Microphone is warming up; shows a subtle pulsing accent dot.
+    Arming,
+    /// Actively capturing and streaming speech.
+    Listening,
+    /// Audio stopped and the STT engine is finalizing text.
+    Transcribing,
+    /// Post-processing / LLM cleanup is refining the transcript.
+    Polishing,
+}
+
+impl OverlayPhase {
+    #[must_use]
+    pub const fn label(self) -> Option<&'static str> {
+        match self {
+            Self::Idle => None,
+            Self::Arming => Some("Arming…"),
+            Self::Listening => None,
+            Self::Transcribing => Some("Transcribing…"),
+            Self::Polishing => Some("Polishing…"),
+        }
+    }
+
+    #[must_use]
+    pub const fn is_working(self) -> bool {
+        matches!(self, Self::Transcribing | Self::Polishing)
+    }
+}
+
 /// Which card is shown.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum OverlayCard {
@@ -190,17 +228,23 @@ pub struct RecordingOverlayView {
     options: OverlayOptions,
     actions: OverlayActions,
     card: OverlayCard,
+    phase: OverlayPhase,
     text_scale: f32,
+    reduced_motion: bool,
 
     is_active: bool,
     is_poll_armed: bool,
     last_seq: u64,
     repaints: u64,
+    anim_step: u64,
+    last_anim_at: Option<Instant>,
 
     started_at: Option<Instant>,
     elapsed_seconds: u64,
     model: SharedString,
     receipt: Option<LatencyReceipt>,
+    failed_chunks: u32,
+    merged_text: Option<SharedString>,
 
     target: String,
     committed_bytes: usize,
@@ -222,15 +266,21 @@ impl RecordingOverlayView {
             options,
             actions,
             card: OverlayCard::default(),
+            phase: OverlayPhase::default(),
             text_scale: TEXT_SCALE_MIN,
+            reduced_motion: false,
             is_active: false,
             is_poll_armed: false,
             last_seq: 0,
             repaints: 0,
+            anim_step: 0,
+            last_anim_at: None,
             started_at: None,
             elapsed_seconds: 0,
             model: SharedString::default(),
             receipt: None,
+            failed_chunks: 0,
+            merged_text: None,
             target: String::new(),
             committed_bytes: 0,
             doubts: Vec::new(),
@@ -251,6 +301,7 @@ impl RecordingOverlayView {
             self.arm_poll(window, cx);
         } else {
             // Nothing will tick the reveal any more, so it does not stop half way.
+            self.last_anim_at = None;
             self.show_whole_transcript();
         }
         cx.notify();
@@ -270,12 +321,79 @@ impl RecordingOverlayView {
         &self.card
     }
 
+    /// Updates the lifecycle indicator (arming pulse, listening caret, working spinner).
+    pub fn set_phase(&mut self, phase: OverlayPhase, cx: &mut Context<Self>) {
+        if self.phase != phase {
+            self.phase = phase;
+            self.anim_step = 0;
+            self.last_anim_at = None;
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn phase(&self) -> OverlayPhase {
+        self.phase
+    }
+
+    /// Records how many chunks failed to merge/transcribe in the current session.
+    pub fn set_failed_chunks(&mut self, count: u32, cx: &mut Context<Self>) {
+        if self.failed_chunks != count {
+            self.failed_chunks = count;
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn failed_chunks(&self) -> u32 {
+        self.failed_chunks
+    }
+
+    /// Sets an explicit merged Multi-STT result shown distinctly below the slot columns.
+    pub fn set_merged_text(&mut self, text: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.merged_text != text {
+            self.merged_text = text;
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn merged_text(&self) -> Option<&SharedString> {
+        self.merged_text.as_ref()
+    }
+
+    /// Disables pulsing dots, blinking carets, spinner stepping, and scope outer glow.
+    pub fn set_reduced_motion(&mut self, reduced: bool, cx: &mut Context<Self>) {
+        if self.reduced_motion != reduced {
+            self.reduced_motion = reduced;
+            if reduced {
+                self.last_anim_at = None;
+            }
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced_motion
+    }
+
+    /// Live speaking pace in words per minute, when at least one word and one second elapsed.
+    #[must_use]
+    pub fn live_wpm(&self) -> Option<u32> {
+        let words = self.content.text.split_whitespace().count();
+        compute_wpm(self.elapsed_seconds, words)
+    }
+
     /// A new recording: the clock starts and the last one's texts go.
     pub fn begin_session(&mut self, model: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.started_at = Some(Instant::now());
         self.elapsed_seconds = 0;
+        self.phase = OverlayPhase::Listening;
         self.model = model.into();
         self.receipt = None;
+        self.failed_chunks = 0;
+        self.merged_text = None;
         self.slots.clear();
         self.target.clear();
         self.committed_bytes = 0;
@@ -287,6 +405,8 @@ impl RecordingOverlayView {
     /// The recording ended: the clock stops where it is and the badge shows the timings.
     pub fn end_session(&mut self, receipt: Option<LatencyReceipt>, cx: &mut Context<Self>) {
         self.started_at = None;
+        self.phase = OverlayPhase::Idle;
+        self.last_anim_at = None;
         self.receipt = receipt;
         cx.notify();
     }
@@ -394,11 +514,17 @@ impl RecordingOverlayView {
             OverlayCard::Live => {
                 let rows = self.slots.len().div_ceil(SLOTS_PER_ROW);
                 let [_, scope_height] = self.options.scope.block_size();
+                let merged_extra = if !self.slots.is_empty() && self.merged_text.is_some() {
+                    MERGED_BLOCK_HEIGHT + space::S
+                } else {
+                    0.0
+                };
                 [
                     CARD_WIDTH,
                     LIVE_HEIGHT
                         + (scope_height - LIVE_SCOPE_HEIGHT).max(0.0)
-                        + rows as f32 * (SLOT_HEIGHT + space::S),
+                        + rows as f32 * (SLOT_HEIGHT + space::S)
+                        + merged_extra,
                 ]
             }
             OverlayCard::Notice(_) => [CARD_WIDTH, NOTICE_HEIGHT],
@@ -446,12 +572,48 @@ impl RecordingOverlayView {
         let has_frame = poll_scope(&self.reader, &mut self.last_seq);
         let has_text = self.card == OverlayCard::Live && self.tick_reveal(now);
         let has_second = self.tick_clock(now);
-        let has_news = has_frame || has_text || has_second;
+        let has_motion = self.tick_motion(now);
+        let has_news = has_frame || has_text || has_second || has_motion;
         if has_news {
             self.repaints += 1;
             cx.notify();
         }
         has_news
+    }
+
+    fn needs_motion(&self) -> bool {
+        self.is_active
+            && !self.reduced_motion
+            && !matches!(self.card, OverlayCard::Notice(_))
+            && (self.phase == OverlayPhase::Arming
+                || self.phase.is_working()
+                || (self.phase == OverlayPhase::Listening && self.card == OverlayCard::Live))
+    }
+
+    fn tick_motion(&mut self, now: Instant) -> bool {
+        if !self.needs_motion() {
+            self.last_anim_at = None;
+            return false;
+        }
+        let period = if self.phase.is_working() {
+            SPINNER_PERIOD
+        } else {
+            BLINK_PERIOD
+        };
+        let last = match self.last_anim_at {
+            Some(last) => last,
+            None => {
+                self.last_anim_at = Some(now);
+                return false;
+            }
+        };
+        if now.saturating_duration_since(last) >= period {
+            self.last_anim_at = Some(now);
+            self.anim_step = self.anim_step.wrapping_add(1);
+            true
+        } else {
+            false
+        }
     }
 
     fn tick_clock(&mut self, now: Instant) -> bool {
@@ -558,7 +720,13 @@ impl RecordingOverlayView {
         let action = self.actions.on_drag_start.clone()?;
         let tokens = self.options.tokens;
         let scale = self.text_scale;
-        let dot = move || div().w(px(2.0 * scale)).h(px(2.0 * scale)).bg(tokens.dim);
+        let dot = move || {
+            div()
+                .w(px(2.0 * scale))
+                .h(px(2.0 * scale))
+                .rounded(px(scale))
+                .bg(tokens.dim)
+        };
         let column = move || {
             div()
                 .flex()
@@ -566,6 +734,7 @@ impl RecordingOverlayView {
                 .gap(px(2.0 * scale))
                 .children([dot(), dot(), dot()])
         };
+        let glow = tokens.hover_glow();
         Some(
             div()
                 .id("overlay-grip")
@@ -575,17 +744,133 @@ impl RecordingOverlayView {
                 .flex_none()
                 .gap(px(2.0 * scale))
                 .p(px(3.0 * scale))
+                .rounded(px(tokens.radius))
                 .cursor_pointer()
+                .hover(move |style| style.bg(glow))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| action(window, cx))
                 .children([column(), column()]),
         )
     }
 
+    /// Arming pulsing dot, working 3-bar spinner, or standard voice-activity dot.
+    fn phase_indicator(&self) -> Div {
+        let tokens = self.options.tokens;
+        let scale = self.text_scale;
+        match self.phase {
+            OverlayPhase::Arming => {
+                let pulse = if self.reduced_motion || self.anim_step.is_multiple_of(2) {
+                    1.0
+                } else {
+                    0.35
+                };
+                status_dot(tokens.accent.alpha(pulse), 8.0, scale, true)
+            }
+            OverlayPhase::Transcribing | OverlayPhase::Polishing => {
+                let active_bar = if self.reduced_motion {
+                    1
+                } else {
+                    (self.anim_step % 3) as usize
+                };
+                let bar_color = if self.phase == OverlayPhase::Polishing {
+                    tokens.highlight
+                } else {
+                    tokens.accent
+                };
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(2.0 * scale))
+                    .children((0..3).map(|idx| {
+                        let lit = idx == active_bar;
+                        div()
+                            .w(px(2.5 * scale))
+                            .h(px((if lit { 10.0 } else { 5.0 }) * scale))
+                            .rounded(px(scale))
+                            .bg(if lit {
+                                bar_color
+                            } else {
+                                tokens.dim.alpha(0.45)
+                            })
+                    }))
+            }
+            OverlayPhase::Idle | OverlayPhase::Listening => {
+                voice_dot(self.is_speaking(), scale, &tokens)
+            }
+        }
+    }
+
+    /// Compact phase label ("Arming…", "Transcribing…", "Polishing…") when applicable.
+    fn phase_badge(&self) -> Option<Div> {
+        let label = self.phase.label()?;
+        let tokens = self.options.tokens;
+        let scale = self.text_scale;
+        let tone = match self.phase {
+            OverlayPhase::Arming => tokens.accent,
+            OverlayPhase::Transcribing => tokens.warning,
+            OverlayPhase::Polishing => tokens.highlight,
+            OverlayPhase::Idle | OverlayPhase::Listening => tokens.dim,
+        };
+        Some(
+            div()
+                .flex_none()
+                .px(px(space::S * scale))
+                .py(px(1.0 * scale))
+                .border_1()
+                .border_color(tone.alpha(0.55))
+                .rounded(px(tokens.radius))
+                .text_size(px(text_size::MICRO * scale))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tone)
+                .child(label),
+        )
+    }
+
+    /// Subtle warning badge rendered when one or more Multi-STT / live chunks failed.
+    fn failed_chunks_badge(&self) -> Option<Div> {
+        if self.failed_chunks == 0 {
+            return None;
+        }
+        let tokens = self.options.tokens;
+        let scale = self.text_scale;
+        let text = if self.failed_chunks == 1 {
+            "1 failed".to_owned()
+        } else {
+            format!("{} failed", self.failed_chunks)
+        };
+        Some(
+            div()
+                .debug_selector(|| "overlay-failed-chunks".to_owned())
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(3.0 * scale))
+                .px(px(space::S * scale))
+                .py(px(1.0 * scale))
+                .bg(tokens.warning.alpha(0.14))
+                .border_1()
+                .border_color(tokens.warning.alpha(0.65))
+                .rounded(px(tokens.radius))
+                .text_size(px(text_size::MICRO * scale))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tokens.warning)
+                .child(status_dot(tokens.warning, 5.0, scale, true))
+                .child(text),
+        )
+    }
+
+    /// Compact tabular-monospace elapsed timer + live WPM readout (`00:12 · 142 wpm`).
     fn clock(&self) -> Div {
+        let words = self.content.text.split_whitespace().count();
+        let text = format_speech_stats(self.elapsed_seconds, words);
         div()
             .flex_none()
+            .font_family(self.options.faces.mono.clone())
+            .text_size(px(text_size::LABEL * self.text_scale))
             .text_color(self.options.tokens.text)
-            .child(format_elapsed(self.elapsed_seconds))
+            .child(text)
     }
 
     /// The model, and how long its last answer took.
@@ -626,17 +911,76 @@ impl RecordingOverlayView {
         Some(text_button(id, label, tone, scale, tokens, Some(action)))
     }
 
+    fn action_pill(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        tone: Rgba,
+        is_stop_square: bool,
+        action: &Option<ViewAction>,
+    ) -> Option<Stateful<Div>> {
+        let action = action.clone()?;
+        let tokens = self.options.tokens;
+        let scale = self.text_scale;
+        let lit = tokens.text;
+        let glow = tokens.hover_glow();
+        let active_bg = mix(tokens.raised, tone, 0.24);
+        let glyph = if is_stop_square {
+            div()
+                .flex_none()
+                .w(px(6.0 * scale))
+                .h(px(6.0 * scale))
+                .rounded(px(1.0))
+                .bg(tone)
+                .into_any_element()
+        } else {
+            div()
+                .flex_none()
+                .text_size(px(text_size::LABEL * scale))
+                .text_color(tone)
+                .child("×")
+                .into_any_element()
+        };
+        Some(
+            div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(space::S * scale))
+                .px(px(6.0 * scale))
+                .py(px(2.5 * scale))
+                .bg(tokens.raised)
+                .border_1()
+                .border_color(tokens.hairline)
+                .rounded(px(tokens.radius))
+                .text_size(px(text_size::LABEL * scale))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tokens.dim)
+                .cursor_pointer()
+                .hover(move |style| style.bg(glow).border_color(tone).text_color(lit))
+                .active(move |style| style.bg(active_bg).border_color(tone).text_color(lit))
+                .on_click(move |_, window, cx| action(window, cx))
+                .child(glyph)
+                .child(label),
+        )
+    }
+
     /// The views inside the card; the background ring is [`Self::background`]'s.
     fn scope_config(&self) -> OverlayScopeConfig {
         OverlayScopeConfig {
             scale: self.text_scale,
+            reduced_motion: self.reduced_motion,
             ..self.options.scope.without_background()
         }
     }
 
     /// The circular figure behind the whole card. Add it first, so everything else is on top.
     fn background(&self) -> Option<Div> {
-        let config = self.options.scope.background_layer()?;
+        let mut config = self.options.scope.background_layer()?;
+        config.reduced_motion = self.reduced_motion;
         let scope = overlay_scope(Rc::clone(&self.reader), config, self.options.tokens);
         Some(
             div()
@@ -664,7 +1008,8 @@ impl RecordingOverlayView {
             .gap(px(space::M * scale))
             .children(self.background())
             .children(self.grip())
-            .child(voice_dot(self.is_speaking(), scale, &tokens))
+            .child(self.phase_indicator())
+            .children(self.phase_badge())
             .child(
                 overlay_scope(Rc::clone(&self.reader), config, tokens)
                     .flex_1()
@@ -672,11 +1017,13 @@ impl RecordingOverlayView {
                     .h(px(height.max(1.0))),
             )
             .child(self.clock())
+            .children(self.failed_chunks_badge())
             .children(self.badge())
-            .children(self.button(
+            .children(self.action_pill(
                 "overlay-cancel",
                 "Cancel",
                 tokens.danger,
+                false,
                 &self.actions.on_cancel,
             ))
             .into_any_element()
@@ -687,6 +1034,7 @@ impl RecordingOverlayView {
         let scale = self.text_scale;
         let config = self.scope_config();
         let [width, height] = config.block_size();
+        let (ground, _) = card_surface(self.options.uses_direct_composition, &tokens);
         let header = div()
             .flex()
             .flex_row()
@@ -694,7 +1042,8 @@ impl RecordingOverlayView {
             .items_center()
             .gap(px(space::M * scale))
             .children(self.grip())
-            .child(voice_dot(self.is_speaking(), scale, &tokens))
+            .child(self.phase_indicator())
+            .children(self.phase_badge())
             .when(width > 0.0, |header| {
                 header.child(
                     overlay_scope(Rc::clone(&self.reader), config, tokens)
@@ -706,13 +1055,21 @@ impl RecordingOverlayView {
                 )
             })
             .child(self.clock())
+            .children(self.failed_chunks_badge())
             .children(self.badge())
             .child(div().flex_1())
-            .children(self.button("overlay-stop", "Stop", tokens.accent, &self.actions.on_stop))
-            .children(self.button(
+            .children(self.action_pill(
+                "overlay-stop",
+                "Stop",
+                tokens.accent,
+                true,
+                &self.actions.on_stop,
+            ))
+            .children(self.action_pill(
                 "overlay-cancel",
                 "Cancel",
                 tokens.danger,
+                false,
                 &self.actions.on_cancel,
             ));
         let size = text_size::TRANSCRIPT * scale;
@@ -722,23 +1079,79 @@ impl RecordingOverlayView {
             doubt: tokens.warning,
             is_centred: false,
         };
+        let show_caret = self.is_active
+            && matches!(self.phase, OverlayPhase::Arming | OverlayPhase::Listening)
+            && (self.reduced_motion || self.anim_step.is_multiple_of(2));
+        let has_text = !self.content.text.is_empty();
+        let placeholder = match self.phase {
+            OverlayPhase::Arming => "Warming up microphone…",
+            OverlayPhase::Transcribing => "Transcribing…",
+            OverlayPhase::Polishing => "Polishing transcript…",
+            OverlayPhase::Idle | OverlayPhase::Listening => "Listening…",
+        };
         let transcript = div()
             .debug_selector(|| "overlay-transcript".to_owned())
+            .relative()
             .flex_1()
             .min_h_0()
             .w_full()
+            .overflow_hidden()
             .font_family(self.options.faces.transcript.clone())
-            .child(if self.content.text.is_empty() {
+            .child(if !has_text {
                 div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::S * scale))
                     .text_size(px(size))
                     .text_color(tokens.dim)
-                    .child("Listening…")
+                    .child(placeholder)
+                    .when(show_caret, |row| {
+                        row.child(div().w(px(2.0 * scale)).h(px(size)).bg(tokens.accent))
+                    })
                     .into_any_element()
             } else {
-                transcript_canvas(Rc::clone(&self.content), Rc::clone(&self.layout), style)
+                div()
+                    .relative()
                     .size_full()
+                    .child(
+                        transcript_canvas(Rc::clone(&self.content), Rc::clone(&self.layout), style)
+                            .size_full(),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(14.0 * scale))
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(ground, 0.0),
+                                linear_color_stop(ground.alpha(0.0), 1.0),
+                            )),
+                    )
+                    .when(show_caret, |box_| {
+                        box_.child(
+                            div()
+                                .absolute()
+                                .right_0()
+                                .bottom(px(2.0 * scale))
+                                .w(px(2.5 * scale))
+                                .h(px(size * 0.9))
+                                .bg(tokens.accent),
+                        )
+                    })
                     .into_any_element()
             });
+        let merged_block = (!self.slots.is_empty())
+            .then(|| {
+                self.merged_text
+                    .clone()
+                    .or_else(|| has_text.then(|| SharedString::from(self.content.text.clone())))
+            })
+            .flatten()
+            .map(|text| self.merged_result_block(text));
         self.surface("overlay-live", tokens.hairline)
             .relative()
             .flex()
@@ -748,7 +1161,45 @@ impl RecordingOverlayView {
             .child(header)
             .child(transcript)
             .when(!self.slots.is_empty(), |card| card.child(self.slot_grid()))
+            .children(merged_block)
             .into_any_element()
+    }
+
+    fn merged_result_block(&self, text: SharedString) -> Div {
+        let tokens = self.options.tokens;
+        let scale = self.text_scale;
+        div()
+            .debug_selector(|| "overlay-merged".to_owned())
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .gap(px(2.0 * scale))
+            .px(px(space::M * scale))
+            .py(px(space::S * scale))
+            .bg(tokens.panel)
+            .border_l_2()
+            .border_color(tokens.accent)
+            .rounded(px(tokens.radius))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(space::S * scale))
+                    .text_size(px(text_size::MICRO * scale))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tokens.accent)
+                    .child("MERGED"),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .whitespace_normal()
+                    .text_size(px(text_size::LABEL * scale))
+                    .text_color(tokens.text)
+                    .child(text),
+            )
     }
 
     fn slot_grid(&self) -> Div {
@@ -770,6 +1221,7 @@ impl RecordingOverlayView {
     fn slot_cell(&self, index: usize, slot: &SttSlot) -> Div {
         let tokens = self.options.tokens;
         let scale = self.text_scale;
+        let tone = slot.status.color(&tokens);
         let status = match slot.latency_ms {
             Some(ms) => format!("{} · {ms} ms", slot.status.label()),
             None => slot.status.label().to_owned(),
@@ -785,20 +1237,33 @@ impl RecordingOverlayView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(tokens.dim)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tokens.text)
                     .child(slot.label.clone()),
             )
             .child(
                 div()
+                    .flex()
+                    .flex_row()
                     .flex_none()
-                    .text_color(slot.status.color(&tokens))
+                    .items_center()
+                    .gap(px(3.0 * scale))
+                    .px(px(3.0 * scale))
+                    .rounded(px(tokens.radius))
+                    .bg(tone.alpha(0.14))
+                    .font_family(self.options.faces.mono.clone())
+                    .text_color(tone)
+                    .child(status_dot(tone, 4.0, scale, true))
                     .child(status),
             );
         div()
             .debug_selector(move || format!("overlay-slot-{index}"))
-            // Three to a row, with room for the gaps.
+            // Three readable columns to a row, with room for wrapped live text.
+            .flex()
+            .flex_col()
+            .gap(px(2.0 * scale))
             .w(relative(0.32))
-            .h(px(SLOT_HEIGHT * scale))
+            .min_h(px(SLOT_HEIGHT * scale))
             .overflow_hidden()
             .px(px(space::S * scale))
             .py(px(space::XS * scale))
@@ -806,6 +1271,8 @@ impl RecordingOverlayView {
             .border_1()
             .border_color(if slot.status == SlotStatus::Failed {
                 tokens.danger
+            } else if slot.status == SlotStatus::Streaming {
+                tokens.accent.alpha(0.6)
             } else {
                 tokens.hairline
             })
@@ -814,9 +1281,18 @@ impl RecordingOverlayView {
             .child(
                 div()
                     .w_full()
-                    .truncate()
+                    .whitespace_normal()
                     .text_size(px(text_size::LABEL * scale))
-                    .child(slot.text.clone()),
+                    .text_color(if slot.text.is_empty() {
+                        tokens.dim
+                    } else {
+                        tokens.text
+                    })
+                    .child(if slot.text.is_empty() {
+                        SharedString::from("…")
+                    } else {
+                        slot.text.clone()
+                    }),
             )
     }
 
@@ -913,6 +1389,38 @@ pub fn format_elapsed(seconds: u64) -> String {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
         format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// Computes live speaking pace in words per minute when both time and words are positive.
+fn compute_wpm(elapsed_seconds: u64, word_count: usize) -> Option<u32> {
+    if elapsed_seconds == 0 || word_count == 0 {
+        return None;
+    }
+    let wpm = (word_count as f64 * 60.0 / elapsed_seconds as f64).round();
+    if wpm.is_finite() && wpm > 0.0 {
+        Some(wpm.min(f64::from(u32::MAX)) as u32)
+    } else {
+        None
+    }
+}
+
+/// Formats compact live speech stats (`00:12 · 142 wpm`, or `00:12` before the first word).
+#[must_use]
+pub fn format_speech_stats(elapsed_seconds: u64, word_count: usize) -> String {
+    let (hours, minutes, seconds) = (
+        elapsed_seconds / 3600,
+        elapsed_seconds / 60 % 60,
+        elapsed_seconds % 60,
+    );
+    let clock = if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    };
+    match compute_wpm(elapsed_seconds, word_count) {
+        Some(wpm) => format!("{clock} · {wpm} wpm"),
+        None => clock,
     }
 }
 

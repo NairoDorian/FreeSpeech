@@ -22,16 +22,22 @@ mod widgets;
 mod ui_tests;
 
 pub use live_canvas::LiveCanvasView;
-pub use live_fft_view::{FftReader, LiveFftActions, LiveFftView, WaterfallRing, share_fft_reader};
+pub use live_fft_view::{
+    FftReader, LiveFftActions, LiveFftView, WaterfallRing, frequency_to_note, share_fft_reader,
+};
 pub use overlay_scope::{
     OverlayScopeConfig, ScopeMode, ScopeReader, overlay_scope, paint_overlay_scope, poll_scope,
     share_scope_reader,
 };
 pub use recording_overlay::{
-    NoticeCard, OverlayActions, OverlayCard, OverlayOptions, RecordingOverlayView, RevealOptions,
-    SlotStatus, SttSlot,
+    NoticeCard, OverlayActions, OverlayCard, OverlayOptions, OverlayPhase, RecordingOverlayView,
+    RevealOptions, SlotStatus, SttSlot, format_speech_stats,
 };
 pub use stream_reveal::{StreamReveal, TokenSpan, classify_tokens};
-pub use theme::{ThemeTokens, Typefaces, apply_theme, apply_theme_with_appearance};
+pub use theme::{
+    DEFAULT_MONO_FAMILY, LIBRON_FAMILY, TYPE_BODY, TYPE_CARD, TYPE_LABEL, TYPE_MICRO, TYPE_PAGE,
+    ThemeTokens, Typefaces, UNAVAILABLE_OPACITY, apply_theme, apply_theme_with_appearance,
+    clamp_ui_scale, register_fonts, scaled_rems,
+};
 pub use value_ladder::{LadderSpec, ValueLadder};
 pub use widgets::ViewAction;

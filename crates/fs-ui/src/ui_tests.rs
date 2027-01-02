@@ -5,20 +5,22 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use fs_audio::{FftFrame, ScopeFrame, TripleBuffer, TripleBufferWriter};
+use fs_audio::{FftFrame, ScopeFrame, SpectrumStyle, TripleBuffer, TripleBufferWriter};
 use fs_core::{LatencyReceipt, Notice, NoticeSeverity, NoticeSource, TranscriptToken};
 use fs_settings::{FftPreset, FftScale, LiveFftSettings, OverlayScopeSettings, Settings};
 use gpui_kit::component::Theme;
 use gpui_kit::{
     Bounds, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
-    point, px, size,
+    point, px, rems, size,
 };
 
 use crate::recording_overlay::{CARD_WIDTH, MAX_SLOTS};
 use crate::{
-    LiveCanvasView, LiveFftActions, LiveFftView, NoticeCard, OverlayActions, OverlayCard,
-    OverlayOptions, RecordingOverlayView, ScopeMode, SlotStatus, SttSlot, ThemeTokens, Typefaces,
-    ViewAction, apply_theme, share_fft_reader, share_scope_reader,
+    LIBRON_FAMILY, LiveCanvasView, LiveFftActions, LiveFftView, NoticeCard, OverlayActions,
+    OverlayCard, OverlayOptions, OverlayPhase, RecordingOverlayView, ScopeMode, SlotStatus,
+    SttSlot, ThemeTokens, Typefaces, UNAVAILABLE_OPACITY, ViewAction, apply_theme,
+    format_speech_stats, frequency_to_note, register_fonts, scaled_rems, share_fft_reader,
+    share_scope_reader,
 };
 
 /// Where an element was painted. Selectors only exist in debug builds.
@@ -611,4 +613,159 @@ fn the_size_ladder_answers_to_clicks_and_keys(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click(cx, "canvas-size-less");
     assert_eq!(font_size(cx), 48.0);
+}
+
+/* ───────────────────────── Wave D1 craft & parity ───────────────────────── */
+
+#[gpui_kit::test]
+fn register_fonts_loads_embedded_libron(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    // Headless GPUI `TestTextSystem` is a stub that returns 0 font names; verify `register_fonts`
+    // succeeds without panicking, and when a real text system enumerates fonts, `LIBRON_FAMILY`
+    // must be present (also asserted live against DirectWrite in `--smoke-test`).
+    cx.update(|cx| register_fonts(cx));
+    let names = cx.update(|cx| cx.text_system().all_font_names());
+    if !names.is_empty() {
+        assert!(
+            names.iter().any(|name| name == LIBRON_FAMILY),
+            "expected {LIBRON_FAMILY} in registered font names, got {} fonts",
+            names.len()
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn ui_scale_and_mono_fallback_propagate_into_kit_theme(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut settings = Settings::default();
+    settings.interface.scale = 1.25;
+    settings.typography.mono = "inherit".to_owned();
+    let tokens = cx.update(|cx| apply_theme(&settings, cx));
+    let (font_size, mono_family) = cx.update(|cx| {
+        let theme = Theme::global(cx);
+        (theme.font_size, theme.mono_font_family.clone())
+    });
+    assert_eq!(font_size, px(16.0 * 1.25));
+    assert!(!mono_family.is_empty());
+    assert_ne!(mono_family.as_ref(), LIBRON_FAMILY);
+    assert_eq!(scaled_rems(16.0), rems(1.0));
+    assert_eq!(scaled_rems(13.0), rems(13.0 / 16.0));
+    assert_ne!(tokens.highlight, tokens.accent);
+    assert!((tokens.hover_glow().a - 0.28).abs() < 1e-4);
+    assert!((tokens.selection_row().a - 0.22).abs() < 1e-4);
+    assert!((UNAVAILABLE_OPACITY - 0.45).abs() < 1e-4);
+}
+
+#[gpui_kit::test]
+fn overlay_phases_stats_merged_block_and_failed_chunks(cx: &mut TestAppContext) {
+    assert_eq!(format_speech_stats(12, 0), "00:12");
+    assert_eq!(format_speech_stats(60, 142), "01:00 · 142 wpm");
+    let (_writer, view, cx) = overlay(cx, OverlayActions::default());
+    view.update(cx, |view, cx| {
+        view.begin_session("parakeet", cx);
+        view.set_phase(OverlayPhase::Arming, cx);
+        assert_eq!(view.phase(), OverlayPhase::Arming);
+        view.set_phase(OverlayPhase::Transcribing, cx);
+        assert!(view.phase().is_working());
+        view.set_phase(OverlayPhase::Polishing, cx);
+        assert!(view.phase().is_working());
+        view.set_failed_chunks(2, cx);
+        view.set_reduced_motion(true, cx);
+        view.set_slots(
+            vec![SttSlot {
+                label: "Primary".into(),
+                status: SlotStatus::Done,
+                text: "hello world".into(),
+                latency_ms: Some(90),
+            }],
+            cx,
+        );
+        view.set_merged_text(Some("hello world".into()), cx);
+    });
+    show(&view, OverlayCard::Live, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.failed_chunks(), 2);
+        assert!(view.reduced_motion());
+        assert_eq!(view.merged_text().map(|s| s.as_ref()), Some("hello world"));
+    });
+    bounds(cx, "overlay-failed-chunks");
+    bounds(cx, "overlay-merged");
+}
+
+#[gpui_kit::test]
+fn live_fft_note_helper_styles_scales_pause_reset_and_toggles(cx: &mut TestAppContext) {
+    assert_eq!(frequency_to_note(440.0).as_deref(), Some("A4"));
+    let (mut writer, heard, view, cx) = fft_page(cx);
+    let (vad_hits, on_vad) = counted();
+    let (rn_hits, on_rn) = counted();
+    view.update(cx, |view, cx| {
+        view.set_on_toggle_vad(on_vad);
+        view.set_on_toggle_rnnoise(on_rn);
+        view.set_style(SpectrumStyle::Bars, cx);
+        view.set_show_grid(false, cx);
+    });
+    write_fft(&mut writer, 1, 1);
+    assert!(view.update(cx, |view, cx| view.poll_once(cx)));
+    assert_eq!(view.read_with(cx, |view, _| view.waterfall_len()), 1);
+    assert_eq!(view.read_with(cx, |view, _| view.peak_marker_hz()), 440.0);
+
+    view.update(cx, |view, cx| view.set_paused(true, cx));
+    write_fft(&mut writer, 2, 1);
+    assert!(!view.update(cx, |view, cx| view.poll_once(cx)));
+    assert_eq!(view.read_with(cx, |view, _| view.waterfall_len()), 1);
+
+    view.update(cx, |view, cx| {
+        view.reset_peaks(cx);
+        view.set_paused(false, cx);
+    });
+    assert_eq!(view.read_with(cx, |view, _| view.peak_marker_hz()), 0.0);
+    assert_eq!(view.read_with(cx, |view, _| view.waterfall_len()), 0);
+    assert_eq!(
+        view.read_with(cx, |view, _| (view.style(), view.show_grid())),
+        (SpectrumStyle::Bars, false)
+    );
+
+    if click(cx, "fft-scale-6") {
+        assert_eq!(
+            heard.settings.borrow().last().map(|s| s.scale),
+            Some(FftScale::Melog)
+        );
+    }
+    if click(cx, "fft-vad-toggle") && click(cx, "fft-rnnoise-toggle") {
+        assert_eq!((vad_hits.get(), rn_hits.get()), (1, 1));
+    }
+    bounds(cx, "fft-vad-pill");
+}
+
+#[gpui_kit::test]
+fn live_canvas_supports_chromeless_slots_and_host_callbacks(cx: &mut TestAppContext) {
+    let (_writer, view, cx) = live_canvas(cx);
+    let (starts, on_start) = counted();
+    let (exports, on_export) = counted();
+    view.update(cx, |view, cx| {
+        view.set_on_start_stop(on_start);
+        view.set_on_export(on_export);
+        view.set_session_active(true, cx);
+        view.set_reduced_motion(true, cx);
+        view.set_slots(
+            vec![SttSlot {
+                label: "Parakeet".into(),
+                status: SlotStatus::Streaming,
+                text: "streaming now".into(),
+                latency_ms: Some(42),
+            }],
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    bounds(cx, "canvas-slot-drawer");
+    if click(cx, "canvas-start-stop") && click(cx, "canvas-export") {
+        assert_eq!((starts.get(), exports.get()), (1, 1));
+    }
+    if click(cx, "canvas-chromeless-toggle") {
+        assert!(view.read_with(cx, |view, _| view.is_chromeless()));
+        if click(cx, "canvas-chromeless-toggle") {
+            assert!(!view.read_with(cx, |view, _| view.is_chromeless()));
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! Workspace 5, Visuals & Overlay: the real overlay card, analyser and canvas, embedded.
 
 use fs_settings::{OverlayAnchor, OverlayMode, OverlayScopeSettings, OverlayScopeStyle};
+use gpui_kit::component::IconName;
 use gpui_kit::{
     Context, Div, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, Window, div, px,
@@ -12,7 +13,7 @@ use super::parts;
 use super::state::{SettingChange, ShellCommand, VisualsTab};
 use crate::recording_overlay::OverlayCard;
 
-/// Height of the box the overlay card is previewed in.
+/// Height of the box the overlay card is previewed in (1× logical pixels).
 const PREVIEW_HEIGHT: f32 = 180.0;
 
 impl UltimateShellView {
@@ -48,7 +49,6 @@ impl UltimateShellView {
         }
     }
 
-    /// Keeps a change of the overlay scope and repaints the preview with it.
     fn edit_scope(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut OverlayScopeSettings)) {
         let mut scope = self.snapshot.settings.overlay_scope.clone();
         edit(&mut scope);
@@ -56,7 +56,6 @@ impl UltimateShellView {
         self.refresh_overlay(cx);
     }
 
-    /// The card the preview shows follows the overlay mode; with the overlay off it stays.
     fn set_overlay_mode(&mut self, mode: OverlayMode, window: &mut Window, cx: &mut Context<Self>) {
         self.commit(SettingChange::OverlayMode(mode), cx);
         let card = match mode {
@@ -127,18 +126,22 @@ impl UltimateShellView {
                     .flex_row()
                     .justify_center()
                     .items_center()
-                    .h(px(PREVIEW_HEIGHT))
+                    .h(parts::sz(PREVIEW_HEIGHT))
                     .flex_none()
+                    .bg(tokens.raised)
                     .border_1()
                     .border_color(tokens.hairline)
+                    .rounded(px(tokens.radius))
                     .child(self.overlay.clone()),
             )
             .child(
                 parts::row()
                     .child(
-                        parts::button(
+                        parts::button_with(
                             "preview-start",
-                            "Preview with the microphone",
+                            "Preview with microphone",
+                            Some(IconName::Mic),
+                            parts::ButtonVariant::Primary,
                             tokens.ok,
                             &tokens,
                         )
@@ -148,84 +151,104 @@ impl UltimateShellView {
                         })),
                     )
                     .child(
-                        parts::button("preview-stop", "Stop preview", tokens.warning, &tokens)
-                            .on_click(cx.listener(|this, _, _, _| {
-                                this.is_preview_running = false;
-                                this.emit(ShellCommand::StopOverlayPreview);
-                            })),
-                    ),
-            )
-            .child(
-                parts::named_card("card-overlay", "Window", &tokens)
-                    .child(parts::field("Card", &tokens).children(modes))
-                    .child(
-                        parts::field("Anchor", &tokens)
-                            .children(anchors)
-                            .children(custom),
-                    )
-                    .child(
-                        parts::toggle(
-                            "overlay-click-through",
-                            "Click-through",
-                            click_through,
+                        parts::button_with(
+                            "preview-stop",
+                            "Stop preview",
+                            Some(IconName::Square),
+                            parts::ButtonVariant::Danger,
+                            tokens.warning,
                             &tokens,
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.commit(SettingChange::ClickThrough(!click_through), cx);
+                        .on_click(cx.listener(|this, _, _, _| {
+                            this.is_preview_running = false;
+                            this.emit(ShellCommand::StopOverlayPreview);
                         })),
                     ),
             )
             .child(
-                parts::named_card("card-scope", "Scope", &tokens)
-                    .child(
-                        parts::field("Views", &tokens)
-                            .child(
-                                parts::chip("scope-linear", "Linear", spectrum, &tokens).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        this.edit_scope(cx, |scope| {
-                                            scope.show_spectrum = !spectrum;
-                                        });
-                                    }),
-                                ),
-                            )
-                            .child(parts::chip("scope-wave", "Wave", wave, &tokens).on_click(
+                parts::card_header(
+                    "card-overlay",
+                    "Overlay window",
+                    "Choose the floating card style, screen edge and pointer pass-through.",
+                    None,
+                    &tokens,
+                )
+                .child(parts::field("Card", &tokens).children(modes))
+                .child(
+                    parts::field("Anchor", &tokens)
+                        .children(anchors)
+                        .children(custom),
+                )
+                .child(
+                    parts::toggle(
+                        "overlay-click-through",
+                        "Click-through",
+                        click_through,
+                        &tokens,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.commit(SettingChange::ClickThrough(!click_through), cx);
+                    })),
+                ),
+            )
+            .child(
+                parts::card_header(
+                    "card-scope",
+                    "Scope visualizer",
+                    "Enable smooth linear spectrum, waveform envelope or circular FFT ring.",
+                    None,
+                    &tokens,
+                )
+                .child(
+                    parts::field("Views", &tokens)
+                        .child(
+                            parts::chip("scope-linear", "Linear", spectrum, &tokens).on_click(
                                 cx.listener(move |this, _, _, cx| {
-                                    this.edit_scope(cx, |scope| scope.show_wave = !wave);
+                                    this.edit_scope(cx, |scope| {
+                                        scope.show_spectrum = !spectrum;
+                                    });
                                 }),
-                            ))
-                            .child(
-                                parts::chip("scope-circular", "Circular", circular, &tokens)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.edit_scope(cx, |scope| {
-                                            scope.show_circular = !circular;
-                                        });
-                                    })),
                             ),
-                    )
-                    .child(parts::field("Spectrum", &tokens).children(styles))
-                    .child(
-                        parts::toggle(
-                            "scope-circular-background",
-                            "Circular as background",
-                            behind,
-                            &tokens,
                         )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.edit_scope(cx, |scope| scope.circular_background = !behind);
-                        })),
+                        .child(parts::chip("scope-wave", "Wave", wave, &tokens).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.edit_scope(cx, |scope| scope.show_wave = !wave);
+                            }),
+                        ))
+                        .child(
+                            parts::chip("scope-circular", "Circular", circular, &tokens).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.edit_scope(cx, |scope| {
+                                        scope.show_circular = !circular;
+                                    });
+                                }),
+                            ),
+                        ),
+                )
+                .child(parts::field("Spectrum", &tokens).children(styles))
+                .child(
+                    parts::toggle(
+                        "scope-circular-background",
+                        "Circular as background",
+                        behind,
+                        &tokens,
                     )
-                    .child(
-                        parts::toggle(
-                            "scope-wave-inside",
-                            "Wave inside the circle",
-                            inside,
-                            &tokens,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.edit_scope(cx, |scope| scope.wave_inside_circular = !inside);
-                        })),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit_scope(cx, |scope| scope.circular_background = !behind);
+                    })),
+                )
+                .child(
+                    parts::toggle(
+                        "scope-wave-inside",
+                        "Wave inside the circle",
+                        inside,
+                        &tokens,
                     )
-                    .child(self.dials.ladder(Dial::WaveSamples)),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit_scope(cx, |scope| scope.wave_inside_circular = !inside);
+                    })),
+                )
+                .child(self.dials.ladder(Dial::WaveSamples)),
             )
     }
 }

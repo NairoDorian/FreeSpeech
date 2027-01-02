@@ -8,7 +8,7 @@ use gpui_kit::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
-use crate::theme::{ThemeTokens, space, text_size};
+use crate::theme::{ThemeTokens, UNAVAILABLE_OPACITY, mix, space, text_size};
 
 /// A host callback behind a button. Runs outside the view's own update, so it may update the view.
 pub type ViewAction = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -24,6 +24,9 @@ pub(crate) fn text_button(
     action: Option<ViewAction>,
 ) -> Stateful<Div> {
     let lit = tokens.text;
+    let glow = tokens.hover_glow();
+    let active_bg = mix(tokens.raised, tone, 0.22);
+    let is_enabled = action.is_some();
     div()
         .id(id)
         .debug_selector(move || id.to_owned())
@@ -37,11 +40,64 @@ pub(crate) fn text_button(
         .text_size(px(text_size::LABEL * scale))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tokens.dim)
-        .cursor_pointer()
-        .hover(move |style| style.border_color(tone).text_color(lit))
+        .when(!is_enabled, |button| button.opacity(UNAVAILABLE_OPACITY))
+        .when(is_enabled, |button| {
+            button
+                .cursor_pointer()
+                .hover(move |style| style.bg(glow).border_color(tone).text_color(lit))
+                .active(move |style| style.bg(active_bg).border_color(tone).text_color(lit))
+        })
         .when_some(action, |button, action| {
             button.on_click(move |_, window, cx| action(window, cx))
         })
+        .child(label.into())
+}
+
+/// Compact pill button pairing a tiny leading geometric glyph/dot with a label.
+pub(crate) fn status_pill(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    dot_color: Rgba,
+    is_on: bool,
+    tokens: &ThemeTokens,
+    action: Option<ViewAction>,
+) -> Stateful<Div> {
+    let lit = tokens.text;
+    let active_bg = mix(tokens.raised, dot_color, 0.24);
+    let border = if is_on { dot_color } else { tokens.hairline };
+    let bg = if is_on {
+        dot_color.alpha(0.16)
+    } else {
+        tokens.raised
+    };
+    let has_action = action.is_some();
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(space::S))
+        .px(px(space::M))
+        .py(px(space::XS))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .rounded(px(tokens.radius))
+        .text_size(px(text_size::LABEL))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(if is_on { lit } else { tokens.dim })
+        .when(!has_action, |pill| pill.opacity(UNAVAILABLE_OPACITY))
+        .when(has_action, |pill| {
+            pill.cursor_pointer()
+                .hover(move |style| style.border_color(dot_color).text_color(lit))
+                .active(move |style| style.bg(active_bg))
+        })
+        .when_some(action, |pill, action| {
+            pill.on_click(move |_, window, cx| action(window, cx))
+        })
+        .child(status_dot(dot_color, 6.0, 1.0, true))
         .child(label.into())
 }
 
@@ -54,6 +110,7 @@ pub(crate) fn chip(
     tokens: &ThemeTokens,
 ) -> Stateful<Div> {
     let accent = tokens.accent;
+    let glow = tokens.hover_glow();
     div()
         .id(id)
         .debug_selector(move || selector)
@@ -71,7 +128,13 @@ pub(crate) fn chip(
             tokens.dim
         })
         .cursor_pointer()
-        .hover(move |style| style.border_color(accent))
+        .hover(move |style| {
+            if is_on {
+                style.border_color(accent)
+            } else {
+                style.bg(glow).border_color(accent)
+            }
+        })
         .child(label)
 }
 
@@ -94,6 +157,17 @@ pub(crate) fn chip_strip(
                 .child(label),
         )
         .children(chips)
+}
+
+/// A square or round status indicator dot.
+pub(crate) fn status_dot(color: Rgba, diameter: f32, scale: f32, is_round: bool) -> Div {
+    let side = diameter * scale;
+    div()
+        .flex_none()
+        .w(px(side))
+        .h(px(side))
+        .rounded(px(if is_round { side * 0.5 } else { 1.0 }))
+        .bg(color)
 }
 
 /// The voice-activity dot.

@@ -11,9 +11,8 @@ use super::UltimateShellView;
 use super::controls::Dial;
 use super::parts;
 use super::state::SettingChange;
-use crate::theme::{parse_hex_color, space, text_size};
+use crate::theme::parse_hex_color;
 
-/// The accent swatches; the first is the shipped one.
 const ACCENTS: [(&str, &str); 6] = [
     ("#1fe0ff", "accent-0"),
     ("#7c5cff", "accent-1"),
@@ -70,8 +69,8 @@ impl UltimateShellView {
             div()
                 .id(selector)
                 .debug_selector(move || selector.to_owned())
-                .w(px(22.0))
-                .h(px(22.0))
+                .w(parts::sz(24.0))
+                .h(parts::sz(24.0))
                 .bg(color)
                 .border_2()
                 .border_color(if is_on { tokens.text } else { tokens.hairline })
@@ -81,17 +80,23 @@ impl UltimateShellView {
                     this.commit_style(SettingChange::Accent(hex.to_owned()), window, cx);
                 }))
         });
-        parts::named_card("card-theme", "Theme and accent", &tokens)
-            .child(parts::field("Theme", &tokens).children(themes))
-            .child(
-                parts::field("Accent", &tokens).children(swatches).child(
-                    div()
-                        .debug_selector(|| "accent-input".to_owned())
-                        .w(px(120.0))
-                        .child(Input::new(&self.fields.accent)),
-                ),
-            )
-            .child(self.dials.ladder(Dial::UiScale))
+        parts::card_header(
+            "card-theme",
+            "Theme and accent",
+            "Switch between AMOLED Dark, Light or System appearance and scale the full UI.",
+            None,
+            &tokens,
+        )
+        .child(parts::field("Theme", &tokens).children(themes))
+        .child(
+            parts::field("Accent", &tokens).children(swatches).child(
+                div()
+                    .debug_selector(|| "accent-input".to_owned())
+                    .w(parts::sz(124.0))
+                    .child(Input::new(&self.fields.accent)),
+            ),
+        )
+        .child(self.dials.ladder(Dial::UiScale))
     }
 
     fn type_card(&self, cx: &Context<Self>) -> Div {
@@ -115,17 +120,23 @@ impl UltimateShellView {
                 },
             ))
         });
-        parts::named_card("card-type", "Typefaces", &tokens)
-            .child(
-                parts::field("Interface", &tokens)
-                    .children(fonts)
-                    .child(div().w(px(180.0)).child(Input::new(&self.fields.ui_font))),
-            )
-            .child(
-                parts::field("Monospace", &tokens)
-                    .children(monos)
-                    .child(div().w(px(180.0)).child(Input::new(&self.fields.mono_font))),
-            )
+        parts::card_header(
+            "card-type",
+            "Typefaces",
+            "Configure interface font and monospace font used for tabular timers, dB, Hz and stats.",
+            None,
+            &tokens,
+        )
+        .child(
+            parts::field("Interface", &tokens)
+                .children(fonts)
+                .child(div().w(parts::sz(180.0)).child(Input::new(&self.fields.ui_font))),
+        )
+        .child(
+            parts::field("Monospace", &tokens)
+                .children(monos)
+                .child(div().w(parts::sz(180.0)).child(Input::new(&self.fields.mono_font))),
+        )
     }
 
     fn tokens_card(&self) -> Div {
@@ -145,12 +156,12 @@ impl UltimateShellView {
         .into_iter()
         .map(|(name, color)| {
             parts::column()
-                .gap(px(space::XS))
+                .gap(parts::sz(3.0))
                 .items_center()
                 .child(
                     div()
-                        .w(px(36.0))
-                        .h(px(22.0))
+                        .w(parts::sz(40.0))
+                        .h(parts::sz(24.0))
                         .bg(color)
                         .border_1()
                         .border_color(tokens.hairline)
@@ -158,21 +169,28 @@ impl UltimateShellView {
                 )
                 .child(
                     div()
-                        .text_size(px(text_size::MICRO))
+                        .text_size(parts::sz(parts::type_px::MICRO))
                         .text_color(tokens.dim)
                         .child(name),
                 )
         });
-        parts::named_card("card-tokens", "Compact square tokens", &tokens)
-            .child(parts::row().children(swatches))
-            .child(
-                div()
-                    .font_family(self.faces.mono.clone())
-                    .child(SharedString::from(format!(
-                        "radius {} px · hairline 1 px · scale {:.2}",
-                        tokens.radius, self.snapshot.settings.interface.scale
-                    ))),
-            )
+        parts::card_header(
+            "card-tokens",
+            "Design tokens",
+            "Live preview of the compact square palette and active scale.",
+            None,
+            &tokens,
+        )
+        .child(parts::row().children(swatches))
+        .child(parts::mono_text(
+            SharedString::from(format!(
+                "radius {:.0} px · hairline 1 px · scale {:.2}×",
+                tokens.radius, self.snapshot.settings.interface.scale
+            )),
+            &self.faces.mono,
+            parts::type_px::LABEL,
+            tokens.dim,
+        ))
     }
 
     pub(super) fn apply_typed_accent(&mut self, window: &mut Window, cx: &mut Context<Self>) {

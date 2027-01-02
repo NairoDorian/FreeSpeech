@@ -1,14 +1,17 @@
 //! The eight-workspace shell of the settings window.
 //!
 //! [`UltimateShellView`] is a view over a [`ShellSnapshot`]: a workspace rail (`Ctrl+1..8`), a
-//! command palette (`Ctrl+K`), a log console (`F12`) and a 22 px status bar with four popovers.
+//! command palette (`Ctrl+K`), a log console (`F12`) and a 24 px status bar with four popovers.
 //! It opens no device, file or socket. What the user does leaves as a [`ShellCommand`], and what
-//! the app knows comes in through [`UltimateShellView::set_snapshot`].
+//! the app knows comes in through [`UltimateShellView::set_snapshot`] or the lightweight 30 Hz
+//! setters (`set_levels`, `set_download_progress`, `set_live_stream`, `set_audio_playback`,
+//! `set_hotkey_recording`, `set_litert_status`, `set_cli_models`).
 //!
 //! The command sink is called while the shell is being updated, so a host must queue a command
 //! and not update the shell from inside the sink.
 //!
-//! Open the window with `gpui_kit::open_window`, which supplies the root the text fields expect.
+//! Open the window with `gpui_kit::open_window`, which supplies the root the text fields and
+//! toast notifications expect.
 
 mod command_palette;
 mod controls;
@@ -32,23 +35,31 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use fs_settings::{HistoryRetention, LiveFftSettings};
+use fs_store::HistoryEntry;
 use gpui_kit::component::input::Escape;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, FontWeight, Global,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 
 pub use command_palette::{PaletteAction, PaletteEntry, filter_entries, fuzzy_score};
 pub use controls::Dial;
 pub use log_console::{LogLine, parse_flight_log};
 pub use state::{
-    BuildDiagnosticsSnapshot, CommandSink, DayBucket, DictationPhase, DoorStatusSnapshot, FileJob,
-    FileJobStatus, FixRecord, HotkeySlot, LiveSessionSnapshot, LlamaRunState, LlamaStatusSnapshot,
-    McpVerb, ModelsTab, OpenNote, RecallSnapshot, ReleaseChannel, SettingChange, ShellCommand,
-    ShellSnapshot, StatusPopover, TranscribeTab, TtsReadiness, TtsSnapshot, UpdateState,
-    UpdateStatusSnapshot, VisualsTab, WorkspaceId, format_duration, learned_words, parse_list,
+    AudioPlaybackState, BuildDiagnosticsSnapshot, CliModelOption, CommandSink, DayBucket,
+    DictationPhase, DoorStatusSnapshot, DownloadProgress, FileJob, FileJobStatus, FixRecord,
+    GEMMA4_PRESETS, GemmaPresetInfo, HotkeyRecordingState, HotkeySlot, LiveSessionSnapshot,
+    LlamaRunState, LlamaStatusSnapshot, LocalServerViewState, McpVerb, ModelQuantOption, ModelsTab,
+    OpenNote, RecallSnapshot, ReleaseChannel, SettingChange, ShellCommand, ShellSnapshot,
+    StatusPopover, TranscribeTab, TtsReadiness, TtsSnapshot, UpdateState, UpdateStatusSnapshot,
+    VisualsTab, VoiceOption, WorkspaceId, format_bytes, format_duration, format_mb, language_name,
+    learned_words, parse_hotkey_caps, parse_list,
 };
 
 use self::controls::{Dials, Fields};
@@ -57,7 +68,7 @@ use crate::live_canvas::LiveCanvasView;
 use crate::live_fft_view::{FftReader, LiveFftActions, LiveFftView};
 use crate::overlay_scope::ScopeReader;
 use crate::recording_overlay::{OverlayActions, OverlayCard, OverlayOptions, RecordingOverlayView};
-use crate::theme::{ThemeTokens, Typefaces, apply_theme_with_appearance, space, text_size};
+use crate::theme::{ThemeTokens, Typefaces, apply_theme_with_appearance};
 
 gpui_kit::actions!(
     ultimate_shell,
@@ -78,15 +89,27 @@ gpui_kit::actions!(
 
 /// The key context of the shell's own shortcuts.
 pub const KEY_CONTEXT: &str = "UltimateShell";
-/// Width of the workspace rail, logical pixels.
-pub const RAIL_WIDTH: f32 = 184.0;
-/// Height of the status bar, logical pixels.
-pub const STATUS_BAR_HEIGHT: f32 = 22.0;
-const TOP_BAR_HEIGHT: f32 = 32.0;
+/// Width of the workspace rail, logical pixels at 1× scale.
+pub const RAIL_WIDTH: f32 = 196.0;
+/// Height of the status bar, logical pixels at 1× scale.
+pub const STATUS_BAR_HEIGHT: f32 = 24.0;
+const TOP_BAR_HEIGHT: f32 = 38.0;
+const PAGE_MAX_WIDTH: f32 = 920.0;
 
 struct ShellKeysBound;
 
 impl Global for ShellKeysBound {}
+
+/// Sort order for the speech-to-text model catalog.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ModelSort {
+    #[default]
+    Recommended,
+    Name,
+    Size,
+    Speed,
+    Accuracy,
+}
 
 /// Binds the shell's shortcuts once per app. Call it after `gpui_kit::init`.
 pub fn bind_shell_keys(cx: &mut App) {
@@ -138,6 +161,8 @@ pub struct UltimateShellView {
     popover: Option<StatusPopover>,
     is_palette_open: bool,
     palette_selected: usize,
+    palette_scroll: ScrollHandle,
+    page_scrolls: [ScrollHandle; 8],
     console: ConsoleState,
 
     fields: Fields,
@@ -152,9 +177,15 @@ pub struct UltimateShellView {
     was_live_active: bool,
 
     expanded_history: BTreeSet<i32>,
+    last_deleted_history: Option<HistoryEntry>,
     recall_tag: Option<String>,
+    recall_error: Option<String>,
     is_note_preview: bool,
     shown_note: Option<String>,
+    confirm_delete_model: Option<String>,
+    model_sort: ModelSort,
+    show_llama_log: bool,
+    show_litert_log: bool,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -277,6 +308,8 @@ impl UltimateShellView {
             popover: None,
             is_palette_open: false,
             palette_selected: 0,
+            palette_scroll: ScrollHandle::default(),
+            page_scrolls: std::array::from_fn(|_| ScrollHandle::default()),
             console: ConsoleState::default(),
             fields,
             dials,
@@ -289,9 +322,15 @@ impl UltimateShellView {
             is_preview_running: false,
             was_live_active,
             expanded_history: BTreeSet::new(),
+            last_deleted_history: None,
             recall_tag: None,
+            recall_error: None,
             is_note_preview: false,
             shown_note,
+            confirm_delete_model: None,
+            model_sort: ModelSort::default(),
+            show_llama_log: false,
+            show_litert_log: false,
             _subscriptions: subscriptions,
         }
     }
@@ -368,6 +407,125 @@ impl UltimateShellView {
         edit(&mut snapshot);
         self.set_snapshot(snapshot, window, cx);
     }
+
+    /* ───────────────────── Lightweight 30 Hz setters ───────────────────── */
+
+    /// Updates live microphone input level, speech state, and peak-hold without cloning history
+    /// or rescanning model catalogs.
+    pub fn set_levels(
+        &mut self,
+        input_level: f32,
+        is_speaking: bool,
+        peak_level: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped_in = if input_level.is_finite() {
+            input_level.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let clamped_peak = if peak_level.is_finite() {
+            peak_level.clamp(clamped_in, 1.0)
+        } else {
+            clamped_in
+        };
+        self.snapshot.input_level = clamped_in;
+        self.snapshot.is_speaking = is_speaking;
+        self.snapshot.peak_level = clamped_peak;
+        cx.notify();
+    }
+
+    /// Updates active download progress for one model without replacing the full snapshot.
+    pub fn set_download_progress(
+        &mut self,
+        model_id: String,
+        fraction: f32,
+        bytes_done: u64,
+        bytes_total: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped = if fraction.is_finite() {
+            fraction.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.snapshot.downloads.insert(model_id.clone(), clamped);
+        self.snapshot.download_details.insert(
+            model_id,
+            DownloadProgress {
+                fraction: clamped,
+                bytes_done,
+                bytes_total,
+            },
+        );
+        cx.notify();
+    }
+
+    /// Streams committed and tentative live transcript text into Live Mode and Live Canvas.
+    pub fn set_live_stream(&mut self, committed: String, partial: String, cx: &mut Context<Self>) {
+        let canvas_committed = if committed.is_empty() || committed.ends_with(' ') {
+            committed.clone()
+        } else {
+            format!("{committed} ")
+        };
+        self.snapshot.live.segments = if committed.is_empty() {
+            Vec::new()
+        } else {
+            committed
+                .lines()
+                .map(str::to_owned)
+                .filter(|line| !line.trim().is_empty())
+                .collect()
+        };
+        self.snapshot.live.tentative = partial.clone();
+        self.canvas.update(cx, |view, cx| {
+            view.set_stream(&canvas_committed, &partial, cx);
+        });
+        cx.notify();
+    }
+
+    /// Updates the single inline History audio player state at 30 Hz.
+    pub fn set_audio_playback(&mut self, playback: AudioPlaybackState, cx: &mut Context<Self>) {
+        self.snapshot.playback = playback;
+        cx.notify();
+    }
+
+    /// Updates the live press-to-bind hotkey recorder state (and clears/stores inline errors).
+    pub fn set_hotkey_recording(
+        &mut self,
+        recording: Option<HotkeyRecordingState>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(rec) = &recording {
+            if let Some(err) = &rec.error {
+                self.snapshot.hotkey_errors.insert(rec.slot, err.clone());
+            } else {
+                self.snapshot.hotkey_errors.remove(&rec.slot);
+            }
+        }
+        self.snapshot.hotkey_recording = recording;
+        cx.notify();
+    }
+
+    /// Updates the supervised LiteRT-LM (Gemma 4) server state and log tail.
+    pub fn set_litert_status(&mut self, state: LocalServerViewState, cx: &mut Context<Self>) {
+        self.snapshot.litert = state;
+        cx.notify();
+    }
+
+    /// Updates the discovered model lists for the monthly-subscription `agy` and `claude` CLIs.
+    pub fn set_cli_models(
+        &mut self,
+        agy_models: Vec<CliModelOption>,
+        claude_models: Vec<CliModelOption>,
+        cx: &mut Context<Self>,
+    ) {
+        self.snapshot.agy_models = agy_models;
+        self.snapshot.claude_models = claude_models;
+        cx.notify();
+    }
+
+    /* ───────────────────────── Navigation ───────────────────────── */
 
     #[must_use]
     pub fn workspace(&self) -> WorkspaceId {
@@ -452,10 +610,15 @@ impl UltimateShellView {
 
     /// Closes the topmost transient surface. Returns whether there was one.
     pub fn dismiss_top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.is_palette_open {
+        if self.snapshot.hotkey_recording.is_some() {
+            self.snapshot.hotkey_recording = None;
+            self.emit(ShellCommand::CancelHotkeyRecord);
+        } else if self.is_palette_open {
             self.close_palette(window, cx);
         } else if self.popover.is_some() {
             self.popover = None;
+        } else if self.confirm_delete_model.is_some() {
+            self.confirm_delete_model = None;
         } else if self.console.is_open {
             self.toggle_console(window, cx);
         } else {
@@ -467,21 +630,35 @@ impl UltimateShellView {
 
     /* ───────────────────────── Shared by the pages ───────────────────────── */
 
-    fn emit(&self, command: ShellCommand) {
+    pub(super) fn emit(&self, command: ShellCommand) {
         (self.sink)(command);
     }
 
+    /// Shows a non-blocking toast notification via `gpui_kit::component::WindowExt`.
+    pub(super) fn push_toast(
+        &self,
+        notification: Notification,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.push_notification(notification, cx);
+    }
+
     /// Applies a setting to the shell's copy and asks the host to keep it.
-    fn commit(&mut self, change: SettingChange, cx: &mut Context<Self>) {
+    pub(super) fn commit(&mut self, change: SettingChange, cx: &mut Context<Self>) {
         change.apply(&mut self.snapshot.settings);
         self.emit(ShellCommand::Setting(change));
         cx.notify();
     }
 
     /// [`Self::commit`] for a setting that changes how the window is painted.
-    fn commit_style(&mut self, change: SettingChange, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn commit_style(
+        &mut self,
+        change: SettingChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.commit(change, cx);
-        // The press may have come from a child that the restyle updates.
         cx.defer_in(window, |this, _, cx| {
             this.restyle(cx);
             cx.notify();
@@ -530,8 +707,10 @@ impl UltimateShellView {
             Dial::VadPrefill | Dial::VadHang => {
                 if dial == Dial::VadPrefill {
                     self.snapshot.vad_prefill_ms = whole;
+                    self.commit(SettingChange::VadPrefillMs(whole), cx);
                 } else {
                     self.snapshot.vad_hang_ms = whole;
+                    self.commit(SettingChange::VadHangMs(whole), cx);
                 }
                 self.emit(ShellCommand::SetVadTiming {
                     prefill_ms: self.snapshot.vad_prefill_ms,
@@ -541,6 +720,9 @@ impl UltimateShellView {
             }
             Dial::DenoiseStrength => {
                 self.commit(SettingChange::DenoiseStrength(value as f32), cx);
+            }
+            Dial::ChimeVolume => {
+                self.commit(SettingChange::AudioFeedbackVolume(value as f32), cx);
             }
             Dial::UiScale => self.commit(SettingChange::UiScale(value as f32), cx),
             Dial::RetentionDays => self.commit(
@@ -573,6 +755,16 @@ impl UltimateShellView {
                 let mut llama = self.snapshot.settings.llama.clone();
                 llama.temperature = value as f32;
                 self.commit(SettingChange::Llama(llama), cx);
+            }
+            Dial::AgyTimeout => {
+                let mut cli = self.snapshot.settings.cli_agent.clone();
+                cli.agy_timeout_secs = u64::from(whole);
+                self.commit(SettingChange::CliAgent(cli), cx);
+            }
+            Dial::TtsSpeed => {
+                let mut tts = self.snapshot.settings.tts.clone();
+                tts.speed = value as f32;
+                self.commit(SettingChange::Tts(tts), cx);
             }
             Dial::WaveSamples => {
                 let mut scope = self.snapshot.settings.overlay_scope.clone();
@@ -612,10 +804,17 @@ impl UltimateShellView {
         }
         let on_recall = self.workspace == WorkspaceId::Transcribe
             && self.transcribe_tab == TranscribeTab::Recall;
-        if !on_recall && !self.fields.passphrase.read(cx).value().is_empty() {
-            self.fields
-                .passphrase
-                .update(cx, |state, cx| state.set_value("", window, cx));
+        if !on_recall {
+            if !self.fields.passphrase.read(cx).value().is_empty() {
+                self.fields
+                    .passphrase
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+            }
+            if !self.fields.passphrase_confirm.read(cx).value().is_empty() {
+                self.fields
+                    .passphrase_confirm
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+            }
         }
         if overlay != self.is_overlay_live {
             self.is_overlay_live = overlay;
@@ -646,10 +845,25 @@ impl UltimateShellView {
     fn render_top_bar(&self, cx: &Context<Self>) -> Div {
         let tokens = self.tokens;
         let phase = self.snapshot.phase;
-        let (dictate_label, dictate_tone) = match phase {
-            DictationPhase::Idle => ("Dictate", tokens.accent),
-            DictationPhase::Recording => ("Stop", tokens.danger),
-            DictationPhase::Transcribing => ("Transcribing", tokens.warning),
+        let (dictate_label, dictate_icon, dictate_variant, dictate_tone) = match phase {
+            DictationPhase::Idle => (
+                "Dictate",
+                IconName::Mic,
+                parts::ButtonVariant::Primary,
+                tokens.accent,
+            ),
+            DictationPhase::Recording => (
+                "Stop",
+                IconName::Square,
+                parts::ButtonVariant::Danger,
+                tokens.danger,
+            ),
+            DictationPhase::Transcribing => (
+                "Transcribing",
+                IconName::LoaderCircle,
+                parts::ButtonVariant::Default,
+                tokens.warning,
+            ),
         };
         let headline = self
             .snapshot
@@ -658,105 +872,151 @@ impl UltimateShellView {
             .map(|notice| SharedString::from(notice.message.clone()));
         div()
             .flex_none()
-            .h(px(TOP_BAR_HEIGHT))
+            .h(parts::sz(TOP_BAR_HEIGHT))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(space::L))
-            .px(px(space::L))
+            .gap(parts::sz(10.0))
+            .px(parts::sz(12.0))
+            .bg(tokens.raised)
             .border_b_1()
             .border_color(tokens.hairline)
             .child(
-                parts::button(
+                parts::button_with(
                     "top-search",
-                    "Search or run…  Ctrl+K",
+                    "Search or run…",
+                    Some(IconName::Search),
+                    parts::ButtonVariant::Default,
                     tokens.accent,
                     &tokens,
                 )
+                .child(parts::keycap("Ctrl+K"))
                 .on_click(cx.listener(|this, _, window, cx| this.open_palette(window, cx))),
             )
             .child(
                 div()
+                    .flex()
+                    .flex_row()
                     .flex_none()
-                    .text_size(px(text_size::TITLE))
-                    .font_weight(FontWeight::BOLD)
-                    .child(self.workspace.title()),
+                    .items_center()
+                    .gap(parts::sz(6.0))
+                    .child(
+                        Icon::new(self.workspace.icon())
+                            .small()
+                            .text_color(tokens.accent),
+                    )
+                    .child(
+                        div()
+                            .text_size(parts::sz(parts::type_px::CARD_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tokens.text)
+                            .child(self.workspace.title()),
+                    ),
             )
             .child(div().flex_1().min_w(px(0.0)))
             .when_some(headline, |bar, headline| {
                 bar.child(
-                    parts::button("top-notice", headline, tokens.warning, &tokens)
-                        .max_w(px(260.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_popover(StatusPopover::Notices, cx);
-                        })),
+                    parts::button_with(
+                        "top-notice",
+                        headline,
+                        Some(IconName::TriangleAlert),
+                        parts::ButtonVariant::Default,
+                        tokens.warning,
+                        &tokens,
+                    )
+                    .max_w(parts::sz(260.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_popover(StatusPopover::Notices, cx);
+                    })),
                 )
             })
             .child(
-                parts::button("top-dictate", dictate_label, dictate_tone, &tokens)
-                    .border_color(dictate_tone)
-                    .on_click(
-                        cx.listener(|this, _, _, _| this.emit(ShellCommand::ToggleDictation)),
-                    ),
+                parts::button_with(
+                    "top-dictate",
+                    dictate_label,
+                    Some(dictate_icon),
+                    dictate_variant,
+                    dictate_tone,
+                    &tokens,
+                )
+                .on_click(cx.listener(|this, _, _, _| this.emit(ShellCommand::ToggleDictation))),
             )
     }
 
     fn render_rail(&self, cx: &Context<Self>) -> Div {
         let tokens = self.tokens;
+        let hover = parts::hover_bg(&tokens);
+        let sel_bg = parts::selection_bg(&tokens);
         let entries = WorkspaceId::ALL.into_iter().map(|workspace| {
             let is_on = workspace == self.workspace;
             let selector = workspace.rail_selector();
+            let tip = format!("{} ({})", workspace.title(), workspace.shortcut_hint());
+            let icon_color = if is_on { tokens.accent } else { tokens.dim };
             div()
                 .id(selector)
                 .debug_selector(move || selector.to_owned())
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(space::M))
-                .h(px(28.0))
-                .px(px(space::M))
+                .gap(parts::sz(8.0))
+                .h(parts::sz(32.0))
+                .px(parts::sz(10.0))
                 .border_l_2()
-                .border_color(if is_on { tokens.accent } else { tokens.ground })
-                .when(is_on, |entry| entry.bg(tokens.raised))
+                .border_color(if is_on { tokens.accent } else { tokens.raised })
+                .when(is_on, |entry| entry.bg(sel_bg))
                 .cursor_pointer()
-                .hover(move |style| style.bg(tokens.raised))
+                .hover(move |style| style.bg(hover))
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(Icon::new(workspace.icon()).small().text_color(icon_color))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .text_size(px(text_size::BODY))
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_size(parts::sz(parts::type_px::BODY))
+                        .font_weight(if is_on {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
                         .text_color(if is_on { tokens.text } else { tokens.dim })
                         .child(workspace.title()),
                 )
-                .child(parts::badge(workspace.badge(), tokens.dim, &tokens))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.show_workspace(workspace, window, cx);
                 }))
         });
         div()
             .flex_none()
-            .w(px(RAIL_WIDTH))
+            .w(parts::sz(RAIL_WIDTH))
             .flex()
             .flex_col()
+            .bg(tokens.raised)
             .border_r_1()
             .border_color(tokens.hairline)
+            .pt(parts::sz(6.0))
             .children(entries)
             .child(div().flex_1().min_h(px(0.0)))
+            .child(parts::hairline(&tokens))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(space::S))
-                    .p(px(space::M))
+                    .gap(parts::sz(5.0))
+                    .p(parts::sz(8.0))
                     .child(
-                        parts::button(
+                        parts::button_with(
                             "rail-model",
                             self.snapshot.active_model_name(),
+                            Some(IconName::Cpu),
+                            parts::ButtonVariant::Ghost,
                             tokens.accent,
                             &tokens,
                         )
+                        .justify_start()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -764,12 +1024,15 @@ impl UltimateShellView {
                         })),
                     )
                     .child(
-                        parts::button(
+                        parts::button_with(
                             "rail-mic",
                             self.snapshot.microphone_name(),
+                            Some(IconName::Mic),
+                            parts::ButtonVariant::Ghost,
                             tokens.accent,
                             &tokens,
                         )
+                        .justify_start()
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -779,10 +1042,9 @@ impl UltimateShellView {
             )
     }
 
-    fn render_page(&self, cx: &Context<Self>) -> Stateful<Div> {
+    fn render_page(&self, cx: &Context<Self>) -> Div {
         let workspace = self.workspace;
         let selector = workspace.page_selector();
-        // The analyser and the canvas fill their page and scroll nothing.
         let is_filling =
             workspace == WorkspaceId::VisualsOverlay && self.visuals_tab != VisualsTab::Overlay;
         let content: AnyElement = match workspace {
@@ -795,20 +1057,59 @@ impl UltimateShellView {
             WorkspaceId::Statistics => self.render_statistics(cx).into_any_element(),
             WorkspaceId::System => self.render_system(cx).into_any_element(),
         };
-        let page = div()
-            .id("shell-page")
-            .debug_selector(move || selector.to_owned())
+        if is_filling {
+            return div()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
+                .p(parts::sz(12.0))
+                .child(
+                    div()
+                        .id("shell-page")
+                        .debug_selector(move || selector.to_owned())
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .child(content),
+                );
+        }
+        let scroll = &self.page_scrolls[workspace.index()];
+        div()
+            .relative()
             .flex_1()
             .min_h(px(0.0))
-            .flex()
-            .flex_col()
-            .p(px(space::L))
-            .child(content);
-        if is_filling {
-            page
-        } else {
-            page.overflow_y_scroll()
-        }
+            .child(
+                div()
+                    .id("shell-page")
+                    .debug_selector(move || selector.to_owned())
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .p(parts::sz(16.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(parts::sz(PAGE_MAX_WIDTH))
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .gap(parts::sz(12.0))
+                            .pb(parts::sz(24.0))
+                            .child(parts::page_header(
+                                workspace.icon(),
+                                workspace.title(),
+                                workspace.subtitle(),
+                                &self.tokens,
+                            ))
+                            .child(content),
+                    ),
+            )
+            .vertical_scrollbar(scroll)
     }
 }
 
@@ -826,7 +1127,7 @@ impl Render for UltimateShellView {
             .flex_col()
             .bg(tokens.ground)
             .text_color(tokens.text)
-            .text_size(px(text_size::BODY))
+            .text_size(parts::sz(parts::type_px::BODY))
             .font_family(self.faces.ui.clone())
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)
@@ -869,7 +1170,6 @@ impl Render for UltimateShellView {
                     cx.propagate();
                 }
             }))
-            // A focused text field takes Escape first, so the shell looks before it does.
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if this.dismiss_top(window, cx) {
                     cx.stop_propagation();

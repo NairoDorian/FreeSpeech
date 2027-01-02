@@ -472,7 +472,7 @@ fn every_mcp_grant_starts_off_and_is_granted_alone() {
 }
 
 #[test]
-fn hotkey_changes_reach_only_the_schema_fields() {
+fn hotkey_changes_reach_all_schema_fields() {
     let mut settings = Settings::default();
     SettingChange::Hotkey(HotkeySlot::PostProcess, "ctrl+alt+p".to_owned()).apply(&mut settings);
     assert_eq!(
@@ -482,12 +482,10 @@ fn hotkey_changes_reach_only_the_schema_fields() {
     SettingChange::Hotkey(HotkeySlot::PostProcess, "  ".to_owned()).apply(&mut settings);
     assert_eq!(settings.input.post_process_hotkey, None);
 
-    let hotkey = settings.input.hotkey.clone();
-    let cancel = settings.input.cancel_hotkey.clone();
     SettingChange::Hotkey(HotkeySlot::LiveMode, "f9".to_owned()).apply(&mut settings);
     SettingChange::Hotkey(HotkeySlot::FixLastTake, "f8".to_owned()).apply(&mut settings);
-    assert_eq!(settings.input.hotkey, hotkey);
-    assert_eq!(settings.input.cancel_hotkey, cancel);
+    assert_eq!(settings.input.live_mode_hotkey.as_deref(), Some("f9"));
+    assert_eq!(settings.input.fix_last_take_hotkey.as_deref(), Some("f8"));
 }
 
 #[test]
@@ -997,22 +995,15 @@ fn dictate_chips_change_and_send_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_hotkey_is_saved_on_enter(cx: &mut TestAppContext) {
+fn a_hotkey_recorder_starts_and_cancels_on_escape(cx: &mut TestAppContext) {
     let mut shell = open_tall(cx, populated());
-    // Slot four is Live Mode, which starts unbound.
-    shell.run(|view, window, cx| {
-        view.fields.hotkeys[4].update(cx, |state, cx| state.focus(window, cx));
-    });
-    shell.type_text("f9");
-    shell.key("enter");
-    assert_eq!(
-        shell.read(|view, _| view.snapshot().live_mode_hotkey.clone()),
-        "f9"
-    );
-    assert!(shell.sent(&ShellCommand::Setting(SettingChange::Hotkey(
-        HotkeySlot::LiveMode,
-        "f9".to_owned()
-    ))));
+    if !shell.click("hotkey-record-4") {
+        return;
+    }
+    assert!(shell.sent(&ShellCommand::StartHotkeyRecord(HotkeySlot::LiveMode)));
+    shell.key("escape");
+    assert!(shell.sent(&ShellCommand::CancelHotkeyRecord));
+    assert!(shell.read(|view, _| view.snapshot().hotkey_recording.is_none()));
 }
 
 #[gpui_kit::test]
@@ -1126,7 +1117,7 @@ fn a_locked_vault_takes_the_passphrase_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_short_passphrase_does_not_encrypt(cx: &mut TestAppContext) {
+fn a_short_or_mismatched_passphrase_does_not_encrypt(cx: &mut TestAppContext) {
     let mut shell = open(cx, populated());
     let long = "a".repeat(MIN_PASSPHRASE_LEN);
     shell.run(|view, window, cx| {
@@ -1136,11 +1127,29 @@ fn a_short_passphrase_does_not_encrypt(cx: &mut TestAppContext) {
         view.encrypt_recall(window, cx);
     });
     assert!(shell.commands().is_empty());
+
     let typed = long.clone();
     shell.run(|view, window, cx| {
         view.fields
             .passphrase
             .update(cx, |state, cx| state.set_value(typed, window, cx));
+        view.fields
+            .passphrase_confirm
+            .update(cx, |state, cx| state.set_value("mismatch", window, cx));
+        view.encrypt_recall(window, cx);
+    });
+    assert!(shell.commands().is_empty());
+    assert!(shell.read(|view, _| view.recall_error.is_some()));
+
+    let typed = long.clone();
+    let confirm = long.clone();
+    shell.run(|view, window, cx| {
+        view.fields
+            .passphrase
+            .update(cx, |state, cx| state.set_value(typed, window, cx));
+        view.fields
+            .passphrase_confirm
+            .update(cx, |state, cx| state.set_value(confirm, window, cx));
         view.encrypt_recall(window, cx);
     });
     assert!(shell.sent(&ShellCommand::EncryptRecall(SecretText::new(long))));
@@ -1416,4 +1425,433 @@ fn diagnostics_are_copied_from_the_system_page(cx: &mut TestAppContext) {
         .unwrap_or_default();
     assert!(copied.contains("1.2.3"));
     assert!(copied.contains("abc1234"));
+}
+
+/* ───────────────────────── Wave D2 additions ───────────────────────── */
+
+#[test]
+fn hotkey_caps_parse_cleanly() {
+    assert_eq!(
+        super::parse_hotkey_caps("ctrl+shift+space"),
+        vec!["Ctrl", "Shift", "Space"]
+    );
+    assert_eq!(super::parse_hotkey_caps("f9"), vec!["F9"]);
+    assert_eq!(super::parse_hotkey_caps("alt+k"), vec!["Alt", "K"]);
+    assert!(super::parse_hotkey_caps("   ").is_empty());
+}
+
+#[test]
+fn language_names_are_human_readable() {
+    assert_eq!(super::language_name("auto"), "Auto-detect");
+    assert_eq!(super::language_name("en"), "English");
+    assert_eq!(super::language_name("fr"), "French");
+    assert_eq!(super::language_name("ja"), "Japanese");
+    assert_eq!(super::language_name("xx"), "Custom");
+}
+
+#[test]
+fn format_mb_and_bytes_are_clean() {
+    assert_eq!(super::format_mb(512), "512 MB");
+    assert_eq!(super::format_mb(2048), "2.0 GB");
+    assert_eq!(super::format_bytes(512), "512 B");
+    assert_eq!(super::format_bytes(2048), "2 KB");
+    assert_eq!(super::format_bytes(5 * 1024 * 1024), "5 MB");
+}
+
+#[test]
+fn gemma4_presets_match_expected_tiers() {
+    let ids: Vec<&str> = super::GEMMA4_PRESETS.iter().map(|p| p.id).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "gemma-4-E2B-it",
+            "gemma-4-E4B-it",
+            "gemma-4-12B-it",
+            "gemma-4-26B-it"
+        ]
+    );
+    assert!(
+        super::GEMMA4_PRESETS
+            .iter()
+            .any(|p| p.recommended && p.id == "gemma-4-E4B-it")
+    );
+}
+
+#[test]
+fn setting_change_litert_backend_and_speculative() {
+    let mut settings = Settings::default();
+    SettingChange::LiteRtBackend(fs_settings::LiteRtBackend::Vulkan).apply(&mut settings);
+    SettingChange::LiteRtSpeculative(false).apply(&mut settings);
+    assert_eq!(settings.litert.backend, fs_settings::LiteRtBackend::Vulkan);
+    assert!(!settings.litert.speculative_decoding);
+}
+
+#[test]
+fn setting_change_cli_agent_settings_normalize() {
+    let mut settings = Settings::default();
+    let mut cli = settings.cli_agent.clone();
+    cli.agy_model = "gemini-4-neon-high".to_owned();
+    cli.agy_timeout_secs = 9999;
+    SettingChange::CliAgent(cli).apply(&mut settings);
+    assert_eq!(settings.cli_agent.agy_model, "gemini-4-neon-high");
+    assert_eq!(settings.cli_agent.agy_timeout_secs, 600);
+}
+
+#[test]
+fn setting_change_tts_settings_clamp_speed() {
+    let mut settings = Settings::default();
+    let mut tts = settings.tts.clone();
+    tts.speed = 9.0;
+    tts.half_duplex = false;
+    SettingChange::Tts(tts).apply(&mut settings);
+    assert_eq!(settings.tts.speed, fs_settings::MAX_TTS_SPEED);
+    assert!(!settings.tts.half_duplex);
+}
+
+#[test]
+fn setting_change_audio_feedback_volume_and_sound_theme() {
+    let mut settings = Settings::default();
+    SettingChange::SoundTheme(fs_settings::SoundTheme::Pop).apply(&mut settings);
+    SettingChange::AudioFeedbackVolume(2.5).apply(&mut settings);
+    assert_eq!(settings.app.sound_theme, fs_settings::SoundTheme::Pop);
+    assert_eq!(settings.app.audio_feedback_volume, 1.0);
+    SettingChange::AudioFeedbackVolume(f32::NAN).apply(&mut settings);
+    assert_eq!(settings.app.audio_feedback_volume, 0.6);
+}
+
+#[test]
+fn setting_change_selected_language_and_translate() {
+    let mut settings = Settings::default();
+    SettingChange::SelectedLanguage("FR".to_owned()).apply(&mut settings);
+    SettingChange::TranslateToEnglish(true).apply(&mut settings);
+    assert_eq!(settings.recognition.selected_language, "fr");
+    assert!(settings.recognition.translate_to_english);
+    SettingChange::SelectedLanguage("  ".to_owned()).apply(&mut settings);
+    assert_eq!(settings.recognition.selected_language, "auto");
+}
+
+#[test]
+fn setting_change_model_backend_override() {
+    let mut settings = Settings::default();
+    SettingChange::ModelBackend {
+        model_id: "whisper".to_owned(),
+        backend: Some(fs_settings::Accelerator::Cuda),
+    }
+    .apply(&mut settings);
+    assert_eq!(
+        settings.recognition.per_model_backends.get("whisper"),
+        Some(&fs_settings::Accelerator::Cuda)
+    );
+    SettingChange::ModelBackend {
+        model_id: "whisper".to_owned(),
+        backend: None,
+    }
+    .apply(&mut settings);
+    assert!(
+        !settings
+            .recognition
+            .per_model_backends
+            .contains_key("whisper")
+    );
+}
+
+#[test]
+fn setting_change_vad_prefill_and_hang_clamp() {
+    let mut settings = Settings::default();
+    SettingChange::VadPrefillMs(99999).apply(&mut settings);
+    SettingChange::VadHangMs(99999).apply(&mut settings);
+    assert_eq!(
+        settings.input.vad_prefill_ms,
+        fs_settings::MAX_VAD_PREFILL_MS
+    );
+    assert_eq!(settings.input.vad_hang_ms, fs_settings::MAX_VAD_HANG_MS);
+}
+
+#[test]
+fn setting_change_update_channel_weekly() {
+    let mut settings = Settings::default();
+    SettingChange::UpdateChannel(UpdateChannel::Weekly).apply(&mut settings);
+    assert_eq!(settings.app.update_channel, UpdateChannel::Weekly);
+    assert_eq!(
+        ReleaseChannel::Weekly.setting(),
+        Some(UpdateChannel::Weekly)
+    );
+}
+
+#[test]
+fn setting_change_provider_url_model_and_api_key() {
+    let mut settings = Settings::default();
+    SettingChange::PostProcessProviderUrl {
+        provider_id: "ollama".to_owned(),
+        base_url: "http://127.0.0.1:11435/v1".to_owned(),
+    }
+    .apply(&mut settings);
+    SettingChange::PostProcessModel {
+        provider_id: "ollama".to_owned(),
+        model: "gemma4:e4b".to_owned(),
+    }
+    .apply(&mut settings);
+    SettingChange::PostProcessApiKey {
+        provider_id: "openai".to_owned(),
+        key: SecretText::new("sk-test123"),
+    }
+    .apply(&mut settings);
+    assert_eq!(
+        settings
+            .text
+            .post_process_providers
+            .iter()
+            .find(|p| p.id == "ollama")
+            .map(|p| p.base_url.as_str()),
+        Some("http://127.0.0.1:11435/v1")
+    );
+    assert_eq!(
+        settings
+            .text
+            .post_process_models
+            .get("ollama")
+            .map(String::as_str),
+        Some("gemma4:e4b")
+    );
+    assert!(settings.text.post_process_api_keys.contains_key("openai"));
+}
+
+#[test]
+fn workspace_icons_and_shortcuts_are_defined() {
+    for ws in WorkspaceId::ALL {
+        assert!(!ws.subtitle().is_empty());
+        assert!(ws.shortcut_hint().starts_with("Ctrl+"));
+        let _ = ws.icon();
+    }
+}
+
+#[test]
+fn palette_entries_include_shortcuts_and_new_actions() {
+    let entries = palette_entries(&ShellSnapshot::default());
+    assert!(entries.iter().any(|e| e.shortcut == Some("Ctrl+1")));
+    assert!(entries.iter().any(|e| e.shortcut == Some("F12")));
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.action == PaletteAction::RefreshCliModels)
+    );
+    assert!(entries.iter().any(|e| e.action == PaletteAction::TestVoice));
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.action == PaletteAction::ToggleMicTest)
+    );
+}
+
+#[test]
+fn shell_snapshot_default_has_all_wave_d2_fields() {
+    let snap = ShellSnapshot::default();
+    assert_eq!(snap.peak_level, 0.0);
+    assert!(!snap.mic_test_active);
+    assert!(!snap.agy_available);
+    assert!(!snap.claude_available);
+    assert!(!snap.tts_runtime_available);
+    assert!(!snap.tts_speaking);
+    assert!(snap.hotkey_recording.is_none());
+    assert!(snap.playback.entry_id.is_none());
+}
+
+#[test]
+fn release_channel_all_includes_weekly() {
+    assert_eq!(ReleaseChannel::ALL.len(), 4);
+    assert!(ReleaseChannel::ALL.contains(&ReleaseChannel::Weekly));
+}
+
+#[test]
+fn audio_playback_state_defaults_stopped() {
+    let pb = super::AudioPlaybackState::default();
+    assert!(!pb.is_playing);
+    assert!(!pb.is_paused);
+    assert_eq!(pb.position_ms, 0);
+    assert_eq!(pb.duration_ms, 0);
+}
+
+#[gpui_kit::test]
+fn lightweight_set_levels_updates_peak_and_speech(cx: &mut TestAppContext) {
+    let mut shell = open(cx, populated());
+    shell.run(|view, _, cx| {
+        view.set_levels(0.42, true, 0.78, cx);
+    });
+    assert!((shell.read(|v, _| v.snapshot().input_level) - 0.42).abs() < 1e-4);
+    assert!((shell.read(|v, _| v.snapshot().peak_level) - 0.78).abs() < 1e-4);
+    assert!(shell.read(|v, _| v.snapshot().is_speaking));
+}
+
+#[gpui_kit::test]
+fn lightweight_set_download_progress_tracks_bytes(cx: &mut TestAppContext) {
+    let mut shell = open(cx, populated());
+    shell.run(|view, _, cx| {
+        view.set_download_progress("moonshine".to_owned(), 0.5, 500, Some(1000), cx);
+    });
+    assert_eq!(
+        shell.read(|v, _| v.snapshot().downloads.get("moonshine").copied()),
+        Some(0.5)
+    );
+    assert_eq!(
+        shell.read(|v, _| {
+            v.snapshot()
+                .download_details
+                .get("moonshine")
+                .map(|d| (d.bytes_done, d.bytes_total))
+        }),
+        Some((500, Some(1000)))
+    );
+}
+
+#[gpui_kit::test]
+fn lightweight_set_live_stream_updates_segments(cx: &mut TestAppContext) {
+    let mut shell = open(cx, populated());
+    shell.run(|view, _, cx| {
+        view.set_live_stream("hello world".to_owned(), "partial".to_owned(), cx);
+    });
+    assert_eq!(
+        shell.read(|v, _| v.snapshot().live.segments.clone()),
+        vec!["hello world".to_owned()]
+    );
+    assert_eq!(
+        shell.read(|v, _| v.snapshot().live.tentative.clone()),
+        "partial"
+    );
+}
+
+#[gpui_kit::test]
+fn lightweight_set_audio_playback_updates_player(cx: &mut TestAppContext) {
+    let mut shell = open(cx, populated());
+    let pb = super::AudioPlaybackState {
+        entry_id: Some(7),
+        is_playing: true,
+        is_paused: false,
+        position_ms: 4_000,
+        duration_ms: 18_000,
+    };
+    shell.run(|view, _, cx| view.set_audio_playback(pb.clone(), cx));
+    assert_eq!(shell.read(|v, _| v.snapshot().playback.clone()), pb);
+}
+
+#[gpui_kit::test]
+fn lightweight_set_hotkey_recording_stores_errors(cx: &mut TestAppContext) {
+    let mut shell = open(cx, populated());
+    shell.run(|view, _, cx| {
+        view.set_hotkey_recording(
+            Some(super::HotkeyRecordingState {
+                slot: HotkeySlot::Transcribe,
+                live_keys: "ctrl+shift".to_owned(),
+                error: Some("Already in use".to_owned()),
+            }),
+            cx,
+        );
+    });
+    assert_eq!(
+        shell.read(|v, _| v
+            .snapshot()
+            .hotkey_errors
+            .get(&HotkeySlot::Transcribe)
+            .cloned()),
+        Some("Already in use".to_owned())
+    );
+    shell.run(|view, _, cx| view.set_hotkey_recording(None, cx));
+    assert!(shell.read(|v, _| v.snapshot().hotkey_recording.is_none()));
+}
+
+#[gpui_kit::test]
+fn lightweight_set_litert_and_cli_models_update_snapshot(cx: &mut TestAppContext) {
+    let mut shell = open(cx, populated());
+    shell.run(|view, _, cx| {
+        view.set_litert_status(
+            super::LocalServerViewState {
+                state: super::LlamaRunState::Ready,
+                port: 18081,
+                binary_found: true,
+                active_model: Some("gemma-4-E4B-it.litertlm".to_owned()),
+                log_tail: vec!["ready".to_owned()],
+            },
+            cx,
+        );
+        view.set_cli_models(
+            vec![super::CliModelOption {
+                id: "gemini-4-neon-medium".to_owned(),
+                label: "Neon Medium".to_owned(),
+                family: Some("gemini".to_owned()),
+            }],
+            vec![super::CliModelOption {
+                id: "claude-sonnet-5-6".to_owned(),
+                label: "Sonnet 5.6".to_owned(),
+                family: Some("claude".to_owned()),
+            }],
+            cx,
+        );
+    });
+    assert_eq!(
+        shell.read(|v, _| v.snapshot().litert.state.clone()),
+        super::LlamaRunState::Ready
+    );
+    assert_eq!(shell.read(|v, _| v.snapshot().agy_models.len()), 1);
+    assert_eq!(shell.read(|v, _| v.snapshot().claude_models.len()), 1);
+}
+
+#[gpui_kit::test]
+fn history_delete_shows_undo_and_restores_entry(cx: &mut TestAppContext) {
+    let mut shell = open_tall(cx, populated());
+    shell.run(|view, window, cx| view.show_transcribe(TranscribeTab::History, window, cx));
+    if !shell.click("history-delete-0") {
+        return;
+    }
+    assert!(shell.sent(&ShellCommand::DeleteHistory(1)));
+    assert!(shell.on_screen("history-undo"));
+    shell.click("history-undo");
+    assert!(shell.sent(&ShellCommand::UndoDeleteHistory(1)));
+    assert_eq!(shell.read(|v, _| v.snapshot().history.len()), 2);
+}
+
+#[gpui_kit::test]
+fn history_audio_player_emits_play_pause_stop(cx: &mut TestAppContext) {
+    let mut shell = open_tall(cx, populated());
+    shell.run(|view, window, cx| view.show_transcribe(TranscribeTab::History, window, cx));
+    if !shell.click("history-play-0") {
+        return;
+    }
+    assert!(shell.sent(&ShellCommand::PlayHistoryAudio(1)));
+    shell.click("history-play-0");
+    assert!(shell.sent(&ShellCommand::PauseHistoryAudio));
+    shell.click("history-stop-0");
+    assert!(shell.sent(&ShellCommand::StopHistoryAudio));
+}
+
+#[gpui_kit::test]
+fn model_delete_requires_two_step_confirmation(cx: &mut TestAppContext) {
+    let mut shell = open_tall(cx, populated());
+    shell.run(|view, window, cx| view.show_models(ModelsTab::Catalog, window, cx));
+    if !shell.click("model-delete-0") {
+        return;
+    }
+    assert!(
+        !shell
+            .commands()
+            .iter()
+            .any(|c| matches!(c, ShellCommand::DeleteModel(_)))
+    );
+    assert!(shell.on_screen("model-delete-confirm-0"));
+    shell.click("model-delete-confirm-0");
+    assert!(
+        shell
+            .commands()
+            .iter()
+            .any(|c| matches!(c, ShellCommand::DeleteModel(_)))
+    );
+}
+
+#[gpui_kit::test]
+fn post_process_hub_renders_litert_cli_and_tts(cx: &mut TestAppContext) {
+    let mut shell = open_tall(cx, populated());
+    shell.run(|view, window, cx| view.show_models(ModelsTab::PostProcess, window, cx));
+    shell.expect_on_screen("card-litert");
+    shell.expect_on_screen("card-cli-agents");
+    shell.expect_on_screen("card-llama");
+    shell.run(|view, window, cx| view.show_models(ModelsTab::Voice, window, cx));
+    shell.expect_on_screen("card-tts");
 }

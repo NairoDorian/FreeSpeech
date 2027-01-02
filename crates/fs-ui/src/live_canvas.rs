@@ -14,13 +14,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use fs_settings::OverlayScopeSettings;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Rgba, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    AppContext as _, ClickEvent, ClipboardItem, Context, Div, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Rgba, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 
 use crate::overlay_scope::{OverlayScopeConfig, ScopeMode, ScopeReader, overlay_scope, poll_scope};
+use crate::recording_overlay::{MAX_SLOTS, SlotStatus, SttSlot};
 use crate::stream_reveal::{
     CanvasTranscript, canvas_correction, char_index_ranges, floor_boundary, step_canvas_word,
 };
@@ -29,7 +31,7 @@ use crate::transcript_text::{
     TranscriptContent, TranscriptLayout, TranscriptStyle, transcript_canvas,
 };
 use crate::value_ladder::{LadderSpec, ValueLadder, tidy};
-use crate::widgets::{ViewAction, chip, chip_strip, text_button};
+use crate::widgets::{ViewAction, chip, chip_strip, status_dot, status_pill, text_button};
 
 /// Time between two words while the text is caught up.
 const WORD_INTERVAL: Duration = Duration::from_millis(45);
@@ -44,6 +46,7 @@ pub const FADE_STEPS: u32 = 8;
 const MIN_FONT_SIZE: f32 = 14.0;
 const MAX_FONT_SIZE: f32 = 96.0;
 const DEFAULT_OPACITY: f32 = 0.35;
+const CARET_BLINK_PERIOD: Duration = Duration::from_millis(530);
 
 /// A stretch of text on its way to the text colour.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +81,15 @@ pub struct LiveCanvasView {
     is_poll_armed: bool,
     last_seq: u64,
     repaints: u64,
+
+    is_session_active: bool,
+    is_chromeless: bool,
+    reduced_motion: bool,
+    caret_on: bool,
+    last_caret_at: Option<Instant>,
+    on_start_stop: Option<ViewAction>,
+    on_export: Option<ViewAction>,
+    slots: Vec<SttSlot>,
 
     transcript: CanvasTranscript,
     /// Bytes of the running chunk's stream, and how many of them Clear has hidden.
@@ -160,6 +172,14 @@ impl LiveCanvasView {
             is_poll_armed: false,
             last_seq: 0,
             repaints: 0,
+            is_session_active: false,
+            is_chromeless: false,
+            reduced_motion: false,
+            caret_on: true,
+            last_caret_at: None,
+            on_start_stop: None,
+            on_export: None,
+            slots: Vec::new(),
             transcript: CanvasTranscript::default(),
             stream_bytes: 0,
             cleared_bytes: 0,
@@ -292,6 +312,72 @@ impl LiveCanvasView {
         self.repaints
     }
 
+    pub fn set_on_start_stop(&mut self, action: Option<ViewAction>) {
+        self.on_start_stop = action;
+    }
+
+    pub fn set_on_export(&mut self, action: Option<ViewAction>) {
+        self.on_export = action;
+    }
+
+    pub fn set_session_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.is_session_active != active {
+            self.is_session_active = active;
+            self.caret_on = true;
+            self.last_caret_at = None;
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn is_session_active(&self) -> bool {
+        self.is_session_active
+    }
+
+    /// Toggles compact chromeless mode (hides the bottom toolbar and leaves a tiny corner pill).
+    pub fn set_chromeless(&mut self, chromeless: bool, cx: &mut Context<Self>) {
+        if self.is_chromeless != chromeless {
+            self.is_chromeless = chromeless;
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn is_chromeless(&self) -> bool {
+        self.is_chromeless
+    }
+
+    pub fn set_reduced_motion(&mut self, reduced: bool, cx: &mut Context<Self>) {
+        if self.reduced_motion != reduced {
+            self.reduced_motion = reduced;
+            if reduced {
+                self.caret_on = true;
+                self.last_caret_at = None;
+                self.fades.clear();
+                self.rebuild_content();
+            }
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn reduced_motion(&self) -> bool {
+        self.reduced_motion
+    }
+
+    pub fn set_slots(&mut self, mut slots: Vec<SttSlot>, cx: &mut Context<Self>) {
+        slots.truncate(MAX_SLOTS);
+        if self.slots != slots {
+            self.slots = slots;
+            cx.notify();
+        }
+    }
+
+    #[must_use]
+    pub fn slots(&self) -> &[SttSlot] {
+        &self.slots
+    }
+
     /* ───────── Changes ───────── */
 
     // The two below answer a ladder from within its own update, so they must not touch it.
@@ -392,15 +478,37 @@ impl LiveCanvasView {
         let has_frame = poll_scope(&self.reader, &mut self.last_seq) && self.opacity > 0.0;
         let has_words = self.reveal_due_words(now);
         let has_faded = self.step_fades(now);
+        let has_caret = self.tick_caret(now);
         if has_words || has_faded {
             self.rebuild_content();
         }
-        let has_news = has_frame || has_words || has_faded;
+        let has_news = has_frame || has_words || has_faded || has_caret;
         if has_news {
             self.repaints += 1;
             cx.notify();
         }
         has_news
+    }
+
+    fn tick_caret(&mut self, now: Instant) -> bool {
+        if !self.is_active || !self.is_session_active || self.reduced_motion {
+            self.last_caret_at = None;
+            return false;
+        }
+        let last = match self.last_caret_at {
+            Some(last) => last,
+            None => {
+                self.last_caret_at = Some(now);
+                return false;
+            }
+        };
+        if now.saturating_duration_since(last) >= CARET_BLINK_PERIOD {
+            self.last_caret_at = Some(now);
+            self.caret_on = !self.caret_on;
+            true
+        } else {
+            false
+        }
     }
 
     fn reveal_due_words(&mut self, now: Instant) -> bool {
@@ -430,11 +538,13 @@ impl LiveCanvasView {
             };
             let start = self.shown.len();
             self.shown.push_str(word);
-            self.fades.push(Fade {
-                range: start..self.shown.len(),
-                since: now,
-                step: 0,
-            });
+            if !self.reduced_motion {
+                self.fades.push(Fade {
+                    range: start..self.shown.len(),
+                    since: now,
+                    step: 0,
+                });
+            }
             has_changed = true;
         }
         has_changed
@@ -467,8 +577,103 @@ impl LiveCanvasView {
     fn scope_config(&self) -> OverlayScopeConfig {
         OverlayScopeConfig {
             opacity: self.opacity,
+            reduced_motion: self.reduced_motion,
             ..OverlayScopeConfig::single(self.mode, &self.scope_settings)
         }
+    }
+
+    fn slot_drawer(&self) -> Div {
+        let tokens = self.tokens;
+        let mono = self.faces.mono.clone();
+        div()
+            .debug_selector(|| "canvas-slot-drawer".to_owned())
+            .relative()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .flex_none()
+            .gap(px(space::S))
+            .px(px(space::L))
+            .py(px(space::S))
+            .bg(tokens.ground.alpha(0.76))
+            .border_t_1()
+            .border_color(tokens.hairline)
+            .children(self.slots.iter().enumerate().map(|(index, slot)| {
+                let tone = match slot.status {
+                    SlotStatus::Waiting => tokens.dim,
+                    SlotStatus::Loading => tokens.warning,
+                    SlotStatus::Streaming => tokens.accent,
+                    SlotStatus::Done => tokens.ok,
+                    SlotStatus::Failed => tokens.danger,
+                };
+                let status = match slot.latency_ms {
+                    Some(ms) => format!("{} · {ms} ms", slot.status.label()),
+                    None => slot.status.label().to_owned(),
+                };
+                div()
+                    .debug_selector(move || format!("canvas-slot-{index}"))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .min_w(px(140.0))
+                    .max_w(px(260.0))
+                    .flex_1()
+                    .px(px(space::S))
+                    .py(px(space::XS))
+                    .bg(tokens.raised)
+                    .border_1()
+                    .border_color(if slot.status == SlotStatus::Failed {
+                        tokens.danger
+                    } else {
+                        tokens.hairline
+                    })
+                    .rounded(px(tokens.radius))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(space::S))
+                            .text_size(px(text_size::MICRO))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tokens.text)
+                                    .child(slot.label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(3.0))
+                                    .font_family(mono.clone())
+                                    .text_color(tone)
+                                    .child(status_dot(tone, 4.0, 1.0, true))
+                                    .child(status),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_size(px(text_size::LABEL))
+                            .text_color(if slot.text.is_empty() {
+                                tokens.dim
+                            } else {
+                                tokens.text
+                            })
+                            .child(if slot.text.is_empty() {
+                                SharedString::from("…")
+                            } else {
+                                slot.text.clone()
+                            }),
+                    )
+            }))
     }
 
     fn controls(&self, cx: &mut Context<Self>) -> Div {
@@ -491,12 +696,26 @@ impl LiveCanvasView {
             .collect();
         let view = cx.entity().downgrade();
         let cleared = view.clone();
+        let compact = view.clone();
         let copy: ViewAction = Rc::new(move |_, cx| {
             let _ = view.update(cx, |this, cx| this.copy(cx));
         });
         let clear: ViewAction = Rc::new(move |_, cx| {
             let _ = cleared.update(cx, |this, cx| this.clear(cx));
         });
+        let toggle_compact: ViewAction = Rc::new(move |_, cx| {
+            let _ = compact.update(cx, |this, cx| this.set_chromeless(!this.is_chromeless, cx));
+        });
+        let session_label = if self.is_session_active {
+            "Stop live"
+        } else {
+            "Start live"
+        };
+        let session_dot = if self.is_session_active {
+            tokens.danger
+        } else {
+            tokens.ok
+        };
         div()
             .relative()
             .flex()
@@ -509,6 +728,16 @@ impl LiveCanvasView {
             .bg(tokens.ground.alpha(0.82))
             .border_t_1()
             .border_color(tokens.hairline)
+            .when_some(self.on_start_stop.clone(), |bar, action| {
+                bar.child(status_pill(
+                    "canvas-start-stop",
+                    session_label,
+                    session_dot,
+                    self.is_session_active,
+                    &tokens,
+                    Some(action),
+                ))
+            })
             .child(chip_strip("Mode", &tokens, modes))
             .child(self.font_ladder.clone())
             .child(self.opacity_ladder.clone())
@@ -521,6 +750,16 @@ impl LiveCanvasView {
                 &tokens,
                 Some(copy),
             ))
+            .when_some(self.on_export.clone(), |bar, action| {
+                bar.child(text_button(
+                    "canvas-export",
+                    "Export",
+                    tokens.accent,
+                    1.0,
+                    &tokens,
+                    Some(action),
+                ))
+            })
             .child(text_button(
                 "canvas-clear",
                 "Clear",
@@ -528,6 +767,14 @@ impl LiveCanvasView {
                 1.0,
                 &tokens,
                 Some(clear),
+            ))
+            .child(text_button(
+                "canvas-chromeless-toggle",
+                "Compact",
+                tokens.highlight,
+                1.0,
+                &tokens,
+                Some(toggle_compact),
             ))
     }
 }
@@ -548,6 +795,25 @@ impl Render for LiveCanvasView {
             .size_full();
         let words =
             transcript_canvas(Rc::clone(&self.content), Rc::clone(&self.layout), style).size_full();
+        let show_caret = self.is_session_active && (self.reduced_motion || self.caret_on);
+        let expand_pill = self.is_chromeless.then(|| {
+            let view = cx.entity().downgrade();
+            let expand: ViewAction = Rc::new(move |_, cx| {
+                let _ = view.update(cx, |this, cx| this.set_chromeless(false, cx));
+            });
+            div()
+                .absolute()
+                .top(px(space::M))
+                .right(px(space::M))
+                .child(text_button(
+                    "canvas-chromeless-toggle",
+                    "Controls",
+                    tokens.accent,
+                    1.0,
+                    &tokens,
+                    Some(expand),
+                ))
+        });
         div()
             .debug_selector(|| "live-canvas".to_owned())
             .relative()
@@ -568,9 +834,26 @@ impl Render for LiveCanvasView {
                     .px(px(space::XL * 2.0))
                     .py(px(space::XL))
                     .font_family(self.faces.transcript.clone())
-                    .child(words),
+                    .child(words)
+                    .when(show_caret, |box_| {
+                        box_.child(
+                            div()
+                                .absolute()
+                                .right(px(space::XL * 1.5))
+                                .bottom(px(space::XL))
+                                .w(px(3.0))
+                                .h(px((self.font_size * 0.7).max(12.0)))
+                                .bg(tokens.accent),
+                        )
+                    }),
             )
-            .child(self.controls(cx))
+            .children(expand_pill)
+            .when(!self.is_chromeless && !self.slots.is_empty(), |canvas| {
+                canvas.child(self.slot_drawer())
+            })
+            .when(!self.is_chromeless, |canvas| {
+                canvas.child(self.controls(cx))
+            })
     }
 }
 

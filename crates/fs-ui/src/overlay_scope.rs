@@ -1,11 +1,11 @@
 //! The miniature analyser: linear spectrum, waveform and Circular FFT, painted straight from a
 //! [`ScopeFrame`].
 //!
-//! Everything is drawn with quads and nothing here allocates: bins are pooled into columns on the
-//! fly, the figure's points come from the frame, and a slanted stroke is a row of round stamps
-//! rather than a tessellated path (`PathBuilder` allocates its vertices on every build). Stamps are
-//! bounded by [`MAX_STAMPS`]; only an extreme setting (hundreds of spokes, full screen) reaches it,
-//! and then the strokes show as beads.
+//! Everything is drawn with GPU-accelerated vector paths and quads with bounded scratch storage:
+//! bins are pooled (or Catmull-Rom interpolated when fewer bins than columns) on the fly, linear
+//! `Line`/`Area` spectra and Circular FFT rings use smooth cubic Bézier `PathBuilder` paths with
+//! gradient fills and soft outer glow, and radial bars use round-capped vector strokes instead of
+//! beaded square stamps.
 //!
 //! The pure geometry is separate from the painting so it is tested without a window.
 
@@ -17,14 +17,17 @@ use fs_audio::scope::circular_angle_at;
 use fs_audio::{ScopeFrame, SpectrumStyle, TripleBufferReader};
 use fs_settings::OverlayScopeSettings;
 use gpui_kit::{
-    App, Bounds, ContentMask, IntoElement, Pixels, Rgba, Styled, Window, canvas, fill, point, px,
-    quad, size, transparent_black,
+    App, Bounds, ContentMask, IntoElement, LineCap, LineJoin, PathBuilder, PathStyle, Pixels, Rgba,
+    StrokeOptions, Styled, Window, canvas, fill, linear_color_stop, linear_gradient, point, px,
+    size,
 };
 
 use crate::theme::{ThemeTokens, mix};
 
-/// Most stamps one circular figure paints.
+/// Most stamps one circular figure paints (retained for API compatibility).
 pub const MAX_STAMPS: usize = 8_000;
+/// Maximum vertices sampled for a smooth vector spectrum path (fits on the stack).
+const MAX_PATH_POINTS: usize = 256;
 /// Gap between two views of the block, logical pixels.
 const VIEW_GAP: f32 = 6.0;
 /// Opacity of the trace before the first frame.
@@ -104,6 +107,8 @@ pub struct OverlayScopeConfig {
     pub opacity: f32,
     /// The views share the whole bounds instead of keeping their logical sizes.
     pub fills: bool,
+    /// Disables soft outer glow passes when accessibility reduced motion is active.
+    pub reduced_motion: bool,
 }
 
 impl Default for OverlayScopeConfig {
@@ -138,6 +143,7 @@ impl OverlayScopeConfig {
             scale: 1.0,
             opacity: 1.0,
             fills: false,
+            reduced_motion: false,
         }
     }
 
@@ -382,44 +388,136 @@ pub(crate) fn paint_rect(window: &mut Window, area: Area, color: Rgba) {
     }
 }
 
-fn paint_stamp(window: &mut Window, [x, y]: [f32; 2], diameter: f32, color: Rgba) {
-    let bounds = Bounds::new(
-        point(px(x - diameter * 0.5), px(y - diameter * 0.5)),
-        size(px(diameter), px(diameter)),
-    );
-    window.paint_quad(quad(
-        bounds,
-        px(diameter * 0.5),
-        color,
-        px(0.0),
-        transparent_black(),
-        Default::default(),
-    ));
+/// Smooth Catmull-Rom interpolation across `values` at normalised `t` (`0.0..=1.0`).
+///
+/// Used when there are fewer FFT bins than horizontal columns so curves stay smooth instead of
+/// stair-stepping. Always returns a finite value in `0.0..=1.0`.
+#[must_use]
+pub(crate) fn sample_interpolated(values: &[f32], t: f32) -> f32 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    if values.len() == 1 {
+        return unit(values[0]);
+    }
+    let t = unit(t);
+    let last = values.len() - 1;
+    let pos = t * last as f32;
+    let i = (pos.floor() as usize).min(last);
+    let f = (pos - i as f32).clamp(0.0, 1.0);
+    let p0 = unit(values[i.saturating_sub(1)]);
+    let p1 = unit(values[i]);
+    let p2 = unit(values[(i + 1).min(last)]);
+    let p3 = unit(values[(i + 2).min(last)]);
+    let f2 = f * f;
+    let f3 = f2 * f;
+    let v = 0.5
+        * ((2.0 * p1)
+            + (-p0 + p2) * f
+            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * f2
+            + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * f3);
+    unit(v)
 }
 
-/// A round-capped stroke of at most `most` stamps.
-fn paint_stroke(
+/// Builds a `PathBuilder` configured for smooth round-capped, round-joined strokes.
+fn round_stroke(width: f32) -> PathBuilder {
+    PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        miter_limit: 4.0,
+    }))
+}
+
+/// Paints a smooth cubic Bézier spectrum curve (and optional vertical gradient fill & outer glow)
+/// shared by both the miniature overlay scope and the Live FFT analyser.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_smooth_curve(
     window: &mut Window,
-    from: [f32; 2],
-    to: [f32; 2],
-    width: f32,
+    area: Area,
+    values: &[f32],
+    base: f32,
+    direction: f32,
+    reach: f32,
+    fill_area: bool,
     color: Rgba,
-    most: usize,
+    opacity: f32,
+    glow: bool,
 ) {
-    let [dx, dy] = [to[0] - from[0], to[1] - from[1]];
-    let length = dx.hypot(dy);
-    if !length.is_finite() {
+    if values.is_empty() || !area.is_visible() {
         return;
     }
-    let steps = ((length / (width * 0.6).max(0.8)).ceil() as usize).clamp(1, most.max(1));
-    for step in 0..=steps {
-        let t = step as f32 / steps as f32;
-        paint_stamp(window, [from[0] + dx * t, from[1] + dy * t], width, color);
+    let count = (area.w.floor() as usize).clamp(2, MAX_PATH_POINTS);
+    let mut pts = [[0.0_f32; 2]; MAX_PATH_POINTS];
+    let upsample = values.len() < count;
+    for (i, slot) in pts.iter_mut().enumerate().take(count) {
+        let t = i as f32 / (count - 1) as f32;
+        let v = if upsample {
+            sample_interpolated(values, t)
+        } else {
+            column_max(values, i, count)
+        };
+        *slot = [area.x + t * area.w, base - direction * v * reach];
+    }
+    let (min_y, max_y) = if direction >= 0.0 {
+        (base - reach, base)
+    } else {
+        (base, base + reach)
+    };
+    let append_curve = |builder: &mut PathBuilder| {
+        for i in 0..count - 1 {
+            let p0 = pts[i.saturating_sub(1)];
+            let p1 = pts[i];
+            let p2 = pts[i + 1];
+            let p3 = pts[(i + 2).min(count - 1)];
+            let c1x = p1[0] + (p2[0] - p0[0]) / 6.0;
+            let c1y = (p1[1] + (p2[1] - p0[1]) / 6.0).clamp(min_y, max_y);
+            let c2x = p2[0] - (p3[0] - p1[0]) / 6.0;
+            let c2y = (p2[1] - (p3[1] - p1[1]) / 6.0).clamp(min_y, max_y);
+            builder.cubic_bezier_to(
+                point(px(p2[0]), px(p2[1])),
+                point(px(c1x), px(c1y)),
+                point(px(c2x), px(c2y)),
+            );
+        }
+    };
+
+    if fill_area {
+        let mut filler = PathBuilder::fill();
+        filler.move_to(point(px(pts[0][0]), px(base)));
+        filler.line_to(point(px(pts[0][0]), px(pts[0][1])));
+        append_curve(&mut filler);
+        filler.line_to(point(px(pts[count - 1][0]), px(base)));
+        filler.close();
+        if let Ok(path) = filler.build() {
+            let angle = if direction >= 0.0 { 180.0 } else { 0.0 };
+            let gradient = linear_gradient(
+                angle,
+                linear_color_stop(color.alpha(0.36 * opacity), 0.0),
+                linear_color_stop(color.alpha(0.02 * opacity), 1.0),
+            );
+            window.paint_path(path, gradient);
+        }
+    }
+
+    if glow {
+        let mut halo = round_stroke(3.6);
+        halo.move_to(point(px(pts[0][0]), px(pts[0][1])));
+        append_curve(&mut halo);
+        if let Ok(path) = halo.build() {
+            window.paint_path(path, color.alpha(0.20 * opacity));
+        }
+    }
+
+    let mut stroke = round_stroke(1.5);
+    stroke.move_to(point(px(pts[0][0]), px(pts[0][1])));
+    append_curve(&mut stroke);
+    if let Ok(path) = stroke.build() {
+        window.paint_path(path, color.alpha(opacity));
     }
 }
 
-/// Paints the configured views of `frame` into `bounds`. Allocation-free; call it from a canvas
-/// paint closure.
+/// Paints the configured views of `frame` into `bounds`. Call it from a canvas paint closure.
 pub fn paint_overlay_scope(
     bounds: Bounds<Pixels>,
     frame: &ScopeFrame,
@@ -436,6 +534,7 @@ pub fn paint_overlay_scope(
         ground: tokens.ground,
         opacity: unit(config.opacity),
         has_signal: frame.active && frame.seq > 0,
+        glow: !config.reduced_motion,
     };
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         if config.show_circular && config.circular_background {
@@ -460,6 +559,7 @@ struct Pen {
     ground: Rgba,
     opacity: f32,
     has_signal: bool,
+    glow: bool,
 }
 
 impl Pen {
@@ -483,8 +583,7 @@ fn paint_spectrum(area: Area, frame: &ScopeFrame, pen: Pen, window: &mut Window)
         (area.bottom() - 1.0, (area.h - 2.0).max(1.0))
     };
     let strip = |x: f32, top: f32, w: f32, h: f32| Area { x, y: top, w, h };
-    let columns = column_count(area.w, frame.bins.len());
-    if !pen.has_signal || columns == 0 {
+    if !pen.has_signal || frame.bins.is_empty() {
         paint_rect(
             window,
             strip(area.x, base, area.w, 1.0),
@@ -492,14 +591,14 @@ fn paint_spectrum(area: Area, frame: &ScopeFrame, pen: Pen, window: &mut Window)
         );
         return;
     }
-    let pitch = area.w / columns as f32;
-    let mut previous = column_max(&frame.bins, 0, columns) * reach;
-    for x in 0..columns {
-        let value = column_max(&frame.bins, x, columns);
-        let height = value * reach;
-        let left = area.x + x as f32 * pitch;
-        match frame.spectrum_style {
-            SpectrumStyle::Bars => {
+    match frame.spectrum_style {
+        SpectrumStyle::Bars => {
+            let columns = column_count(area.w, frame.bins.len());
+            let pitch = area.w / columns as f32;
+            for x in 0..columns {
+                let value = column_max(&frame.bins, x, columns);
+                let height = value * reach;
+                let left = area.x + x as f32 * pitch;
                 let gap = if pitch > 3.0 { 1.0 } else { 0.0 };
                 let (top, tall) = if is_mirrored {
                     (base - height, height * 2.0)
@@ -512,32 +611,44 @@ fn paint_spectrum(area: Area, frame: &ScopeFrame, pen: Pen, window: &mut Window)
                     pen.sheer(0.35 + 0.65 * value),
                 );
             }
-            SpectrumStyle::Line | SpectrumStyle::Area => {
-                if frame.spectrum_style == SpectrumStyle::Area {
-                    let tall = if is_mirrored { height * 2.0 } else { height };
-                    paint_rect(
-                        window,
-                        strip(left, base - height, pitch, tall),
-                        pen.sheer(0.28),
-                    );
-                }
-                // One upright piece per column, from the last height to this one.
-                let (low, high) = (height.min(previous), height.max(previous));
-                let tall = (high - low).max(1.0);
-                paint_rect(
+        }
+        SpectrumStyle::Line | SpectrumStyle::Area => {
+            let fill_area = frame.spectrum_style == SpectrumStyle::Area;
+            paint_smooth_curve(
+                window,
+                area,
+                &frame.bins,
+                base,
+                1.0,
+                reach,
+                fill_area,
+                pen.color,
+                pen.opacity,
+                pen.glow,
+            );
+            if is_mirrored {
+                paint_smooth_curve(
                     window,
-                    strip(left, base - high, pitch, tall),
-                    pen.sheer(1.0),
+                    area,
+                    &frame.bins,
+                    base,
+                    -1.0,
+                    reach,
+                    fill_area,
+                    pen.color,
+                    pen.opacity,
+                    pen.glow,
                 );
-                if is_mirrored {
-                    paint_rect(window, strip(left, base + low, pitch, tall), pen.sheer(1.0));
-                }
             }
         }
-        previous = height;
-        if frame.show_peak_hold {
+    }
+    if frame.show_peak_hold && !frame.peak_hold.is_empty() {
+        let columns = column_count(area.w, frame.peak_hold.len());
+        let pitch = area.w / columns as f32;
+        for x in 0..columns {
             let held = column_max(&frame.peak_hold, x, columns) * reach;
             if held > 0.0 {
+                let left = area.x + x as f32 * pitch;
                 paint_rect(
                     window,
                     strip(left, base - held, pitch, PEAK_CAP),
@@ -642,25 +753,48 @@ fn paint_circular(
             radius,
             direction: 0.0,
         };
-        ring.paint(&[0.0; IDLE_POINTS], pen.solid(IDLE_ALPHA), window);
+        ring.paint(
+            &[0.0; IDLE_POINTS],
+            pen.solid(IDLE_ALPHA),
+            1.25,
+            None,
+            None,
+            window,
+        );
         return;
     }
     if frame.circular_bars {
+        // Bucket radial spokes into 4 intensity bands so each band paints as one smooth
+        // round-capped path with zero beaded stamps.
         let stroke = spoke_stroke(radius, points);
-        let most = (MAX_STAMPS / points).max(1);
+        const BUCKETS: usize = 4;
+        let mut builders = [
+            round_stroke(stroke),
+            round_stroke(stroke),
+            round_stroke(stroke),
+            round_stroke(stroke),
+        ];
+        let mut non_empty = [false; BUCKETS];
         for (k, &value) in signal.iter().enumerate() {
             let value = unit(value);
             if value <= 0.0 {
                 continue;
             }
-            paint_stroke(
-                window,
-                ring_point(centre, k, points, radius * (1.0 - value)),
-                ring_point(centre, k, points, radius * (1.0 + value)),
-                stroke,
-                pen.solid(0.35 + 0.65 * value),
-                most,
-            );
+            let bucket = ((value * BUCKETS as f32).floor() as usize).min(BUCKETS - 1);
+            let inner = ring_point(centre, k, points, radius * (1.0 - value));
+            let outer = ring_point(centre, k, points, radius * (1.0 + value));
+            builders[bucket].move_to(point(px(inner[0]), px(inner[1])));
+            builders[bucket].line_to(point(px(outer[0]), px(outer[1])));
+            non_empty[bucket] = true;
+        }
+        for (bucket, builder) in builders.into_iter().enumerate() {
+            if !non_empty[bucket] {
+                continue;
+            }
+            let strength = 0.35 + 0.65 * ((bucket + 1) as f32 / BUCKETS as f32);
+            if let Ok(path) = builder.build() {
+                window.paint_path(path, pen.solid(strength));
+            }
         }
     } else {
         let ring = |direction: f32| Ring {
@@ -669,9 +803,11 @@ fn paint_circular(
             direction,
         };
         if frame.circular_show_inner {
-            ring(-1.0).paint(signal, pen.solid(0.55), window);
+            ring(-1.0).paint(signal, pen.solid(0.55), 1.25, None, None, window);
         }
-        ring(1.0).paint(signal, pen.solid(1.0), window);
+        let glow_color = pen.glow.then_some(pen.color.alpha(0.20 * pen.opacity));
+        let fill_color = Some(pen.color.alpha(0.08 * pen.opacity));
+        ring(1.0).paint(signal, pen.solid(1.0), 1.5, fill_color, glow_color, window);
     }
     if config.has_inner_wave() && !frame.wave.is_empty() {
         let span = radius * INNER_WAVE_SPAN;
@@ -691,7 +827,8 @@ fn paint_circular(
     }
 }
 
-/// A closed outline at `radius · (1 + direction · c)`.
+/// A closed smooth outline at `radius · (1 + direction · c)` built via periodic Catmull-Rom
+/// cubic Bézier interpolation so the 3 o'clock seam is continuous.
 struct Ring {
     centre: [f32; 2],
     radius: f32,
@@ -699,15 +836,61 @@ struct Ring {
 }
 
 impl Ring {
-    fn paint(&self, signal: &[f32], color: Rgba, window: &mut Window) {
+    fn paint(
+        &self,
+        signal: &[f32],
+        stroke_color: Rgba,
+        width: f32,
+        fill_color: Option<Rgba>,
+        glow_color: Option<Rgba>,
+        window: &mut Window,
+    ) {
         let points = signal.len();
-        let most = (MAX_STAMPS / points.max(1)).max(1);
+        if points < 3 {
+            return;
+        }
         let at = |k: usize| {
-            let distance = self.radius * (1.0 + self.direction * unit(signal[k]));
-            ring_point(self.centre, k, points, distance)
+            let idx = k % points;
+            let distance = self.radius * (1.0 + self.direction * unit(signal[idx]));
+            ring_point(self.centre, idx, points, distance)
         };
-        for k in 0..points {
-            paint_stroke(window, at(k), at((k + 1) % points), 1.25, color, most);
+        let append_loop = |builder: &mut PathBuilder| {
+            let start = at(0);
+            builder.move_to(point(px(start[0]), px(start[1])));
+            for k in 0..points {
+                let p0 = at((k + points - 1) % points);
+                let p1 = at(k);
+                let p2 = at((k + 1) % points);
+                let p3 = at((k + 2) % points);
+                let c1 = [p1[0] + (p2[0] - p0[0]) / 6.0, p1[1] + (p2[1] - p0[1]) / 6.0];
+                let c2 = [p2[0] - (p3[0] - p1[0]) / 6.0, p2[1] - (p3[1] - p1[1]) / 6.0];
+                builder.cubic_bezier_to(
+                    point(px(p2[0]), px(p2[1])),
+                    point(px(c1[0]), px(c1[1])),
+                    point(px(c2[0]), px(c2[1])),
+                );
+            }
+            builder.close();
+        };
+
+        if let Some(fill) = fill_color {
+            let mut filler = PathBuilder::fill();
+            append_loop(&mut filler);
+            if let Ok(path) = filler.build() {
+                window.paint_path(path, fill);
+            }
+        }
+        if let Some(glow) = glow_color {
+            let mut halo = round_stroke(width + 2.2);
+            append_loop(&mut halo);
+            if let Ok(path) = halo.build() {
+                window.paint_path(path, glow);
+            }
+        }
+        let mut stroke = round_stroke(width);
+        append_loop(&mut stroke);
+        if let Ok(path) = stroke.build() {
+            window.paint_path(path, stroke_color);
         }
     }
 }
@@ -998,5 +1181,17 @@ mod tests {
         assert!(!poll_scope(&reader, &mut first));
         writer.write(|frame| frame.seq = 2);
         assert!(poll_scope(&reader, &mut first));
+    }
+
+    #[test]
+    fn smooth_interpolation_preserves_endpoints_and_handles_degenerate_slices() {
+        assert_eq!(sample_interpolated(&[], 0.5), 0.0);
+        assert_eq!(sample_interpolated(&[0.6], 0.3), 0.6);
+        let values = [0.0, 0.5, 1.0, 0.25];
+        assert!((sample_interpolated(&values, 0.0) - 0.0).abs() < 1e-5);
+        assert!((sample_interpolated(&values, 1.0) - 0.25).abs() < 1e-5);
+        let mid = sample_interpolated(&values, 0.5);
+        assert!(mid.is_finite() && (0.0..=1.0).contains(&mid));
+        assert!((sample_interpolated(&[f32::NAN, 0.8], 0.5) - 0.4).abs() < 1e-6);
     }
 }

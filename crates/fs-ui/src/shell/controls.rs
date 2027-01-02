@@ -17,6 +17,7 @@ pub enum Dial {
     VadPrefill,
     VadHang,
     DenoiseStrength,
+    ChimeVolume,
     UiScale,
     RetentionDays,
     LiveChunkMinutes,
@@ -24,15 +25,18 @@ pub enum Dial {
     StreamingPause,
     ContextChunks,
     LlamaTemperature,
+    AgyTimeout,
+    TtsSpeed,
     WaveSamples,
 }
 
 impl Dial {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 15] = [
         Self::VadThreshold,
         Self::VadPrefill,
         Self::VadHang,
         Self::DenoiseStrength,
+        Self::ChimeVolume,
         Self::UiScale,
         Self::RetentionDays,
         Self::LiveChunkMinutes,
@@ -40,6 +44,8 @@ impl Dial {
         Self::StreamingPause,
         Self::ContextChunks,
         Self::LlamaTemperature,
+        Self::AgyTimeout,
+        Self::TtsSpeed,
         Self::WaveSamples,
     ];
 
@@ -69,7 +75,7 @@ impl Dial {
             Self::VadPrefill => (
                 "shell-vad-prefill",
                 "Prefill",
-                (0.0, 1000.0),
+                (0.0, 2000.0),
                 50.0,
                 0,
                 " ms",
@@ -78,7 +84,7 @@ impl Dial {
             Self::VadHang => (
                 "shell-vad-hang",
                 "Hang time",
-                (0.0, 3000.0),
+                (0.0, 5000.0),
                 50.0,
                 0,
                 " ms",
@@ -92,6 +98,15 @@ impl Dial {
                 2,
                 "",
                 &[0.5, 1.0],
+            ),
+            Self::ChimeVolume => (
+                "shell-chime-volume",
+                "Volume",
+                (0.0, 1.0),
+                0.05,
+                2,
+                "",
+                &[0.3, 0.6, 1.0],
             ),
             Self::UiScale => (
                 "shell-ui-scale",
@@ -156,6 +171,24 @@ impl Dial {
                 "",
                 &[0.05, 0.7],
             ),
+            Self::AgyTimeout => (
+                "shell-agy-timeout",
+                "CLI timeout",
+                (5.0, 600.0),
+                5.0,
+                0,
+                " s",
+                &[30.0, 60.0, 120.0],
+            ),
+            Self::TtsSpeed => (
+                "shell-tts-speed",
+                "Speech rate",
+                (0.5, 2.0),
+                0.05,
+                2,
+                "x",
+                &[0.8, 1.0, 1.25, 1.5],
+            ),
             Self::WaveSamples => (
                 "shell-wave-samples",
                 "Wave window",
@@ -187,6 +220,7 @@ impl Dial {
             Self::VadPrefill => f64::from(snapshot.vad_prefill_ms),
             Self::VadHang => f64::from(snapshot.vad_hang_ms),
             Self::DenoiseStrength => tidy(settings.input.denoise_strength),
+            Self::ChimeVolume => tidy(settings.app.audio_feedback_volume),
             Self::UiScale => tidy(settings.interface.scale),
             Self::RetentionDays => f64::from(settings.app.history_retention_days),
             Self::LiveChunkMinutes => f64::from(settings.live_mode.chunk_minutes),
@@ -194,6 +228,8 @@ impl Dial {
             Self::StreamingPause => f64::from(settings.multi_stt.streaming_pause_ms),
             Self::ContextChunks => f64::from(settings.multi_stt.streaming_context_chunks),
             Self::LlamaTemperature => tidy(settings.llama.temperature),
+            Self::AgyTimeout => snapshot.settings.cli_agent.agy_timeout_secs as f64,
+            Self::TtsSpeed => tidy(settings.tts.speed),
             Self::WaveSamples => f64::from(settings.overlay_scope.wave_samples),
         }
     }
@@ -266,10 +302,21 @@ pub(super) struct Fields {
     pub ui_font: Entity<InputState>,
     pub mono_font: Entity<InputState>,
     pub passphrase: Entity<InputState>,
+    pub passphrase_confirm: Entity<InputState>,
+    pub note_title: Entity<InputState>,
+    pub note_tags: Entity<InputState>,
     pub note_body: Entity<TextareaState>,
     pub merge_prompt: Entity<TextareaState>,
+    pub provider_url: Entity<InputState>,
+    pub provider_key: Entity<InputState>,
+    pub provider_model: Entity<InputState>,
+    pub prompt_name: Entity<InputState>,
+    pub prompt_body: Entity<TextareaState>,
     pub llama_model: Entity<InputState>,
     pub llama_port: Entity<InputState>,
+    pub litert_model: Entity<InputState>,
+    pub litert_port: Entity<InputState>,
+    pub tts_test_text: Entity<InputState>,
     /// In the order of [`HotkeySlot::ALL`].
     pub hotkeys: Vec<Entity<InputState>>,
 }
@@ -296,8 +343,14 @@ pub(super) fn hotkey_of(snapshot: &ShellSnapshot, slot: HotkeySlot) -> String {
         HotkeySlot::Cancel => input.cancel_hotkey.clone(),
         HotkeySlot::PostProcess => input.post_process_hotkey.clone().unwrap_or_default(),
         HotkeySlot::MultiStt => input.multi_stt_hotkey.clone().unwrap_or_default(),
-        HotkeySlot::LiveMode => snapshot.live_mode_hotkey.clone(),
-        HotkeySlot::FixLastTake => snapshot.fix_last_take_hotkey.clone(),
+        HotkeySlot::LiveMode => input
+            .live_mode_hotkey
+            .clone()
+            .unwrap_or_else(|| snapshot.live_mode_hotkey.clone()),
+        HotkeySlot::FixLastTake => input
+            .fix_last_take_hotkey
+            .clone()
+            .unwrap_or_else(|| snapshot.fix_last_take_hotkey.clone()),
     }
 }
 
@@ -312,6 +365,35 @@ fn merge_prompt_of(snapshot: &ShellSnapshot) -> String {
         .unwrap_or_default()
 }
 
+fn active_provider_fields(snapshot: &ShellSnapshot) -> (String, String) {
+    let text = &snapshot.settings.text;
+    let Some(pid) = text.post_process_provider_id.as_deref() else {
+        return (String::new(), String::new());
+    };
+    let url = text
+        .post_process_providers
+        .iter()
+        .find(|p| p.id == pid)
+        .map(|p| p.base_url.clone())
+        .unwrap_or_default();
+    let model = text
+        .post_process_models
+        .get(pid)
+        .cloned()
+        .unwrap_or_default();
+    (url, model)
+}
+
+fn active_note_meta(snapshot: &ShellSnapshot) -> (String, String) {
+    let Some(open) = &snapshot.recall.open else {
+        return (String::new(), String::new());
+    };
+    let Some(meta) = snapshot.recall.notes.iter().find(|n| n.id == open.id) else {
+        return (String::new(), String::new());
+    };
+    (meta.title.clone(), meta.tags.join(", "))
+}
+
 impl Fields {
     pub(super) fn new(
         snapshot: &ShellSnapshot,
@@ -323,6 +405,7 @@ impl Fields {
             .into_iter()
             .map(|slot| field("Not bound", &hotkey_of(snapshot, slot), window, cx))
             .collect();
+        let (note_title_val, note_tags_val) = active_note_meta(snapshot);
         let note_text = snapshot
             .recall
             .open
@@ -346,26 +429,51 @@ impl Fields {
             state.set_value(prompt_text, window, cx);
             state
         });
+        let (provider_url_val, provider_model_val) = active_provider_fields(snapshot);
+        let prompt_body = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Prompt template; use ${output} for the transcript")
+                .rows(5)
+                .soft_wrap(true)
+        });
         let passphrase = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Vault passphrase")
+                .masked(true)
+        });
+        let passphrase_confirm = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Confirm passphrase")
+                .masked(true)
+        });
+        let provider_key = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Paste API key (stored securely)")
                 .masked(true)
         });
         Self {
             palette: field("Type a command or a page", "", window, cx),
             log_search: field("Find in the log", "", window, cx),
             history_search: field("Search transcripts", "", window, cx),
-            model_search: field("Search models", "", window, cx),
+            model_search: field("Search models by name, id, or language", "", window, cx),
             fix_take: field("Type the correct text, then Enter", "", window, cx),
             custom_word: field("Add a word, then Enter", "", window, cx),
-            app_rule: field("Code.exe, then Enter", "", window, cx),
+            app_rule: field("Application executable (e.g. Code.exe)", "", window, cx),
             language: field("Language code, e.g. fr", "", window, cx),
             accent: field("#1fe0ff", "", window, cx),
             ui_font: field("Interface font", &settings.typography.ui, window, cx),
             mono_font: field("Mono font", &settings.typography.mono, window, cx),
             passphrase,
+            passphrase_confirm,
+            note_title: field("Note title", &note_title_val, window, cx),
+            note_tags: field("Tags (comma separated)", &note_tags_val, window, cx),
             note_body,
             merge_prompt,
+            provider_url: field("https://api.openai.com/v1", &provider_url_val, window, cx),
+            provider_key,
+            provider_model: field("Model id", &provider_model_val, window, cx),
+            prompt_name: field("Prompt name", "", window, cx),
+            prompt_body,
             llama_model: field(
                 "Path to a GGUF model",
                 settings.llama.model_path.as_deref().unwrap_or(""),
@@ -373,6 +481,19 @@ impl Fields {
                 cx,
             ),
             llama_port: field("Port", &settings.llama.port.to_string(), window, cx),
+            litert_model: field(
+                "Path to a .litertlm model",
+                settings.litert.model_path.as_deref().unwrap_or(""),
+                window,
+                cx,
+            ),
+            litert_port: field("Port", &settings.litert.port.to_string(), window, cx),
+            tts_test_text: field(
+                "Sample phrase to speak",
+                "Voice synthesis is ready.",
+                window,
+                cx,
+            ),
             hotkeys,
         }
     }
@@ -417,6 +538,42 @@ impl Fields {
                 UltimateShellView::unlock_recall,
             ),
             on_enter(
+                &self.passphrase_confirm,
+                window,
+                cx,
+                UltimateShellView::encrypt_recall,
+            ),
+            on_enter(
+                &self.note_title,
+                window,
+                cx,
+                UltimateShellView::save_note_meta,
+            ),
+            on_enter(
+                &self.note_tags,
+                window,
+                cx,
+                UltimateShellView::save_note_meta,
+            ),
+            on_enter(
+                &self.provider_url,
+                window,
+                cx,
+                UltimateShellView::apply_provider_fields,
+            ),
+            on_enter(
+                &self.provider_model,
+                window,
+                cx,
+                UltimateShellView::apply_provider_fields,
+            ),
+            on_enter(
+                &self.provider_key,
+                window,
+                cx,
+                UltimateShellView::apply_provider_key,
+            ),
+            on_enter(
                 &self.llama_model,
                 window,
                 cx,
@@ -427,6 +584,24 @@ impl Fields {
                 window,
                 cx,
                 UltimateShellView::apply_llama_fields,
+            ),
+            on_enter(
+                &self.litert_model,
+                window,
+                cx,
+                UltimateShellView::apply_litert_fields,
+            ),
+            on_enter(
+                &self.litert_port,
+                window,
+                cx,
+                UltimateShellView::apply_litert_fields,
+            ),
+            on_enter(
+                &self.tts_test_text,
+                window,
+                cx,
+                UltimateShellView::speak_sample_text,
             ),
         ];
         for (slot, input) in HotkeySlot::ALL.into_iter().zip(&self.hotkeys) {
@@ -451,14 +626,25 @@ impl Fields {
         cx: &mut Context<UltimateShellView>,
     ) {
         let settings = &snapshot.settings;
+        let (provider_url, provider_model) = active_provider_fields(snapshot);
+        let (note_title, note_tags) = active_note_meta(snapshot);
         let mut pairs: Vec<(&Entity<InputState>, String)> = vec![
             (&self.ui_font, settings.typography.ui.clone()),
             (&self.mono_font, settings.typography.mono.clone()),
+            (&self.provider_url, provider_url),
+            (&self.provider_model, provider_model),
+            (&self.note_title, note_title),
+            (&self.note_tags, note_tags),
             (
                 &self.llama_model,
                 settings.llama.model_path.clone().unwrap_or_default(),
             ),
             (&self.llama_port, settings.llama.port.to_string()),
+            (
+                &self.litert_model,
+                settings.litert.model_path.clone().unwrap_or_default(),
+            ),
+            (&self.litert_port, settings.litert.port.to_string()),
         ];
         for (slot, input) in HotkeySlot::ALL.into_iter().zip(&self.hotkeys) {
             pairs.push((input, hotkey_of(snapshot, slot)));
